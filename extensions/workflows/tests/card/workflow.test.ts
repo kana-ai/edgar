@@ -2031,12 +2031,18 @@ describe('a check only a person can run', () => {
   const replanned = planReply({ type: 'bug-fix' });
 
   /**
-   * Asserts the run opened a draft that names the person check, with nothing sent to the fixer or judged again.
+   * Asserts the run opened a draft that names the person check, with nothing sent to the fixer, and that the second look after CI kept it held for the check.
    * @param state The world after the run.
    */
   function heldForPerson(state: World): void {
-    expect(state.log).not.toContain('agent:revet');
+    expect(state.log).toContain('agent:revet');
     expect(state.log).not.toContain('forge:ready');
+    expect(state.stored.get('ready')).toMatchObject({
+      vetting: {
+        verdict: 'hold',
+        personChecks: ['No live run against a real database server (src/store.ts)'],
+      },
+    });
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
       '**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)',
@@ -6009,18 +6015,39 @@ describe('every push to its own pull request ends with one fresh decision on tha
     leftOpen: [leftOpen],
   };
 
-  test("a hold for what a revision's review left open is never lifted by the second look, and the body keeps listing it", async () => {
+  test("a hold for what a revision's review left open is judged again but never lifted by the second look, and the body keeps listing it", async () => {
     const state = pushedTo(openHold);
     state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).not.toContain('agent:revet');
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
     expect(Drafted.parse(state.stored.get('ready')).vetting).toMatchObject({
       verdict: 'hold',
+      untested: [{ what: leftOpen.what }],
       leftOpen: [leftOpen],
     });
     expect(state.edits.at(-1)?.body).toContain('Double submit on Enter (src/button.ts)');
     expect(state.log).toContain('forge:toDraft');
+  });
+
+  test('a hold for a check only a person can run is judged again on the new head once CI passed, and a second look that ships rewrites its words but keeps it a draft with the check', async () => {
+    const check = 'No live run against a real database server (src/store.ts)';
+    const state = pushedTo({ ...holdVetting, personChecks: [check] });
+    state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('revetted');
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
+    const judged = Drafted.parse(state.stored.get('ready'));
+    expect(judged.revetted).toBe(revisedHead);
+    expect(judged.vetting).toMatchObject({
+      verdict: 'hold',
+      recommendation: 'stop',
+      personChecks: [check],
+    });
+    expect(judged.vetting.riskReason).not.toBe(holdVetting.riskReason);
+    expect(state.log).toContain('forge:toDraft');
+    expect(Drafted.parse(state.stored.get('watch')).marked).toBe('draft');
   });
 
   test('a later revision whose review cleared what an earlier one left open lets the second look lift the hold', async () => {
@@ -6038,11 +6065,11 @@ describe('every push to its own pull request ends with one fresh decision on tha
     state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(2);
     expect(Drafted.parse(state.stored.get('ready')).vetting.verdict).toBe('ship');
   });
 
-  test('a later push nobody judged, handed over with no left-open marker, keeps the hold an earlier revision left open, with no second look', async () => {
+  test('a later push nobody judged, handed over with no left-open marker, keeps the hold an earlier revision left open through its second look', async () => {
     const state = pushedTo(openHold);
     const third = '9'.repeat(40);
     const { leftOpen: _leftOpen, ...unjudged } = openHold;
@@ -6062,7 +6089,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).not.toContain('agent:revet');
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(2);
     expect(Drafted.parse(state.stored.get('ready')).vetting).toMatchObject({
       verdict: 'hold',
       leftOpen: [leftOpen],

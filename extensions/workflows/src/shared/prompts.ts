@@ -376,27 +376,64 @@ function earlierChanges(rounds: readonly RoundFacts[]): string[] {
   ];
 }
 
+/** The most bytes of the review rounds one prompt carries; when they hold more, the newest rounds are kept and the oldest left out. */
+const historyLimit = 16_000;
+
+/** The most characters of one upheld finding's evidence, or of why one was dropped, that the review rounds carry. */
+const historyReasonLimit = 1000;
+
 /**
- * Fences the earlier review rounds with the bouncer's drop reasons and the checks left for a person, so neither is raised again without new evidence.
+ * Lists one review round: each finding upheld with the bouncer's evidence, each check left for a person, and each finding dropped with why the bouncer dropped it, every reason cut at a word.
+ * @param round The round.
+ * @returns The round's lines, joined.
+ */
+function roundText(round: RoundFacts): string {
+  const cut = (text: string) => cutAtWord(text, historyReasonLimit);
+  return [
+    `Round ${round.round}:`,
+    ...round.upheld.flatMap((finding) => [
+      `- upheld ${findingLine(finding)}`,
+      ...(finding.evidence === undefined ? [] : [`  Evidence: ${cut(finding.evidence)}`]),
+    ]),
+    ...(round.personChecks ?? []).map((finding) => `- for a person ${findingLine(finding)}`),
+    ...round.dropped.map(
+      ({ finding, reason }) => `- dropped ${findingLine(finding)} Why: ${cut(reason)}`,
+    ),
+  ].join('\n');
+}
+
+/**
+ * Keeps the newest review rounds that fit in the history's limit, oldest first, and says how many older ones were left out; the newest round is always kept, and the fence cuts it when it alone is too long.
+ * @param rounds The review rounds so far.
+ * @returns The text of the rounds kept.
+ */
+function keptRounds(rounds: readonly RoundFacts[]): string {
+  const kept: string[] = [];
+  let room = historyLimit - 64;
+  for (const round of [...rounds].reverse()) {
+    const text = roundText(round);
+    const size = Buffer.byteLength(text, 'utf8') + 1;
+    if (kept.length > 0 && size > room) break;
+    kept.unshift(text);
+    room -= size;
+  }
+  const left = rounds.length - kept.length;
+  return [...(left === 0 ? [] : [`Older rounds left out: ${left}.`]), ...kept].join('\n');
+}
+
+/**
+ * The review history every agent that judges the change reads, the reviewer, the bouncer and the verifier on both looks: each round with its upheld findings and the bouncer's evidence, the checks left for a person, and the dropped findings with why, newest rounds first when they do not all fit, so no claim a round disproved is raised again without new evidence.
  * @param rounds The review rounds so far.
  * @returns The note and the fenced rounds, or nothing before the first round.
  */
 function history(rounds: readonly RoundFacts[]): string[] {
   if (rounds.length === 0) return [];
-  const lines = rounds.flatMap((round) => [
-    `Round ${round.round}:`,
-    ...round.upheld.map((finding) => `- upheld ${findingLine(finding)}`),
-    ...(round.personChecks ?? []).map((finding) => `- for a person ${findingLine(finding)}`),
-    ...round.dropped.map(
-      ({ finding, reason }) => `- dropped ${findingLine(finding)} Why: ${reason}`,
-    ),
-  ]);
   const waiting = rounds.some((round) => (round.personChecks ?? []).length > 0)
     ? ' Findings for a person wait for a person to run them; do not raise them again.'
     : '';
   return [
-    `Earlier review rounds: upheld findings went to the fixer, and dropped ones could not be reproduced. Do not raise a dropped finding again unless you have new evidence.${waiting}`,
-    fence(untrusted(lines.join('\n')), 'earlier review rounds'),
+    `The review rounds so far, oldest first: an upheld finding went to the fixer with the bouncer's evidence, and a dropped one was disproved or could not be reproduced, with why. Do not raise a dropped finding again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.${waiting}`,
+    fence(untrusted(keptRounds(rounds)), 'earlier review rounds', { maxBytes: historyLimit }),
   ];
 }
 
@@ -1303,7 +1340,7 @@ function partOutcomeLines(state: z.infer<typeof Reviewed>): string[] {
 }
 
 /**
- * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, the evidence collected, how the other parts of a change across repositories stand, and, with no CI, the rule to hold code no check reaches.
+ * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, every review round with the bouncer's evidence and why it dropped what it dropped, the evidence collected, how the other parts of a change across repositories stand, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
  * @returns The prompt.
  */
@@ -1323,6 +1360,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     baseLine(state),
     ...bouncerRisk(state),
     ...leftOpen(state),
+    ...history(state.rounds),
     ...collectedLines(state),
     ...partOutcomeLines(state),
     ...refused(state, earlierRefusal),
@@ -1374,6 +1412,25 @@ function earlierVerdict(state: z.infer<typeof Drafted>): string {
       ? ['- nothing']
       : vetting.untested.map((entry) => `- ${entry.what}: ${entry.why}`)),
   ].join('\n');
+}
+
+/**
+ * Tells the second look what holds the change whatever it answers, fenced, since reviewers and other parts wrote them: what review left open, the checks only a person can run, and the other parts that were declined; only a later review, a person or the other part lifts them, so the verifier judges the rest of the change.
+ * @param state The drafted state the verifier held.
+ * @returns The lines, or nothing when only the verifier's own words hold it.
+ */
+function heldByEdgar(state: z.infer<typeof Drafted>): string[] {
+  const { leftOpen = [], personChecks = [], partEndings = [] } = state.vetting;
+  const lines = [
+    ...leftOpen.map((entry) => `- left open by review: ${entry.what}`),
+    ...personChecks.map((check) => `- for a person to run: ${check}`),
+    ...partEndings.map((ending) => `- another part: ${ending}`),
+  ];
+  if (lines.length === 0) return [];
+  return [
+    'Edgar keeps this change a draft for these whatever you answer: only a later review clears what review left open, only a person who ran a check lifts it, and only a person lifts a hold for another part. Judge the rest of the change, and do not repeat these as your own reason:',
+    fence(untrusted(lines.join('\n')), 'what holds the change'),
+  ];
 }
 
 /**
@@ -1470,7 +1527,7 @@ function ciParts(state: z.infer<typeof Drafted>): string[] {
 }
 
 /**
- * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, or, in a repository with no CI, once Edgar's own checks passed on a push handed over, in a checkout at exactly that head, with what Edgar's own checks ran and the commands they ran, its earlier verdict, and CI's checks with what each reported when there is CI, all fenced, so a claim the checks disproved leaves the pull request.
+ * The prompt that asks the verifier to judge a held change again once the repository's CI passed on the pull request's head, or, in a repository with no CI, once Edgar's own checks passed on a push handed over, in a checkout at exactly that head, with what Edgar's own checks ran and the commands they ran, its earlier verdict, what holds the change whatever it answers, every review round with the bouncer's evidence and why it dropped what it dropped, and CI's checks with what each reported when there is CI, all fenced, so a claim the checks disproved leaves the pull request.
  * @param state The drafted state the verifier held, whose CI passed.
  * @returns The prompt.
  */
@@ -1486,6 +1543,8 @@ export function revetPrompt(state: z.infer<typeof Drafted>): string {
     fence(untrusted(ranCommands(state)), 'the commands that ran'),
     'Your earlier verdict:',
     fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
+    ...heldByEdgar(state),
+    ...history(state.rounds),
     ...(forge ? ciParts(state) : []),
     ...instructed(state.instructions),
     'Remove every claim CI disproved, such as "no check ran" or "the tests did not run" when a CI check ran them, and lower the risk it no longer holds. Keep "hold" only for a risk no CI check covers, such as an image no check builds or real data no test reads, and then write "question" and "recommendation" again. Otherwise choose "ship"; what is still untested goes into the pull request.',

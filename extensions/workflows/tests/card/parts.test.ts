@@ -401,9 +401,18 @@ describe('a part that ends without a pull request', () => {
     expect(question).toContain('is this pull request still needed?');
   });
 
-  test('an ending heard during the review is taken when the verifier starts, so it is judged once and never again after the pull request opens', async () => {
+  /** A second look that ships, with nothing left untested. */
+  const shippedAgain = JSON.stringify({
+    untested: [],
+    risk: 'low',
+    riskReason: 'CI ran the tests of every changed file.',
+    verdict: 'ship',
+  });
+
+  test('an ending heard during the review is taken when the verifier starts, so it is judged once, and a second look that ships never lifts its hold', async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.replies.revet = shippedAgain;
     state.effects.bounce = [
       (next) => {
         next.heardParts = [heard];
@@ -413,13 +422,16 @@ describe('a part that ends without a pull request', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.prompts.filter((prompt) => prompt.startsWith('Triage chose'))).toHaveLength(1);
-    expect(state.log).not.toContain('agent:revet');
-    expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'hold' } });
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
+    expect(state.stored.get('ready')).toMatchObject({
+      vetting: { verdict: 'hold', partEndings: [`octo/api: declined: ${heard.reason}`] },
+    });
   });
 
-  test('a pull request already open is held as a draft with its question when a part declines after it opened, with no second look paid for, once', async () => {
+  test('a pull request already open is held as a draft with its question when a part declines after it opened, and its second look runs once per head and keeps the hold', async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
+    state.replies.revet = shippedAgain;
     state.effects.vet = [
       (next) => {
         next.heardParts = [heard];
@@ -429,7 +441,7 @@ describe('a part that ends without a pull request', () => {
     const workflow = flow(state);
     const driven = await drive(workflow, state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).not.toContain('agent:revet');
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
     expect(state.log).not.toContain('forge:ready');
     expect(state.edits.at(-1)?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
     expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');

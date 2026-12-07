@@ -1,0 +1,3 @@
+### Fixed
+
+- The verifier reads every review round, not only the last: each finding the bouncer upheld with its evidence, and each one it dropped with why, newest rounds first when they do not all fit. It is told never to raise a claim a round disproved unless it shows new evidence. Before, a verifier could hold a pull request for a claim an earlier round had already disproved, and that claim stayed in the pull request's body. The verifier's second look after CI now runs on each new head even when the change is also held for what review left open, a check only a person can run or another part that was declined, so a false reason leaves the body; those holds stay, and the pull request stays a draft while any of them does.
