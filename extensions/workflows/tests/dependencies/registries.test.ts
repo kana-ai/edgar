@@ -231,12 +231,12 @@ describe('probed', () => {
     ]);
     expect(await probed(fake.fetch, 'go', 'gopkg.in/check.v1', pseudo, signal, ignored)).toEqual({
       ok: true,
-      value: true,
+      value: 'exists',
     });
     const other = 'v0.0.0-20161208181325-ffffffffffff';
     expect(await probed(fake.fetch, 'go', 'gopkg.in/check.v1', other, signal, ignored)).toEqual({
       ok: true,
-      value: false,
+      value: 'absent',
     });
     expect(fake.asked[0]).toBe(`https://proxy.golang.org/gopkg.in/check.v1/@v/${pseudo}.info`);
   });
@@ -249,25 +249,25 @@ describe('probed', () => {
       await probed(fake.fetch, 'go', 'github.com/BurntSushi/toml', 'v1.5.0', signal, ignored),
     ).toEqual({
       ok: true,
-      value: true,
+      value: 'exists',
     });
     expect(fake.asked).toEqual([
       'https://proxy.golang.org/github.com/!burnt!sushi/toml/@v/v1.5.0.info',
     ]);
   });
 
-  test('has no question for another ecosystem', async () => {
+  test('reads a version of an ecosystem with no question about one version as absent, asking nothing', async () => {
     const fake = registry([]);
     expect(await probed(fake.fetch, 'python', 'av', '>19.0.2', signal, ignored)).toEqual({
       ok: true,
-      value: undefined,
+      value: 'absent',
     });
     expect(fake.asked).toEqual([]);
   });
 });
 
 describe('probed, unanswered', () => {
-  test('says nothing, never false, when the proxy answers a status that says nothing of the version', async () => {
+  test('answers unjudged, never absent, when the proxy answers a status that says nothing of the version', async () => {
     const heard: ProviderError[] = [];
     const answer = await probed(
       registry([{ status: 403, body: '' }]).fetch,
@@ -279,7 +279,7 @@ describe('probed, unanswered', () => {
         heard.push(failure);
       },
     );
-    expect(answer).toEqual({ ok: true, value: undefined });
+    expect(answer).toEqual({ ok: true, value: 'unjudged' });
     expect(heard[0]).toMatchObject({ code: 'error_registry_unexpected', vendorCode: '403' });
   });
 });

@@ -498,4 +498,29 @@ describe('unresolvedDependencies', () => {
     });
     expect(asked).toEqual([]);
   });
+
+  test("leaves a Go version unjudged when the proxy's facts about it say nothing, never refusing a tag its cached list misses", async () => {
+    const list = 'https://proxy.golang.org/github.com/!burnt!sushi/toml/@v/list';
+    const info = 'https://proxy.golang.org/github.com/!burnt!sushi/toml/@v/v1.7.0.info';
+    const lines = ['require github.com/BurntSushi/toml v1.7.0'];
+    for (const answer of [
+      () => new Response('blocked', { status: 403 }),
+      () => new Response('<html>'),
+    ]) {
+      const answers = new Map([
+        [list, async () => new Response(await recorded('go.txt'))],
+        [info, async () => answer()],
+      ]);
+      const { ports, heard } = portsOver(
+        { 'go.mod': lines.join('\n') },
+        addedTo('go.mod', lines),
+        answers,
+      );
+      expect(await unresolvedDependencies(ports, slot, signal)).toEqual({
+        ok: true,
+        value: undefined,
+      });
+      expect(heard).toHaveLength(1);
+    }
+  });
 });

@@ -135,8 +135,8 @@ async function workspaceModules(
     const work = await textOf(ports, slot, `${folder}go.work`, texts);
     if (work.kind !== 'text') continue;
     for (const used of usedFolders(work.text)) {
-      const mod = await textOf(ports, slot, `${joined(folder, used)}go.mod`, texts);
-      const name = mod.kind === 'text' ? /^\s*module\s+(\S+)/m.exec(mod.text)?.[1] : undefined;
+      const goMod = await textOf(ports, slot, `${joined(folder, used)}go.mod`, texts);
+      const name = goMod.kind === 'text' ? /^\s*module\s+(\S+)/m.exec(goMod.text)?.[1] : undefined;
       if (name !== undefined) modules.add(name);
     }
   }
@@ -194,7 +194,7 @@ function unresolvedFact(requirement: Requirement, latest: string | undefined): s
 }
 
 /**
- * Judges one requirement against its registry's listing: a package the registry does not know is not judged, since it may come from a private registry; one with a release that satisfies it holds, a Python pre-release too when no final release does, as pip and uv fall back to one; a version no listing shows is asked about on its own.
+ * Judges one requirement against its registry's listing: a package the registry does not know is not judged, since it may come from a private registry; one with a release that satisfies it holds, a Python pre-release too when no final release does, as pip and uv fall back to one; a version no listing shows is asked about on its own, and one whose answer says nothing of it is not judged.
  * @param ports The ports.
  * @param requirement The requirement.
  * @param listing The registry's listing of its package.
@@ -214,7 +214,7 @@ async function judged(
   if (held(false) || (ecosystem === 'python' && held(true))) return ok(undefined);
   const exact = await probed(ports.registry, ecosystem, name, specifier, signal, ports.unread);
   if (!exact.ok) return exact;
-  if (exact.value === true) return ok(undefined);
+  if (exact.value !== 'absent') return ok(undefined);
   return ok(unresolvedFact(requirement, newest(ecosystem, listing.releases)));
 }
 

@@ -406,6 +406,9 @@ async function asked(
   return err(badAnswerError(provider, found, call, body.error.cause));
 }
 
+/** What a registry says of one exact version: it exists, it is absent, or its answer says nothing of it. */
+export type Probed = 'exists' | 'absent' | 'unjudged';
+
 /** Hears a registry's answer that says nothing of a package's releases, so the check judges it not at all. */
 export type Unread = (failure: ProviderError) => void;
 
@@ -480,7 +483,7 @@ export async function listed(
  * @param version The version.
  * @param signal Stops the call.
  * @param unread Hears an answer that says nothing of the version, which leaves it unjudged.
- * @returns True or false, undefined when the registry has no such question or its answer says nothing of the version, or the failure.
+ * @returns Whether the version exists: absent too for an ecosystem with no question about one version, unjudged when the answer says nothing of it; or the failure.
  */
 export async function probed(
   fetch: Fetcher,
@@ -489,16 +492,17 @@ export async function probed(
   version: string,
   signal: AbortSignal,
   unread: Unread,
-): Promise<Result<boolean | undefined, ProviderError>> {
+): Promise<Result<Probed, ProviderError>> {
   const registry: Registry = registries[ecosystem];
   const probe = registry.probe?.(name, version);
-  if (probe === undefined) return ok(undefined);
+  if (probe === undefined) return ok('absent');
   const url = `https://${registry.host}${probe.path}`;
   const call = { ecosystem, operation: 'version', target: `${name}@${version}`, url, name };
   const body = await asked(fetch, call, signal);
-  if (!body.ok) return unjudged(body.error, unread) ? ok(undefined) : body;
-  if (body.value === undefined) return ok(false);
+  if (!body.ok) return unjudged(body.error, unread) ? ok('unjudged') : body;
+  if (body.value === undefined) return ok('absent');
   const confirmed = probe.confirms(body.value);
-  if (confirmed === undefined) unread(misread(call));
-  return ok(confirmed);
+  if (confirmed !== undefined) return ok(confirmed ? 'exists' : 'absent');
+  unread(misread(call));
+  return ok('unjudged');
 }
