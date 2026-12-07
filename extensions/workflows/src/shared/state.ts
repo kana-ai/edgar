@@ -242,7 +242,7 @@ export const OpenChange = z.strictObject({
 /** An open pull request of a repository of the workspace. */
 export type OpenChange = z.infer<typeof OpenChange>;
 
-/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, and the open pull requests of the workspace's repositories, each read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. `rebased` is the merged pull request a run waited for and then started again from on a fresh checkout of the new base, kept through every later jump so that happens at most once a run. */
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, and the open pull requests of the workspace's repositories, each read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. `rebased` is the merged pull request a run waited for and then started again from on a fresh checkout of the new base, kept through every later jump so that happens at most once a run; `reslotted` is set once a run whose checkout did not hold its base commit went back to a fresh checkout of the base, kept the same way, so that happens at most once a run too. */
 export const Seen = z.strictObject({
   input: RunInput,
   project: ProjectFacts,
@@ -255,6 +255,7 @@ export const Seen = z.strictObject({
   retriage: Reask.omit({ step: true }).exactOptional(),
   reask,
   rebased: LandedPull.exactOptional(),
+  reslotted: z.literal(true).exactOptional(),
 });
 
 /** A run's checkout: its folder, the commit it was made at, when that commit was read as the head of the default branch, absent for a pinned base and a checkout stored before it was kept, and the local commit the last review round saved the change in, which the push lays on the branch with the commits before it, with how many review fix passes it saved, so a pass number is never used twice, across a plan made again or a retry too; a checkout no round saved yet, or one stored before rounds were saved, has neither. */

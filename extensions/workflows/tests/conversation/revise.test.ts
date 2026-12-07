@@ -367,7 +367,12 @@ describe('cardRevise', () => {
     const built = cardRevise({ ...threadPorts(state), checks: () => async () => err(busy) });
     if (!built.ok) throw new Error(built.error.code);
     const driven = await drive(built.value, state, comment);
-    expect(driven.failure).toEqual({ ...busy, retry: 'temporary', progress: 'not_sent' });
+    expect(driven.failure).toEqual({
+      ...busy,
+      retry: 'temporary',
+      progress: 'not_sent',
+      queued: true,
+    });
     expect(driven.reached.at(-1)).toBe('verify');
     expect(state.log).not.toContain('forge:commit');
     expect(state.replied.size).toBe(0);

@@ -381,6 +381,11 @@ export const errors = {
       'The checkout should be at the pull request head #{head}, but after the reset it is at #{found}.',
     fix: 'Edgar tries again; when it keeps failing, check that nothing else writes to the checkout, then retry the run.',
   },
+  error_checkout_off_base: {
+    kind: 'conflict',
+    description: 'The checkout does not hold its base commit #{base}, so it is not at that base.',
+    fix: 'Retry the run from the start; a card run first starts again once from a fresh checkout of the base on its own.',
+  },
   error_retry_checkout_gone: {
     kind: 'conflict',
     description:
