@@ -78,20 +78,36 @@ async function unendedRuns(
   database: Database,
   feed: CheckedFeed,
 ): Promise<
-  Result<readonly { readonly id: string; readonly ticket: string | null }[], DatabaseFailure>
+  Result<
+    readonly {
+      readonly id: string;
+      readonly ticket: string | null;
+      readonly planner: string | null;
+    }[],
+    DatabaseFailure
+  >
 > {
+  const own = sql<boolean>`(${fedBy('runs', mountProjects(feed.extension))} AND ${ofCards(feed.extension)})`;
   return read(database, (open) =>
     open
       .selectFrom('runs')
-      .select(['id', 'ticket'])
+      .select(['id', 'ticket', sql<string | null>`runs.input->'part'->>'of'`.as('planner')])
       .where('status', 'not in', endedStatuses)
       .where('ticket', 'is not', null)
-      .where(fedBy('runs', mountProjects(feed.extension)))
-      .where(ofCards(feed.extension))
+      .where(sql<boolean>`(${own} OR ${partsOfCards(feed.extension)})`)
       .orderBy('id')
       .limit(unendedLimit)
       .execute(),
   );
+}
+
+/**
+ * Matches, in SQL, the part runs of a change whose planning run is a run of a card on the mount, in a project the mount feeds: a part runs in another project under its own trigger key, a retry of it too, so only the planning run it keeps in its input names the card.
+ * @param extension The mount.
+ * @returns The condition on runs.
+ */
+function partsOfCards(extension: string): RawBuilder<boolean> {
+  return sql<boolean>`(runs.input->'part'->>'of' IS NOT NULL AND EXISTS (SELECT 1 FROM runs planner WHERE planner.id::text = runs.input->'part'->>'of' AND planner.ticket = runs.ticket AND ${fedBy('planner', mountProjects(extension))} AND ${ofCards(extension, 'planner')}))`;
 }
 
 /**
@@ -110,7 +126,7 @@ function mountProjects(extension: string): RawBuilder<string> {
 const watchedLimit = 200;
 
 /**
- * Reads the cards of the mount that unended EDGAR runs work on or wait on: the cards the mount's runs and their retries were started by, in every project with a feed on it and every project a card was moved to under one of those feeds, and the cards runs filed on it as a tracker; each poll reads them by id, so a card handed to a person, or filed without the feed's label, stays heard while its run lives.
+ * Reads the cards of the mount that unended EDGAR runs work on or wait on: the cards the mount's runs and their retries were started by, the part runs of their changes included, in every project with a feed on it and every project a card was moved to under one of those feeds, and the cards runs filed on it as a tracker; each poll reads them by id, so a card handed to a person, or filed without the feed's label, stays heard while its run lives.
  * @param database The typed database.
  * @param extension The polled feed's mount.
  * @returns The cards' ids, or the database failure.
@@ -119,7 +135,7 @@ export async function watchedCards(
   database: Database,
   extension: string,
 ): Promise<Result<readonly UpstreamId[], DatabaseFailure>> {
-  const started = sql<boolean>`(${ofCards(extension)} AND ${fedBy('runs', mountProjects(extension))})`;
+  const started = sql<boolean>`((${ofCards(extension)} AND ${fedBy('runs', mountProjects(extension))}) OR ${partsOfCards(extension)})`;
   const filed = sql<boolean>`(runs.settings->>'tracker' = ${extension} AND runs.settings->>'card' IS NOT NULL)`;
   const card = sql<string>`CASE WHEN ${started} THEN runs.ticket ELSE runs.settings->>'card' END`;
   const rows = await read(database, (open) =>
@@ -278,7 +294,7 @@ function takenFrom(assignee: Assignee | undefined, handed: Handed | undefined): 
 }
 
 /**
- * Asks the feeder who has the cards of the unended runs, and ends the runs of the cards that are not Edgar's, whether they are pending, running or waiting: a card a person holds, or nobody holds, unless a run of the same retry chain handed it to them. A card assigned to Edgar, and a card the tracker does not find, is left alone, and a feeder that cannot tell is not asked.
+ * Asks the feeder who has the cards of the unended runs, the part runs of a change across repositories included, and ends the runs of the cards that are not Edgar's, whether they are pending, running or waiting, a part's merge wait too: a card a person holds, or nobody holds, unless a run of the same retry chain, for a part the chain of the run that planned the change, handed it to them. A card assigned to Edgar, and a card the tracker does not find, is left alone, and a feeder that cannot tell is not asked.
  * @param database The typed database.
  * @param feed The polled feed.
  * @param feeder The feed's feeder.
@@ -298,22 +314,23 @@ export async function endTakenRuns(
   if (feeder?.assignees === undefined) return ok(undefined);
   const unended = await unendedRuns(database, feed);
   if (!unended.ok) return unended;
-  const runs = unended.value.flatMap((run) =>
-    run.ticket === null ? [] : [{ run: runId.parse(run.id), ticket: upstreamId.parse(run.ticket) }],
-  );
+  const runs = unended.value.flatMap((run) => {
+    if (run.ticket === null) return [];
+    const planner = runId.safeParse(run.planner).data;
+    const own = runId.parse(run.id);
+    return [{ run: own, chain: planner ?? own, ticket: upstreamId.parse(run.ticket) }];
+  });
   if (runs.length === 0) return ok(undefined);
   const signal = inBackground(options.signal, AbortSignal.timeout(options.timeoutSeconds * 1000));
   const tickets = [...new Set(runs.map((each) => each.ticket))];
   const assigned = await feeder.assignees(tickets, signal);
   if (!assigned.ok) return assigned;
-  const handed = await handedCards(
-    database,
-    feed.extension,
-    runs.map((each) => each.run),
-  );
+  const handed = await handedCards(database, feed.extension, [
+    ...new Set(runs.map((each) => each.chain)),
+  ]);
   if (!handed.ok) return handed;
   const taken = runs.flatMap((each) => {
-    const left = takenFrom(assigned.value.get(each.ticket), handed.value.get(each.run));
+    const left = takenFrom(assigned.value.get(each.ticket), handed.value.get(each.chain));
     return left === undefined ? [] : [{ run: each.run, by: left.by }];
   });
   return taken.length === 0 ? ok(undefined) : endTaken(database, feed, taken, options.release);

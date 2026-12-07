@@ -41,11 +41,13 @@ export function startedBy(column: string, key: string | RawBuilder<string>): Raw
 /**
  * Matches the runs of a mount's cards by the card each run's ticket names: the runs that card started, and the retries of a run of it, whose trigger keys are their own; never a retry of a ticket the mount did not start, and never a replay, which is no run of its card.
  * @param extension The mount the cards' runs are keyed by.
+ * @param alias The name the query gives the runs table.
  * @returns The condition on runs.
  */
-export function ofCards(extension: string): RawBuilder<boolean> {
-  const key = sql<string>`${`${extension}:`} || runs.ticket`;
-  return sql<boolean>`(${notReplay('runs')} AND (${startedBy('runs.trigger_key', key)} OR (runs.retry_of IS NOT NULL AND EXISTS (SELECT 1 FROM runs card WHERE card.project_id = runs.project_id AND card.ticket = runs.ticket AND card.trigger_key = ${key}))))`;
+export function ofCards(extension: string, alias = 'runs'): RawBuilder<boolean> {
+  const column = (name: string): RawBuilder<unknown> => sql.ref(`${alias}.${name}`);
+  const key = sql<string>`${`${extension}:`} || ${column('ticket')}`;
+  return sql<boolean>`(${notReplay(alias)} AND (${startedBy(`${alias}.trigger_key`, key)} OR (${column('retry_of')} IS NOT NULL AND EXISTS (SELECT 1 FROM runs card WHERE card.project_id = ${column('project_id')} AND card.ticket = ${column('ticket')} AND card.trigger_key = ${key}))))`;
 }
 
 /**
