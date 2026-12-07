@@ -600,6 +600,69 @@ async function statusOf(run: string): Promise<string> {
   return row.status;
 }
 
+/**
+ * Starts a part of a change in a project of its own with no feed of the mount, as the run that planned the change starts it, ends that planning run, and puts the part on its merge wait.
+ * @param planner The run that planned the change.
+ * @returns The part's id.
+ */
+async function partOf(planner: string): Promise<string> {
+  const home = await seedProject(database());
+  const copied = await sql<{ readonly id: string }>`
+    INSERT INTO runs (project_id, workflow, workflow_fingerprint, release, trigger_key, title, ticket, budget_micro_usd, deadline_at, deadline_seconds, settings, input)
+    SELECT ${home}, workflow, workflow_fingerprint, release, 'part:' || id || ':other', title, ticket, budget_micro_usd, deadline_at, deadline_seconds, '{}'::jsonb, jsonb_build_object('part', jsonb_build_object('of', id::text))
+    FROM runs WHERE id = ${planner}
+    RETURNING id::text AS id`.execute(database());
+  const part = runId.parse(copied.rows[0]?.id ?? '');
+  await database()
+    .updateTable('runs')
+    .set({ status: 'cancelled', waiting_on: null, wait_signal: null, finished_at: new Date() })
+    .where('id', '=', planner)
+    .execute();
+  await placeRun(database(), part, 'waiting');
+  return part;
+}
+
+describe('pollFeed on the part runs of a change across repositories', () => {
+  test('cancels a waiting part once a person takes the card, though its planning run ended and its project reads no feed of the mount', async () => {
+    const source = feeder(['p-1'], [ok(new Map([[upstreamId.parse('p-1'), lead]]))]);
+    const project = await waitingOnPeople(source.feeder);
+    const part = await partOf((await runsOf(project))[0]?.id ?? '');
+    await pollFeed(database(), options(source.feeder));
+    expect(await statusOf(part)).toBe('cancelled');
+    expect(source.asked).toEqual([['p-1']]);
+  });
+
+  test('leaves the part waiting while the card is with Edgar, or with the person its planning run handed it to', async () => {
+    const answers = new Map<UpstreamId, Assignee>([
+      [upstreamId.parse('p-2'), { kind: 'edgar' }],
+      [upstreamId.parse('p-3'), lead],
+    ]);
+    const source = feeder(['p-2', 'p-3'], [ok(answers)]);
+    const project = await waitingOnPeople(source.feeder);
+    const [kept, handed] = await runsOf(project);
+    await database()
+      .insertInto('owed_writes')
+      .values({
+        extension: 'cards',
+        target: 'p-3',
+        slot: 'status',
+        desired: jsonb(handOver('person:lead@example.com')),
+        run_id: handed?.id ?? null,
+      })
+      .execute();
+    const parts = [await partOf(kept?.id ?? ''), await partOf(handed?.id ?? '')];
+    await pollFeed(database(), options(source.feeder));
+    expect(await Promise.all(parts.map(statusOf))).toEqual(['waiting', 'waiting']);
+  });
+
+  test('keeps reading the card of a live part by id once its planning run ended', async () => {
+    const source = feeder(['p-4'], [ok(new Map())]);
+    const project = await waitingOnPeople(source.feeder);
+    await partOf((await runsOf(project))[0]?.id ?? '');
+    expect(await watchedCards(database(), 'cards')).toEqual(ok([upstreamId.parse('p-4')]));
+  });
+});
+
 describe('pollFeed on a card moved to a project that reads no feed of its mount', () => {
   test('cancels the moved run once a person takes the card', async () => {
     const source = feeder(['m-1'], [ok(new Map([[upstreamId.parse('m-1'), lead]]))]);
