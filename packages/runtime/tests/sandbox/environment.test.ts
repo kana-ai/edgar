@@ -98,6 +98,46 @@ describe('sessionEnvironment', () => {
     expect(toolchainFolder('/srv/slots/run-1')).toBe('/srv/slots/run-1/.git/edgar-home/bin');
   });
 
+  test('with a module cache and a module server, Go asks that server for what the cache lacks', () => {
+    const environment = sessionEnvironment({
+      slot: '/srv/slots/run-1',
+      providers,
+      sessionToken: 'session-token',
+      registryProxyUrl: 'http://127.0.0.1:7002',
+      goModCache: '/srv/cache/go/mod',
+      goModules: {
+        proxyUrl: 'http://127.0.0.1:7001/modules/session-token/go',
+        privateModules: ['github.com/acme/billing-go', 'github.com/acme/go-lancedb'],
+      },
+    });
+    expect(environment).toMatchObject({
+      GOMODCACHE: '/srv/cache/go/mod',
+      GOPROXY: 'http://127.0.0.1:7001/modules/session-token/go',
+      GOSUMDB: 'sum.golang.org',
+      GOTOOLCHAIN: 'local',
+      GOFLAGS: '-mod=mod -buildvcs=false',
+      GOPRIVATE: 'github.com/acme/billing-go,github.com/acme/go-lancedb',
+      GONOPROXY: 'github.com/acme/billing-go,github.com/acme/go-lancedb',
+      GONOSUMDB: 'github.com/acme/billing-go,github.com/acme/go-lancedb',
+    });
+  });
+
+  test('names no private module when no mirror stands in for one', () => {
+    const environment = sessionEnvironment({
+      slot: '/srv/slots/run-1',
+      providers,
+      sessionToken: 'session-token',
+      registryProxyUrl: 'http://127.0.0.1:7002',
+      goModCache: '/srv/cache/go/mod',
+      goModules: { proxyUrl: 'http://127.0.0.1:7001/modules/session-token/go', privateModules: [] },
+    });
+    expect([environment['GOPRIVATE'], environment['GONOPROXY'], environment['GONOSUMDB']]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+  });
+
   test('keeps the workspace scripts in the slot git folder, outside the session home', () => {
     expect(scriptsFolder('/srv/slots/run-1')).toBe('/srv/slots/run-1/.git/edgar-scripts');
   });

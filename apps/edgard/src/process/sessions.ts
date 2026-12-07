@@ -47,13 +47,14 @@ import {
   startTunnel,
 } from '@edgar/runtime';
 import { chmodSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { z } from 'zod';
 import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
 import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
 import type { RunEnvironments } from '../cards/environments';
-import { goModCache, projectCaches } from '../cards/toolchains';
+import { goModuleServer, type GoModuleContext } from '../cards/modules';
+import { freshMirrors, goModCache, projectCaches, type Mirror } from '../cards/toolchains';
 import { unofferedTools } from '../sessions/desk';
 import { judgedReviewer } from '../sessions/judge';
 import type { ProjectLog } from '../sessions/logs';
@@ -364,6 +365,42 @@ async function memberKeysOf(
 }
 
 /**
+ * Lists the bare mirrors of the workspace's repositories, where the slot service keeps them, whether fetched yet or not.
+ * @param workspace The workspace.
+ * @param mirrorsRoot The mirrors folder.
+ * @returns The mirrors.
+ */
+export function mirrorsOf(workspace: Workspace, mirrorsRoot: string): readonly Mirror[] {
+  return workspace.projects.flatMap((project) =>
+    project.file.repositories.map((repository) => {
+      const name = repositoryNameOf(repository.url);
+      return { name, path: join(mirrorsRoot, `${name}.git`), url: repository.url };
+    }),
+  );
+}
+
+/**
+ * Builds what the Go module server needs: the toolchain cache, the workspace mirrors whose modules it never asks for, with their declared module paths, the host's commands, a request to the Go proxy that follows no redirect and gives up after a minute, and the logger.
+ * @param cacheRoot The toolchain cache.
+ * @param logger The logger.
+ * @param mirrors The workspace mirrors.
+ * @returns The context.
+ */
+function goModuleContext(
+  cacheRoot: string,
+  logger: Logger,
+  mirrors: readonly Mirror[],
+): GoModuleContext {
+  return {
+    cacheRoot,
+    mirrors: freshMirrors(mirrors, { read: hostEffects.read, logger, now: Date.now }),
+    read: hostEffects.read,
+    upstream: (url) => fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(60_000) }),
+    logger,
+  };
+}
+
+/**
  * Starts the worker's model proxy: the priced models, member credentials when EDGAR_SECRET_KEY is set, and the workspace keys.
  * @param settings The proxy's port.
  * @param context The workspace's variables, the database, the mounts and the logger.
@@ -394,6 +431,17 @@ async function modelProxyOf(
         return { port: server.port ?? port, stop: () => server.stop() };
       },
       port: settings.proxyPort,
+      ...(settings.toolchains === undefined
+        ? {}
+        : {
+            modules: goModuleServer(
+              goModuleContext(
+                settings.toolchains.cacheRoot,
+                context.logger,
+                mirrorsOf(context.workspace, settings.mirrorsRoot),
+              ),
+            ),
+          }),
     }),
   );
 }
@@ -428,6 +476,7 @@ async function hostOf(
     registryProxyUrl,
     goModCache:
       settings.toolchains === undefined ? undefined : goModCache(settings.toolchains.cacheRoot),
+    goModuleServer: settings.toolchains !== undefined,
     projectCaches:
       settings.toolchains === undefined ? undefined : projectCaches(settings.toolchains.cacheRoot),
     limits: unitLimits,

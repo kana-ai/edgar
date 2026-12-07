@@ -73,6 +73,7 @@ describe('policyOf', () => {
     "cat > src/fix.ts <<'EOF'\nexport const curl = 1;\nEOF",
     'make check > /tmp/check.log',
     'rm -rf node_modules/.cache',
+    'go get github.com/klauspost/compress@v1.20.2 && go mod tidy',
   ])('allows the ordinary shell call %p with no reviewer', async (command) => {
     const answer = await judge(
       { ...unattended, policy: policyOf(['fs.read', 'fs.edit', 'shell']) },
@@ -160,7 +161,6 @@ describe('policyOf', () => {
     ['pip3 install requests', 'pip3 install'],
     ['python -m pip install requests', 'python -m pip install'],
     ['python3 -m pip install requests', 'python3 -m pip install'],
-    ['go get example.com/mod@v1', 'go get'],
     ['go install example.com/tool@latest', 'go install'],
     ['cargo install ripgrep', 'cargo install'],
     ['gem install rake', 'gem install'],
