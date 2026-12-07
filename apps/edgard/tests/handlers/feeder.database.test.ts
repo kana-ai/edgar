@@ -1,6 +1,6 @@
 import { defineExtension, memberId } from '@edgar/core';
 import { jsonb } from '@edgar/database';
-import { freshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import { z } from 'zod';
@@ -166,7 +166,9 @@ describe('the feeder handlers', () => {
         waiting: 1,
       });
     } finally {
-      await database.deleteFrom('feed_items').where('upstream_id', '=', 'blog').execute();
+      await asOwner(database, (open) =>
+        open.deleteFrom('feed_items').where('upstream_id', '=', 'blog').execute(),
+      );
     }
   });
 });

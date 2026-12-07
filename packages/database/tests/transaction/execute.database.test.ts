@@ -211,7 +211,7 @@ describe('read', () => {
   test('maps a statement timeout to a failure', async () => {
     const slow = createDatabase({
       ...defaultSessionLimits,
-      url: fresh.url,
+      url: fresh.applicationURL,
       poolSize: 1,
       statementTimeoutMilliseconds: 50,
     });

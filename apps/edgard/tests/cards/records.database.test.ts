@@ -12,7 +12,7 @@ import {
 import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import type { LocalContext } from '@edgar/engine';
 import { cardWorkflow, likeness } from '@edgar/extension-workflows';
-import { freshDatabase, race, type Racer } from '@edgar/database/harness';
+import { asOwner, freshDatabase, race, type Racer } from '@edgar/database/harness';
 import {
   adminOf,
   askOf,
@@ -985,7 +985,9 @@ describe('the owe port for a move', () => {
     const run = await runOf('moving');
     const project = await projects.get('moving');
     if (project === undefined) throw new Error('runOf did not seed the project');
-    await fresh.database.deleteFrom('feeds').where('project_id', '=', project).execute();
+    await asOwner(fresh.database, (open) =>
+      open.deleteFrom('feeds').where('project_id', '=', project).execute(),
+    );
     await fresh.database
       .insertInto('feeds')
       .values({
@@ -1345,7 +1347,9 @@ describe('the owe port for a move of a filed card', () => {
     const run = await runOf('filing');
     const project = await projects.get('filing');
     if (project === undefined) throw new Error('runOf did not seed the project');
-    await fresh.database.deleteFrom('feeds').where('project_id', '=', project).execute();
+    await asOwner(fresh.database, (open) =>
+      open.deleteFrom('feeds').where('project_id', '=', project).execute(),
+    );
     for (const feed of feeds)
       await fresh.database
         .insertInto('feeds')
@@ -2233,7 +2237,9 @@ describe('the pace port', () => {
         return ok(pace.lastHour);
       };
     const counted = await race(fresh.database, racer(0), racer(1));
-    await fresh.database.deleteFrom('steps').where('id', 'in', steps).execute();
+    await asOwner(fresh.database, (open) =>
+      open.deleteFrom('steps').where('id', 'in', steps).execute(),
+    );
     expect(
       counted
         .map((result) => (result.ok ? result.value : -1))

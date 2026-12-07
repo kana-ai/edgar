@@ -1,5 +1,5 @@
 import { ProjectFile, type Project } from '@edgar/configuration';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { afterAll, beforeAll, beforeEach, describe, expect, setSystemTime, test } from 'bun:test';
 import { projectDigest, syncProjects } from '../../src/process/projects';
 
@@ -23,7 +23,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
-  await current().database.deleteFrom('projects').execute();
+  await asOwner(current().database, (open) => open.deleteFrom('projects').execute());
 });
 
 /**

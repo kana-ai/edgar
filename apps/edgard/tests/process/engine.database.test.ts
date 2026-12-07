@@ -19,7 +19,7 @@ import {
   transaction,
   type Database,
 } from '@edgar/database';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import {
   builtInDelivery,
   builtInOwedTarget,
@@ -161,7 +161,7 @@ async function startRuns(project: ProjectId, count: number): Promise<readonly Ru
 async function engineOn(database: Database, signal: AbortSignal): Promise<Engine> {
   const started = await startEngine({
     database,
-    url: current().url,
+    url: current().applicationURL,
     release,
     workflows: [workflow()],
     slots: 2,
@@ -222,7 +222,7 @@ describe('two engines in one database', () => {
   test('never claim a run twice while racing on the same queue', async () => {
     const runs = await startRuns(await seedProject('race-many'), 12);
     const pools = [0, 1].map(() =>
-      createDatabase({ ...defaultSessionLimits, url: current().url, poolSize: 8 }),
+      createDatabase({ ...defaultSessionLimits, url: current().applicationURL, poolSize: 8 }),
     );
     const controller = new AbortController();
     const engines = await Promise.all(pools.map((pool) => engineOn(pool, controller.signal)));
@@ -549,7 +549,9 @@ describe('deliveryOf', () => {
       .select(['subscriber', 'payload'])
       .where('dedupe_key', '=', 'routed-1')
       .execute();
-    await current().database.deleteFrom('outbox').where('dedupe_key', '=', 'routed-1').execute();
+    await asOwner(current().database, (open) =>
+      open.deleteFrom('outbox').where('dedupe_key', '=', 'routed-1').execute(),
+    );
     const copy = { ...messageTo(extraNotifierSubscriber('mail')), payload };
     expect(await deliver(copy, signal)).toEqual(ok({ thread: 'mail' }));
     const gone = { ...messageTo(extraNotifierSubscriber('gone')), payload };
@@ -600,7 +602,7 @@ describe('deliveryOf', () => {
     const copy = { ...messageTo(extraNotifierSubscriber('mail')), payload: problem };
     expect(await deliver(copy, signal)).toEqual(ok({ thread: 'mail' }));
     expect(posted).toEqual(['chat', 'mail']);
-    await current().database.deleteFrom('outbox').execute();
+    await asOwner(current().database, (open) => open.deleteFrom('outbox').execute());
   });
 
   test('skips a notice when no notifier is mounted, and refuses a subscriber nobody serves', async () => {

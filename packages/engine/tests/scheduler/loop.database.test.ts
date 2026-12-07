@@ -68,7 +68,7 @@ interface EngineSetup {
 async function engine(controller: AbortController, setup: EngineSetup = {}): Promise<Engine> {
   const started = await startEngine({
     database: setup.database ?? current().database,
-    url: current().url,
+    url: current().applicationURL,
     release: 'test-release',
     workflows: setup.workflows ?? builtInWorkflows(current().database),
     slots: setup.slots ?? 4,

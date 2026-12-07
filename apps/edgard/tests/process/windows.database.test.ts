@@ -21,7 +21,7 @@ import {
   type Tracker,
 } from '@edgar/core';
 import { transaction } from '@edgar/database';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { trackerTarget } from '@edgar/engine';
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
@@ -53,8 +53,10 @@ afterAll(async () => {
 
 /** Every test files on the same tracker, source and day, so each starts with no card owed and an empty day ledger. */
 beforeEach(async () => {
-  await sql`DELETE FROM owed_writes`.execute(current().database);
-  await sql`DELETE FROM incident_days`.execute(current().database);
+  await asOwner(current().database, async (open) => {
+    await sql`DELETE FROM owed_writes`.execute(open);
+    await sql`DELETE FROM incident_days`.execute(open);
+  });
 });
 
 const signal = new AbortController().signal;
@@ -352,9 +354,11 @@ async function owedOf(runs: readonly RunId[]) {
  */
 async function lockWaited(): Promise<boolean> {
   for (let attempt = 0; attempt < 100; attempt += 1) {
-    const waiting = await sql<{ readonly n: number }>`
-      SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(current().database);
+    const waiting = await asOwner(current().database, (open) =>
+      sql<{ readonly n: number }>`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(open),
+    );
     if ((waiting.rows[0]?.n ?? 0) > 0) return true;
     await Bun.sleep(10);
   }
@@ -475,7 +479,9 @@ describe('windowPorts', () => {
       step: 'evidence',
     };
     const listed = await ports.incidents(context, 'board', signal);
-    await current().database.deleteFrom('filed_cards').where('card', '=', 'card-8').execute();
+    await asOwner(current().database, (open) =>
+      open.deleteFrom('filed_cards').where('card', '=', 'card-8').execute(),
+    );
     expect(listed).toEqual(
       ok([
         { fingerprint: print, title: 'Timeouts', target: 'card-7' },

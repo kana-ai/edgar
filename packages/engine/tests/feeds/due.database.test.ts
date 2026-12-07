@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ok, type RunId } from '@edgar/core';
-import { freshDatabase, race, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, race, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { claimChecks, claimSweep, leaseSeconds } from '../../src/feeds/due';
 import { runningRun } from '../seed';
@@ -87,9 +87,11 @@ async function pause(milliseconds: number): Promise<void> {
  * @returns Whether one waits.
  */
 async function waitingOnLock(): Promise<boolean> {
-  const found = await sql<{ readonly waiting: boolean }>`
-    SELECT count(*) > 0 AS waiting FROM pg_stat_activity
-    WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(database());
+  const found = await asOwner(database(), (open) =>
+    sql<{ readonly waiting: boolean }>`
+      SELECT count(*) > 0 AS waiting FROM pg_stat_activity
+      WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(open),
+  );
   return found.rows[0]?.waiting === true;
 }
 

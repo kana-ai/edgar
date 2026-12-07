@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { ok, type RunId } from '@edgar/core';
 import { transaction } from '@edgar/database';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { adoptRuns, unknownWorkflowRuns } from '../../src/scheduler/adopt';
@@ -574,9 +574,11 @@ describe('adoptRuns', () => {
     ]);
     for (let waiting = 0; waiting < 2;) {
       await Bun.sleep(20);
-      const row = await sql<{ n: number }>`
-        SELECT count(*)::int AS n FROM pg_stat_activity
-        WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(database());
+      const row = await asOwner(database(), (open) =>
+        sql<{ n: number }>`
+          SELECT count(*)::int AS n FROM pg_stat_activity
+          WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(open),
+      );
       waiting = row.rows[0]?.n ?? 0;
     }
     blocker.resolve();
