@@ -379,10 +379,11 @@ export const Deciding = Triaged.extend({
   }),
 });
 
-/** After the plan was saved and the input and configuration frozen. */
+/** After the plan was saved and the input and configuration frozen; `overlapSince` is when the run began to wait, before its checkout, for an earlier open run whose plan changes the same paths or fixes the same targets, absent once it goes on. */
 export const Planned = Triaged.extend({
   plan: Plan,
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
+  overlapSince: z.iso.datetime().exactOptional(),
 });
 
 /** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */

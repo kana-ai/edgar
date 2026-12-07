@@ -545,6 +545,19 @@ describe('triage waits for an earlier run of the project to plan', () => {
     JSON.stringify({ decision: 'wait', reason, facts: [], run: named });
 
   /**
+   * Has the earlier run, which fixes the same target, open its pull request while the run waits for it after its plan, so the run goes on to its checkout.
+   * @param state The world.
+   */
+  function opensLater(state: World): void {
+    const pull = { title: 'Move minimatch', url: 'https://example.com/octo/example/pull/4' };
+    state.effects['plan-overlap-wait'] = [
+      (next) => {
+        next.others = next.others.map((other) => ({ ...other, pull }));
+      },
+    ];
+  }
+
+  /**
    * Builds a world whose triage waits for the earlier unplanned run.
    * @returns The world.
    */
@@ -552,6 +565,7 @@ describe('triage waits for an earlier run of the project to plan', () => {
     const state = world();
     state.others = [unplanned];
     state.replies.triage = waiting();
+    opensLater(state);
     return state;
   }
 
@@ -649,6 +663,7 @@ describe('triage waits for an earlier run of the project to plan', () => {
     const state = world();
     state.others = others;
     state.replies.triage = waiting(named);
+    opensLater(state);
     const driven = await drive(flow(state), state, finding);
     expect(driven.reached).not.toContain('triage-wait');
     expect(driven.reached).toContain('plan');

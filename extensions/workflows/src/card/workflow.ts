@@ -86,6 +86,8 @@ import { savedRound } from './history';
 import { Reply } from '../shared/reply';
 import { waitSeconds } from '../verdicts/triage';
 import { planWaitSeconds } from './plan';
+import { planOverlap } from './overlap';
+import { overlapCheckSeconds, overlapRechecked } from './claim';
 
 /**
  * The reads before triage: the pull requests merged or closed lately, and the open pull requests of the workspace's repositories.
@@ -248,6 +250,46 @@ function planSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       input: PlanChecked,
       output: z.union([Planned, Halt, Triaged, Deciding, Moved, PlanWaiting]),
       run: (context, reply) => planned(ports, context, reply),
+    }),
+    ...planOverlapSteps(ports),
+  ];
+}
+
+/**
+ * The check after the plan for an earlier open run already making the same change, the timed wait it may take for that run, and the step after it, which checks again.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function planOverlapSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineLocalStep({
+      name: 'plan-overlap',
+      stage: 1,
+      kind: 'local',
+      jumps: ['ended', 'plan-overlap-wait', 'slot'],
+      input: Planned,
+      output: z.union([Planned, Halt]),
+      run: (context, state) => planOverlap(ports, context, state),
+    }),
+    defineWaitStep({
+      name: 'plan-overlap-wait',
+      stage: 1,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: overlapCheckSeconds,
+      outlivesDeadline: true,
+      input: Planned,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'plan-overlap-again',
+      stage: 1,
+      kind: 'local',
+      jumps: ['plan-overlap'],
+      input: z.unknown(),
+      output: Planned,
+      run: (context) =>
+        overlapRechecked(ports, context, 'plan-overlap-wait', Planned, 'plan-overlap'),
     }),
   ];
 }

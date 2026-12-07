@@ -125,7 +125,7 @@ export function likeness(own: readonly ChangedLines[], other: readonly ChangedLi
 export const overlapCheckSeconds = 30 * 60;
 
 /** How long a run waits in all for those runs before it goes on anyway, in seconds. */
-const overlapWaitSeconds = 3 * 24 * 3600;
+export const overlapWaitSeconds = 3 * 24 * 3600;
 
 /** A state either check for another change that already makes the run's change reads: before the first review round, or before the claim. */
 export type Checked = z.infer<typeof Reviewable> | z.infer<typeof Vetted>;

@@ -125,7 +125,7 @@ function otherCards(state: Pick<z.infer<typeof Seen>, 'input' | 'others'>, ask: 
       `- ${title}${namedText(key, url)}${targets === undefined ? '' : `; fixes: ${targets.join(', ')}`}${paths === undefined ? '' : `; plans to change: ${paths.join(', ')}`}${pull === undefined ? '' : `; Edgar's pull request: ${pull.title} (${pull.url})`}`,
   );
   return [
-    `Other open cards of this project that Edgar already has runs for (${state.others.length}), each with the packages its run fixes, as repository|ecosystem|package, and the paths its plan changes, when known, and the pull request Edgar opened for it, if any. ${ask}`,
+    `Other open cards of this project, and of other projects on the same repository, that Edgar already has runs for (${state.others.length}), each with the packages its run fixes, as repository|ecosystem|package, and the paths its plan changes, when known, and the pull request Edgar opened for it, if any. ${ask}`,
     ...(own === undefined
       ? []
       : [

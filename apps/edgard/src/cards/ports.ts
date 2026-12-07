@@ -340,7 +340,7 @@ export function cardPorts(context: CardContext): CardPorts {
     ...closingOf(context.silences, context.provenReasons),
     forges: context.forges,
     limits: limitsOf(workspace),
-    others: othersOf(),
+    others: othersOf(workspace.projects),
     ...comparingOf(context),
     ...partPortsOf(database, workspace.projects),
     movable: movableOf(),
