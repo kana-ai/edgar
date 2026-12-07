@@ -193,20 +193,126 @@ export function heldOpen(
       : [{ what: cutAtWord(stopped, 300), why: 'My review stopped short of clean.' }];
   const leftOpen = [...placed, ...stop];
   if (leftOpen.length === 0) return personHeld({ ...vetting, leftOpen }, state);
-  return personHeld(
-    {
-      ...vetting,
-      untested: [...found, ...vetting.untested].slice(0, 50),
-      risk: leftRisks[vetting.risk],
-      riskReason: stopped ?? 'My review still upholds findings in this change.',
-      verdict: 'hold',
-      question:
-        vetting.question ?? 'Should a person check what my review left open before the merge?',
-      recommendation: vetting.recommendation ?? 'stop',
-      leftOpen,
-    },
-    state,
+  return personHeld(leftHeld(vetting, leftOpen, found, stopped ?? upheldReason), state);
+}
+
+/** Why a change is held for findings its review still upholds. */
+const upheldReason = 'My review still upholds findings in this change.';
+
+/**
+ * Holds a verdict for what a review left open: each entry is kept apart and listed as untested, before what the verdict lists, at a risk of at least medium, with the reason given, and the verdict's own question and recommendation when it has them.
+ * @param vetting The verdict.
+ * @param leftOpen What the review left open.
+ * @param listed The entries to list as untested.
+ * @param riskReason Why the change is held.
+ * @returns The held verdict.
+ */
+function leftHeld(
+  vetting: z.infer<typeof Vetting>,
+  leftOpen: NonNullable<z.infer<typeof Vetting>['leftOpen']>,
+  listed: z.infer<typeof Vetting>['untested'],
+  riskReason: string,
+): z.infer<typeof Vetting> {
+  return {
+    ...vetting,
+    untested: [...listed, ...vetting.untested].slice(0, 50),
+    risk: leftRisks[vetting.risk],
+    riskReason,
+    verdict: 'hold',
+    question:
+      vetting.question ?? 'Should a person check what my review left open before the merge?',
+    recommendation: vetting.recommendation ?? 'stop',
+    leftOpen,
+  };
+}
+
+/**
+ * Reads an untested item for matching only: lower case, with every run of punctuation and space as one space, so an item reworded only in those is the same item.
+ * @param text The item.
+ * @returns The text to match on.
+ */
+function plain(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
+    .trim();
+}
+
+/**
+ * Keeps on the verdict of a second look every hold only Edgar sets, so a second look rewrites the verdict's words and drops what CI or evidence disproved but never lifts them: what review left open stays open, listed as untested once, and the checks only a person can run stay, recommending stop when one is rated a blocker or not rated, as stillChecked says; a verdict stored before person checks were kept finds them in the rounds, as personHeld does. A second look that holds keeps its own reason, question and recommendation; one that ships is held with Edgar's reason and keeps the recommendation the earlier verdict gave. A hold for another part is kept by partHeld.
+ * @param vetting The second look's verdict.
+ * @param earlier The verdict it judged again.
+ * @param state The review rounds, a revision's handed over included, and the checks carried across a plan sent back, which rate the checks.
+ * @returns The verdict, held for everything only Edgar sets.
+ */
+export function stillHeld(
+  vetting: z.infer<typeof Vetting>,
+  earlier: z.infer<typeof Vetting>,
+  state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
+): z.infer<typeof Vetting> {
+  const { leftOpen, personChecks } = earlier;
+  const marked = leftOpen === undefined ? {} : { leftOpen };
+  const recommendation = vetting.verdict === 'ship' ? earlier.recommendation : undefined;
+  const kept = recommendation === undefined ? vetting : { ...vetting, recommendation };
+  const open = leftOpen ?? [];
+  const listed = new Set(vetting.untested.map((entry) => plain(entry.what)));
+  const missing = open.flatMap(({ path: _path, ...entry }) =>
+    listed.has(plain(entry.what)) ? [] : [entry],
   );
+  const reason = vetting.verdict === 'hold' ? vetting.riskReason : upheldReason;
+  const left = open.length === 0 ? { ...kept, ...marked } : leftHeld(kept, open, missing, reason);
+  const held =
+    personChecks === undefined ? personHeld(left, state) : stillChecked(left, personChecks, state);
+  return held.verdict === 'hold' ? held : { ...vetting, ...marked };
+}
+
+/**
+ * Holds a verdict for the checks only a person can run that an earlier verdict listed, recommending stop when one is rated a blocker, not rated, or not found in the rounds.
+ * @param vetting The verdict.
+ * @param personChecks The checks, as the earlier verdict lists them.
+ * @param state The review rounds and the checks carried across a plan sent back, which rate them.
+ * @returns The verdict, held when any check is listed.
+ */
+function stillChecked(
+  vetting: z.infer<typeof Vetting>,
+  personChecks: readonly string[],
+  state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
+): z.infer<typeof Vetting> {
+  if (personChecks.length === 0) return vetting;
+  const rated = new Map(personFindings(state).map((finding) => [personLine(finding), finding]));
+  return checksHeld(
+    vetting,
+    personChecks,
+    personChecks.some((check) => blocks(rated.get(check))),
+  );
+}
+
+/** A verdict with no word of the verifier's in it, which Edgar's own holds build on. */
+const blank: z.infer<typeof Vetting> = {
+  untested: [],
+  risk: 'low',
+  riskReason: '',
+  verdict: 'ship',
+};
+
+/**
+ * Tells whether only Edgar's own holds hold a verdict, so a second look has nothing of the verifier's to judge again: it lists what review left open, checks only a person can run or other parts declined, nobody left a push unjudged, everything it lists as untested is what review left open, so no claim of the verifier's, as one a hand-over joined in, goes unjudged, and its reason and question are exactly what Edgar writes for those holds on a verdict the verifier shipped; a reason or question of the verifier's own, as a hold it gave itself, keeps the second look.
+ * @param vetting The verdict.
+ * @returns Whether only Edgar's holds hold it.
+ */
+export function onlyEdgarHolds(vetting: z.infer<typeof Vetting>): boolean {
+  const { leftOpen = [], personChecks = [], partEndings = [] } = vetting;
+  const holds = leftOpen.length + personChecks.length + partEndings.length;
+  if (vetting.unjudged === true || holds === 0) return false;
+  const open = new Set(leftOpen.map((entry) => plain(entry.what)));
+  if (vetting.untested.some((entry) => !open.has(plain(entry.what)))) return false;
+  const left = leftOpen.length === 0 ? blank : leftHeld(blank, leftOpen, [], upheldReason);
+  const checked = personChecks.length === 0 ? left : checksHeld(left, personChecks, true);
+  const own =
+    partEndings.length === 0
+      ? checked
+      : endingsHeld(checked, partEndings, checked.verdict === 'hold');
+  return own.riskReason === vetting.riskReason && own.question === vetting.question;
 }
 
 /** Why a change is held when nothing else holds it but checks only a person can run. */
@@ -247,9 +353,31 @@ function personHeld(
 ): z.infer<typeof Vetting> {
   const found = personFindings(state);
   if (found.length === 0 || vetting.personChecks !== undefined) return vetting;
-  const personChecks = found.map(personLine);
+  return checksHeld(vetting, found.map(personLine), found.some(blocks));
+}
+
+/**
+ * Tells whether a check only a person can run recommends stop: one rated a blocker, or not rated, or not known.
+ * @param finding The check, or undefined when it is not known.
+ * @returns Whether it blocks.
+ */
+function blocks(finding: z.infer<typeof Finding> | undefined): boolean {
   const minor: readonly (string | undefined)[] = ['major', 'suggestion'];
-  const blocker = found.some((finding) => !minor.includes(finding.severity));
+  return finding === undefined || !minor.includes(finding.severity);
+}
+
+/**
+ * Holds a verdict for the checks only a person can run, as personHeld says, given the lines that name them and whether one blocks.
+ * @param vetting The verdict.
+ * @param personChecks The checks, as a verdict lists them.
+ * @param blocker Whether one is rated a blocker or not rated.
+ * @returns The held verdict.
+ */
+function checksHeld(
+  vetting: z.infer<typeof Vetting>,
+  personChecks: readonly string[],
+  blocker: boolean,
+): z.infer<typeof Vetting> {
   const held = vetting.verdict === 'hold';
   return {
     ...vetting,
@@ -258,7 +386,7 @@ function personHeld(
     verdict: 'hold',
     question: personQuestion(personChecks, held ? vetting.question : undefined),
     recommendation: blocker ? 'stop' : (vetting.recommendation ?? 'ship'),
-    personChecks,
+    personChecks: [...personChecks],
   };
 }
 
@@ -296,7 +424,25 @@ export function partHeld(
   );
   if (partEndings.length === 0) return vetting;
   if (vetting.partEndings?.join('\n') === partEndings.join('\n')) return vetting;
-  const held = vetting.verdict === 'hold' && vetting.partEndings === undefined;
+  return endingsHeld(
+    vetting,
+    partEndings,
+    vetting.verdict === 'hold' && vetting.partEndings === undefined,
+  );
+}
+
+/**
+ * Holds a verdict for the other parts that were declined, as partHeld says, given the lines that name them and whether a hold from elsewhere already gives the reason and the first question.
+ * @param vetting The verdict.
+ * @param partEndings Each declined part with its repository and reason.
+ * @param held Whether a hold from elsewhere keeps its reason and question.
+ * @returns The held verdict.
+ */
+function endingsHeld(
+  vetting: z.infer<typeof Vetting>,
+  partEndings: readonly string[],
+  held: boolean,
+): z.infer<typeof Vetting> {
   return {
     ...vetting,
     risk: leftRisks[vetting.risk],
@@ -304,6 +450,6 @@ export function partHeld(
     verdict: 'hold',
     question: partQuestion(partEndings, held ? vetting.question : undefined),
     recommendation: 'stop',
-    partEndings,
+    partEndings: [...partEndings],
   };
 }

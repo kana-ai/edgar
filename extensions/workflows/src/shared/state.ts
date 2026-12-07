@@ -790,10 +790,13 @@ export const Asks = z.strictObject({
   stage: cardStage.exclude(['review']).exactOptional(),
 });
 
+/** The most review rounds a revision hands over, and a drafted state keeps of every revision's, the newest kept. */
+export const handedRoundLimit = 20;
+
 /** The most changed paths whose digests a drafted state keeps to tell what a later push changed. */
 export const seenLimit = 200;
 
-/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, what CI reported on the head the verifier's second look read, absent before it read any, whether nobody was told of the pull request yet, true when it opens as a draft and false once it is announced ready for review, absent for a state stored before this was kept, which is settled once from what was sent and decided, and what the comment of the last push handed over asked Edgar to do itself, on the head it was handed over at, which holds only while that head stands; the newest head whose pictures the body shows are known to still show, as taken there or checked against what later pushes changed, absent for a state stored before this was kept, the head the first pictures were taken at, a digest of what the change does to each path at the head last checked, absent when it changes too many, and whether the run ends once it took the pictures of a stopped repair again. */
+/** After the draft pull request was opened, whether the forge said its repository is private, false for a state stored before it did, with the CI stage's progress, the fixes pushed for real CI failures, none for a state drafted before repairs, its catch-ups with the base, the head the verifier judged again with CI's result, absent before it did, how many pushes revisions handed over, absent before the first, whether the last push handed over came with no check of Edgar's run on it, whether Edgar last left the pull request a draft or ready and the head it decided on, absent before it first decided, so a person's later choice holds on that head and every new head gets a fresh decision, and the choice a person had made that the last decision overrode, which the card hears, what CI reported on the head the verifier's second look read, absent before it read any, whether nobody was told of the pull request yet, true when it opens as a draft and false once it is announced ready for review, absent for a state stored before this was kept, which is settled once from what was sent and decided, and what the comment of the last push handed over asked Edgar to do itself, on the head it was handed over at, which holds only while that head stands; the newest head whose pictures the body shows are known to still show, as taken there or checked against what later pushes changed, absent for a state stored before this was kept, the head the first pictures were taken at, a digest of what the change does to each path at the head last checked, absent when it changes too many, whether the run ends once it took the pictures of a stopped repair again, and the review rounds of the revisions that handed pushes over, numbered after the run's own and newest kept, which the verifier's second look reads, absent before the first such round. */
 export const Drafted = Committed.extend({
   pull: z.strictObject({
     number: z.int().min(1),
@@ -819,6 +822,7 @@ export const Drafted = Committed.extend({
     .refine((paths) => Object.keys(paths).length <= seenLimit)
     .exactOptional(),
   stopping: z.literal(true).exactOptional(),
+  handedRounds: z.array(RoundFacts).max(handedRoundLimit).exactOptional(),
 });
 
 /** A person's instruction for the next round, given beside an option or alone. */
@@ -947,7 +951,7 @@ export const PullConflict = z.strictObject({
   head: commitId,
 });
 
-/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its repository, number, link, the head it pushed, or the head it read when it pushed nothing and only asks, its verifier's verdict on what it changed, what Edgar's own checks ran on the pushed tree, absent when none ran on it, as for a review's fixes, and what the comment asked Edgar to do itself. */
+/** What the merge wait ends with when a revision pushed to the pull request and handed the push over: its repository, number, link, the head it pushed, or the head it read when it pushed nothing and only asks, its verifier's verdict on what it changed, what Edgar's own checks ran on the pushed tree, absent when none ran on it, as for a review's fixes, what the comment asked Edgar to do itself, and the revision's review rounds without their changed lines, so the run's second look reads what they upheld and dropped, absent when it reviewed nothing or was stored before rounds were handed over. */
 export const PullPushed = z.strictObject({
   repository: z.string().min(1),
   number: z.int(),
@@ -957,6 +961,7 @@ export const PullPushed = z.strictObject({
   vetting: Vetting,
   verify: VerifyFacts.exactOptional(),
   asks: Asks.exactOptional(),
+  rounds: z.array(RoundFacts).max(handedRoundLimit).exactOptional(),
 });
 export type PullPushed = z.infer<typeof PullPushed>;
 

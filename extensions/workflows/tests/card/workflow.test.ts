@@ -2031,12 +2031,18 @@ describe('a check only a person can run', () => {
   const replanned = planReply({ type: 'bug-fix' });
 
   /**
-   * Asserts the run opened a draft that names the person check, with nothing sent to the fixer or judged again.
+   * Asserts the run opened a draft that names the person check, with nothing sent to the fixer, and no second look paid for a hold only Edgar gave.
    * @param state The world after the run.
    */
   function heldForPerson(state: World): void {
     expect(state.log).not.toContain('agent:revet');
     expect(state.log).not.toContain('forge:ready');
+    expect(state.stored.get('ready')).toMatchObject({
+      vetting: {
+        verdict: 'hold',
+        personChecks: ['No live run against a real database server (src/store.ts)'],
+      },
+    });
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
       '**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)',
@@ -2120,6 +2126,7 @@ describe('a check only a person can run', () => {
       .object({ vetting: z.object({ recommendation: z.string(), question: z.string() }) })
       .parse(state.stored.get('branch')).vetting;
     expect(vetting.recommendation).toBe('ship');
+    expect(state.log).toContain('agent:revet');
     expect(vetting.question).toStartWith('Is the new index right? Can a person run this check');
     expect(vetting.question).toContain('No live run against a real database server');
   });
@@ -6009,7 +6016,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     leftOpen: [leftOpen],
   };
 
-  test("a hold for what a revision's review left open is never lifted by the second look, and the body keeps listing it", async () => {
+  test("a hold for what a revision's review left open, with nothing of the verifier's in it, is never lifted and costs no second look, and the body keeps listing it", async () => {
     const state = pushedTo(openHold);
     state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
     const driven = await drive(flow(state), state, team);
@@ -6021,6 +6028,90 @@ describe('every push to its own pull request ends with one fresh decision on tha
     });
     expect(state.edits.at(-1)?.body).toContain('Double submit on Enter (src/button.ts)');
     expect(state.log).toContain('forge:toDraft');
+  });
+
+  test('a hold for a check only a person can run is judged again on the new head once CI passed, and a second look that ships rewrites its words but keeps it a draft with the check', async () => {
+    const check = 'No live run against a real database server (src/store.ts)';
+    const state = pushedTo({ ...holdVetting, personChecks: [check] });
+    state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('revetted');
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
+    const judged = Drafted.parse(state.stored.get('ready'));
+    expect(judged.revetted).toBe(revisedHead);
+    expect(judged.vetting).toMatchObject({
+      verdict: 'hold',
+      recommendation: 'stop',
+      personChecks: [check],
+    });
+    expect(judged.vetting.riskReason).not.toBe(holdVetting.riskReason);
+    expect(state.log).toContain('forge:toDraft');
+    expect(Drafted.parse(state.stored.get('watch')).marked).toBe('draft');
+  });
+
+  /** A revision's round that dropped a claim with the evidence that disproved it, and upheld a check only a person can run, rated major. */
+  const revisionRound = {
+    round: 1,
+    changedPaths: ['src/store.ts'],
+    diffLines: 3,
+    fingerprint: { kind: 'computed', value: 'rev-1' },
+    upheld: [],
+    reReviewed: false,
+    unreviewed: null,
+    dropped: [
+      {
+        finding: { id: 'f7', path: 'go.sum', summary: 'Hashes written without a download.' },
+        reason: 'The hashes match the checksum database.',
+      },
+    ],
+    personChecks: [
+      {
+        id: 'f8',
+        path: 'src/store.ts',
+        summary: 'No live run against a real database server.',
+        severity: 'major',
+        personCheck: true,
+      },
+    ],
+  };
+
+  test("the second look reads the rounds a revision handed over, numbered after the run's own, and a check the revision rated major keeps the verifier's recommendation", async () => {
+    const storeCheck = 'No live run against a real database server (src/store.ts)';
+    const pushed = { ...holdVetting, recommendation: 'ship', personChecks: [storeCheck] };
+    const state = pushedTo(pushed);
+    state.pulls = [{ ...handed(pushed), rounds: [revisionRound] }];
+    state.replies.revet = JSON.stringify({ ...holdVetting, recommendation: 'ship' });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const prompt = state.prompts.find((entry) => entry.includes('judge the change again')) ?? '';
+    expect(prompt).toContain(
+      '- dropped f7 go.sum: Hashes written without a download. Why: The hashes match the checksum database.',
+    );
+    const judged = Drafted.parse(state.stored.get('ready'));
+    const last = Math.max(...judged.rounds.map((round) => round.round));
+    expect(judged.handedRounds?.map((round) => round.round)).toEqual([last + 1]);
+    expect(judged.vetting).toMatchObject({
+      verdict: 'hold',
+      recommendation: 'ship',
+      personChecks: [storeCheck],
+    });
+  });
+
+  test("a hold only Edgar gave, handed over onto the run's own verdict that lists what the verifier found untested, still gets its second look", async () => {
+    const state = pushedTo(openHold);
+    state.replies.vet = JSON.stringify({
+      ...shipVetting,
+      untested: [{ what: 'The payment retry', why: 'No test drives it' }],
+    });
+    state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
+    expect(Drafted.parse(state.stored.get('ready')).vetting).toMatchObject({
+      verdict: 'hold',
+      leftOpen: [leftOpen],
+    });
   });
 
   test('a later revision whose review cleared what an earlier one left open lets the second look lift the hold', async () => {
@@ -6042,7 +6133,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(Drafted.parse(state.stored.get('ready')).vetting.verdict).toBe('ship');
   });
 
-  test('a later push nobody judged, handed over with no left-open marker, keeps the hold an earlier revision left open, with no second look', async () => {
+  test('a later push nobody judged, handed over with no left-open marker, keeps the hold an earlier revision left open through the second look its own untested item gets', async () => {
     const state = pushedTo(openHold);
     const third = '9'.repeat(40);
     const { leftOpen: _leftOpen, ...unjudged } = openHold;
@@ -6062,7 +6153,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).not.toContain('agent:revet');
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
     expect(Drafted.parse(state.stored.get('ready')).vetting).toMatchObject({
       verdict: 'hold',
       leftOpen: [leftOpen],

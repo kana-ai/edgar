@@ -48,12 +48,14 @@ import {
   commitId,
   Finding,
   Halt,
+  handedRoundLimit,
   ProjectFacts,
   Proved,
   reask,
   Refused,
   Reviewable,
   Reviewed,
+  RoundFacts,
   RunInput,
   Slotted,
   slotFacts,
@@ -183,7 +185,7 @@ const RevisedCheck = z.strictObject({
   advisory: z.literal(true).exactOptional(),
 });
 
-/** After the reviser answered without a question; the checks, the gates and the push fill in as they run, with the verifier's verdict on the revision, the findings review still upholds, why the review loop stopped short of clean, what refused the edits other than a failing check, the files of edits the gates held back, and the reviser's last question when it still had one past the answers Edgar gives, which a state from before the gates, or from before the files were kept, lacks. */
+/** After the reviser answered without a question; the checks, the gates and the push fill in as they run, with the verifier's verdict on the revision, the findings review still upholds, its review rounds for the hand-over, why the review loop stopped short of clean, what refused the edits other than a failing check, the files of edits the gates held back, and the reviser's last question when it still had one past the answers Edgar gives, which a state from before the gates, or from before the files were kept, lacks. */
 const Revised = Ready.extend({
   said: ReviserReply.omit({ question: true }),
   verify: z
@@ -200,6 +202,7 @@ const Revised = Ready.extend({
   unpushed: z.array(z.string().min(1)).max(100).exactOptional(),
   ran: VerifyFacts.exactOptional(),
   asked: prose(240).exactOptional(),
+  rounds: z.array(RoundFacts).max(handedRoundLimit).exactOptional(),
 });
 
 /** What card.to-pr's gates read from the revised run; other keys are ignored. */
@@ -928,11 +931,40 @@ async function judgedRevision(
     vetting,
     open: state.rounds.at(-1)?.upheld ?? [],
     ...(state.stopped === undefined ? {} : { stopped: state.stopped }),
+    ...handedRounds(state.rounds),
   });
 }
 
 /**
- * Hands a push to the run that opened the pull request, found by the pull request, with the verifier's verdict, what verify ran on the pushed tree and what the comment asked Edgar to do itself, so that run waits for CI on the pushed head and decides afresh from what ran on it and what was asked; a push from before the gates hands over no checks and a verdict held for a person; a comment that asks Edgar to run the checks again hands none, so they run again; nothing pushed hands over only what was asked, at the head the revision read, with a verdict that adds no hold; nothing pushed and nothing asked, or a reviser that still asks, hands nothing over.
+ * The review rounds a revision hands over with its push, the newest kept, lean as `lean` says: none when it reviewed nothing.
+ * @param rounds The revision's review rounds.
+ * @returns The rounds to hand over, or nothing.
+ */
+function handedRounds(rounds: readonly z.infer<typeof RoundFacts>[]): {
+  readonly rounds?: z.infer<typeof RoundFacts>[];
+} {
+  if (rounds.length === 0) return {};
+  return { rounds: rounds.slice(-handedRoundLimit).map(lean) };
+}
+
+/**
+ * A review round as a revision hands it over: without the lines it changed, and each finding without why it matters or the code it suggests, which nothing after the hand-over reads.
+ * @param round The round.
+ * @returns The round to hand over.
+ */
+function lean({ hunks: _hunks, ...round }: z.infer<typeof RoundFacts>): z.infer<typeof RoundFacts> {
+  const bare = ({ why: _why, suggestion: _suggestion, ...finding }: z.infer<typeof Finding>) =>
+    finding;
+  return {
+    ...round,
+    upheld: round.upheld.map(bare),
+    dropped: round.dropped.map(({ finding, reason }) => ({ finding: bare(finding), reason })),
+    ...(round.personChecks === undefined ? {} : { personChecks: round.personChecks.map(bare) }),
+  };
+}
+
+/**
+ * Hands a push to the run that opened the pull request, found by the pull request, with the verifier's verdict, what verify ran on the pushed tree, the revision's review rounds and what the comment asked Edgar to do itself, so that run waits for CI on the pushed head and decides afresh from what ran on it and what was asked; a push from before the gates hands over no checks and a verdict held for a person; a comment that asks Edgar to run the checks again hands none, so they run again; nothing pushed hands over only what was asked, at the head the revision read, with a verdict that adds no hold; nothing pushed and nothing asked, or a reviser that still asks, hands nothing over.
  * @param ports The ports.
  * @param context The step's context, whose transaction the hand-over joins.
  * @param outcome The replied state, or the halt.
@@ -959,6 +991,7 @@ async function handed(
     vetting,
     ...(ran === undefined || asks.checks === true ? {} : { verify: ran }),
     ...(asking ? { asks } : {}),
+    ...(outcome.head === null || outcome.rounds === undefined ? {} : { rounds: outcome.rounds }),
   });
   return ok(outcome);
 }
