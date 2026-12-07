@@ -34,7 +34,7 @@ export function isCancelled(signal: AbortSignal): boolean {
 export interface StepSnapshot {
   readonly delivery: Delivery | null;
   readonly attempt: number;
-  /** The outage requeues the step already had; they spend no attempt but lengthen the next outage's backoff. */
+  /** The outage requeues the step already had; they spend no attempt but lengthen the next outage's backoff, and the step fails as exhausted after `outageRequeues`. */
   readonly requeues: number;
   /** The rate limits the step already waited out; they spend no attempt, and the step waits out at most `rateLimitWaits`. */
   readonly rateLimited: number;
@@ -88,6 +88,9 @@ export function decide<Output>(
   return { do: 'fail', failure: { ...failure, retry: attemptsLeft ? 'permanent' : 'exhausted' } };
 }
 
+/** The most outages one step is requeued for, about half an hour of waiting at the default 30-second cap and longer for a step whose policy waits longer, before it fails as exhausted with the last one, so an outage that never passes, such as a local failure marked temporary, cannot keep a run waiting until its deadline. */
+export const outageRequeues = 120;
+
 /** The most rate limits one step waits out, each at most an hour, before it fails as exhausted. */
 export const rateLimitWaits = 6;
 
@@ -133,12 +136,12 @@ function waitOut<Output>(
 }
 
 /**
- * Requeues the run after an outage without spending an attempt, until the run's deadline; the requeue keeps the outage, so the journal says why the run waits.
- * @param step The step, for its run deadline.
+ * Requeues the run after an outage without spending an attempt, until the run's deadline or `outageRequeues` requeues of the step, whichever comes first; the requeue keeps the outage, so the journal says why the run waits.
+ * @param step The step, for its run deadline and the outage requeues it had.
  * @param failure The outage.
  * @param afterSeconds The backoff before the run is ready again.
  * @param now The current time.
- * @returns A requeue, or a failure marked exhausted when the backoff would pass the deadline.
+ * @returns A requeue, or a failure marked exhausted when the step was requeued as often as it may or the backoff would pass the deadline.
  */
 function requeue<Output>(
   step: StepSnapshot,
@@ -146,7 +149,8 @@ function requeue<Output>(
   afterSeconds: number,
   now: Date,
 ): Decision<Output> {
-  return now.getTime() + afterSeconds * 1000 >= step.deadline.getTime()
+  return step.requeues >= outageRequeues ||
+    now.getTime() + afterSeconds * 1000 >= step.deadline.getTime()
     ? { do: 'fail', failure: { ...failure, retry: 'exhausted' } }
     : { do: 'requeue', afterSeconds, failure };
 }

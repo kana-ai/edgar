@@ -4,6 +4,7 @@ import {
   cancelReason,
   decide,
   interruption,
+  outageRequeues,
   rateLimitWaits,
   shutdownReason,
   type StepSnapshot,
@@ -83,6 +84,16 @@ describe('decide', () => {
     });
     const closeDeadline = { ...lookupStep, deadline: new Date(now.getTime() + 500) };
     expect(decide(closeDeadline, err(outage), open)).toEqual({
+      do: 'fail',
+      failure: { ...outage, retry: 'exhausted' },
+    });
+  });
+
+  test('fails an outage that keeps coming back as exhausted with it once its step was requeued as often as it may, though the deadline is far', async () => {
+    const outage = { ...failure('unavailable', 'temporary', 'not_sent'), code: 'error_git_failed' };
+    const almost = { ...lookupStep, requeues: outageRequeues - 1 };
+    expect(decide(almost, err(outage), open).do).toBe('requeue');
+    expect(decide({ ...lookupStep, requeues: outageRequeues }, err(outage), open)).toEqual({
       do: 'fail',
       failure: { ...outage, retry: 'exhausted' },
     });

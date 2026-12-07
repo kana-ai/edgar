@@ -14,7 +14,7 @@ import {
   type Step,
 } from '../../src/steps/define';
 import { enqueueNotice } from '../../src/delivery/notify';
-import { rateLimitWaits } from '../../src/machine/decide';
+import { outageRequeues, rateLimitWaits } from '../../src/machine/decide';
 import { reap } from '../../src/scheduler/reaper';
 import { wakeDue } from '../../src/scheduler/wake';
 import { executeStep, insertStep } from '../../src/steps/execute';
@@ -1190,6 +1190,49 @@ describe('executeStep', () => {
     const outcome = await executeStep(execution(fence), limited, row);
     expect(outcome).toEqual(ok({ step: 'pending', run: 'pending' }));
     expect((await journal(fence)).at(-1)).toBe('run_requeued');
+  });
+
+  test('fails a step whose same outage requeued it as often as it may as exhausted with that outage, so the run ends', async () => {
+    const fence = await runningRun(database());
+    const outage: CallFailure & { readonly code: string } = {
+      code: 'error_git_failed',
+      kind: 'unavailable',
+      retry: 'temporary',
+      progress: 'not_sent',
+    };
+    const stuck = defineRemoteStep({
+      name: 'stuck',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'idempotent',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => err(outage),
+    });
+    const row = await stepOf(fence, stuck);
+    for (let index = 0; index < outageRequeues; index += 1)
+      await transaction(database(), (open) =>
+        append(open, {
+          runId: fence.runId,
+          actor: { kind: 'engine', id: 'scheduler' },
+          release,
+          event: {
+            type: 'run_requeued',
+            data: { afterSeconds: 1, step: row.id, kind: 'unavailable', code: 'error_git_failed' },
+          },
+        }),
+      );
+    const outcome = await executeStep(execution(fence), stuck, row);
+    expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
+    const failed = await database()
+      .selectFrom('steps')
+      .select(sql<string>`failure->>'code'`.as('code'))
+      .select(sql<string>`failure->>'retry'`.as('retry'))
+      .where('id', '=', row.id)
+      .executeTakeFirstOrThrow();
+    expect(failed).toEqual({ code: 'error_git_failed', retry: 'exhausted' });
   });
 
   test('backs an outage off longer with each outage requeue of its step, and records why it requeued', async () => {
