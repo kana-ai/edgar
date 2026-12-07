@@ -35,6 +35,9 @@ const defaultBounds: LookupBounds = { now: () => Date.now(), timeoutMilliseconds
 /** How long an answer is remembered before the chat service is asked again: somebody may have joined since. */
 const rememberedMilliseconds = 15 * 60 * 1000;
 
+/** The signal of the lookups' caller: the doctor is never cancelled from outside, so only the run's own bound stops them. */
+const uncancelled = new AbortController().signal;
+
 /** The most answers remembered; the oldest is forgotten first. */
 const maximumRemembered = 1000;
 
@@ -102,7 +105,7 @@ function chatSender(
 }
 
 /**
- * Looks up each address the chat service has not answered for in fifteen minutes, two at once and within the run's bound, keeping every answer as it comes, so one that came before a timeout is not asked again; a failed, cancelled or timed out lookup stops them all, since nobody can then be called not found.
+ * Looks up each address the chat service has not answered for in fifteen minutes when the run starts, two at once and within the run's bound, keeping every answer as it comes, so one that came before a timeout is not asked again; a failed, cancelled or timed out lookup stops them all, since nobody can then be called not found.
  * @param mountId The chat mount, whose answers are kept apart.
  * @param lookup The chat sender's lookup.
  * @param emails The addresses.
@@ -116,27 +119,29 @@ async function unfound(
   bounds: LookupBounds,
 ): Promise<Result<readonly string[], string>> {
   const keyOf = (email: string) => `${mountId}\n${email}`;
-  const fresh = (email: string) => {
+  const started = bounds.now();
+  const answers = new Map<string, boolean>();
+  for (const email of emails) {
     const had = remembered.get(keyOf(email));
-    return had !== undefined && bounds.now() - had.at <= rememberedMilliseconds ? had : undefined;
-  };
-  const asked = emails.filter((email) => fresh(email) === undefined);
+    if (had !== undefined && started - had.at <= rememberedMilliseconds)
+      answers.set(email, had.found);
+  }
+  const asked = emails.filter((email) => !answers.has(email));
   const options = {
     limit: lookupsAtOnce,
-    signal: new AbortController().signal,
+    signal: uncancelled,
     timeoutMilliseconds: bounds.timeoutMilliseconds,
   };
   const looked = await fanOut(asked, options, async (email, _index, signal) => {
     const account = await lookup(email, signal);
     if (!account.ok) return account;
-    const answer: readonly [string, boolean] = [email, account.value !== undefined];
-    remember(keyOf(email), answer[1], bounds.now());
-    return ok(answer);
+    answers.set(email, account.value !== undefined);
+    remember(keyOf(email), account.value !== undefined, bounds.now());
+    return ok(undefined);
   });
   if (!looked.ok)
     return err(looked.error.code === 'failed' ? looked.error.first.code : looked.error.code);
-  const answers = new Map(looked.value);
-  return ok(emails.filter((email) => (answers.get(email) ?? fresh(email)?.found) === false));
+  return ok(emails.filter((email) => answers.get(email) === false));
 }
 
 /**

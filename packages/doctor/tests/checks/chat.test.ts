@@ -227,4 +227,34 @@ describe('checkChatAccounts', () => {
     await checkChatAccounts(workspace, [chat], environment, emails, bounds);
     expect(asked).toEqual(['ada@example.com', 'grace@example.com', 'grace@example.com']);
   });
+
+  test('still names a member whose remembered answer grows old while the others are looked up', async () => {
+    let now = 0;
+    const asked: string[] = [];
+    const lookup = async (email: string) => {
+      asked.push(email);
+      now += 1_000_000;
+      return ok(undefined);
+    };
+    const chat = mounted('chat', lookup);
+    const bounds = { now: () => now, timeoutMilliseconds: 15_000 };
+    await checkChatAccounts(workspace, [chat], environment, unlinked(['ada@example.com']), bounds);
+    now += 900_000;
+    const emails = unlinked(['ada@example.com', 'grace@example.com']);
+    const checks = await checkChatAccounts(workspace, [chat], environment, emails, bounds);
+    expect(asked).toEqual(['ada@example.com', 'grace@example.com']);
+    expect(checks.map(({ status, detail }) => [status, detail.split(',')[0]])).toEqual([
+      ['warn', 'Chat finds nobody at ada@example.com'],
+      ['warn', 'Chat finds nobody at grace@example.com'],
+    ]);
+  });
+
+  test('asks each chat mount on its own, never reusing the answer of another', async () => {
+    const first = finds([]);
+    const second = finds([]);
+    const emails = unlinked(['ada@example.com']);
+    await checkChatAccounts(workspace, [mounted('chat', first.lookup)], environment, emails);
+    await checkChatAccounts(workspace, [mounted('chat', second.lookup)], environment, emails);
+    expect([first.asked, second.asked]).toEqual([['ada@example.com'], ['ada@example.com']]);
+  });
 });
