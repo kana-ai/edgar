@@ -148,6 +148,27 @@ describe('startModelProxy', () => {
     ]);
   });
 
+  test("answers a session's module request through the module server it was given, under that session's token only", async () => {
+    const asked: string[] = [];
+    const modules = (path: string, call: { readonly sessionId: string }) => {
+      asked.push(`${call.sessionId} ${path}`);
+      return Promise.resolve(new Response('v1.0.0\n'));
+    };
+    const { proxy, seen } = started({ modules });
+    const token = await registered(proxy, seen);
+    const options = seen.options[0];
+    if (options === undefined) throw new Error('the proxy was not served');
+    const ask = (path: string) =>
+      proxyHandler(options)(new Request(`http://127.0.0.1:7001${path}`));
+    const served = await ask(`/modules/${token}/go/example.com/m/@v/list`);
+    const refused = await ask('/modules/not-a-token/go/example.com/m/@v/list');
+    expect([served.status, refused.status, asked]).toEqual([
+      200,
+      401,
+      [`${sessionId} go/example.com/m/@v/list`],
+    ]);
+  });
+
   test('gives each provider a loopback base URL that holds no token', async () => {
     const { proxy, seen } = started();
     const token = await registered(proxy, seen);

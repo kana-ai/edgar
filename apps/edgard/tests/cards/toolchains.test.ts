@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
   goModCache,
+  goPrivateFile,
   mirroredModules,
   mirrorEnvironment,
   requiredModules,
@@ -300,6 +301,40 @@ describe('toolchainsOf', () => {
       GIT_CONFIG_KEY_0: `url.file://${mirror}.insteadOf`,
       GIT_CONFIG_VALUE_0: 'https://github.com/acme/go-lancedb',
     });
+    expect(await readFile(goPrivateFile(slot), 'utf8')).toBe('github.com/acme/go-lancedb\n');
+  });
+
+  test('fetches the whole module graph of each Go module, then the zip of every version the cache holds only the go.mod of', async () => {
+    const slot = await slotWith('graph', ['.']);
+    const download = join(goModCache(cacheRoot), 'cache', 'download');
+    for (const [path, extensions] of [
+      ['github.com/!burnt!sushi/toml/@v/v1.4.0', ['info', 'mod']],
+      ['github.com/!burnt!sushi/toml/@v/v1.5.0', ['info', 'mod', 'zip']],
+      ['golang.org/x/text/@v/v0.3.0', ['mod']],
+    ] as const)
+      for (const extension of extensions) {
+        await mkdir(join(download, path, '..'), { recursive: true });
+        await writeFile(join(download, `${path}.${extension}`), '');
+      }
+    const commands: (readonly string[])[] = [];
+    const host = hostWith();
+    const read: ToolchainContext['read'] = (argv, environment) => {
+      if (argv[3] === 'mod') commands.push(argv.slice(1));
+      return host.read(argv, environment);
+    };
+    await toolchainsOf(contextWith(read).context)(slot, 'web');
+    await rm(join(goModCache(cacheRoot), 'cache'), { recursive: true, force: true });
+    expect(commands).toEqual([
+      ['-C', slot, 'mod', 'download', 'all'],
+      [
+        '-C',
+        cacheRoot,
+        'mod',
+        'download',
+        'github.com/BurntSushi/toml@v1.4.0',
+        'golang.org/x/text@v0.3.0',
+      ],
+    ]);
   });
 
   test('downloads as before when no mirror stands in, or the mirror is not on the host yet', async () => {
@@ -318,6 +353,7 @@ describe('toolchainsOf', () => {
     expect(host.goEnvironments[0]?.['GOPROXY']).toBe('https://proxy.golang.org');
     expect(host.goEnvironments[0]?.['GOPRIVATE']).toBeUndefined();
     expect(host.goEnvironments[0]?.['GIT_CONFIG_COUNT']).toBeUndefined();
+    expect(await readFile(goPrivateFile(slot), 'utf8')).toBe('rsc.io/quote\n');
   });
 
   test('fetches the mirror a required module needs when no run has used its repository yet', async () => {

@@ -47,14 +47,14 @@ import {
   startTunnel,
 } from '@edgar/runtime';
 import { chmodSync } from 'node:fs';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
 import { z } from 'zod';
 import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
 import { hostEffects, releaseSlot, type HostDependencies } from '../sessions/host';
 import type { RunEnvironments } from '../cards/environments';
 import { goModuleServer, type GoModuleContext } from '../cards/modules';
-import { goModCache, projectCaches } from '../cards/toolchains';
+import { goModCache, projectCaches, type Mirror } from '../cards/toolchains';
 import { unofferedTools } from '../sessions/desk';
 import { judgedReviewer } from '../sessions/judge';
 import type { ProjectLog } from '../sessions/logs';
@@ -364,18 +364,36 @@ async function memberKeysOf(
   });
 }
 
-/** The path of the Go module server on the model proxy. */
-const goModulesBase = '/modules/go';
+/**
+ * Lists the bare mirrors of the workspace's repositories, where the slot service keeps them, whether fetched yet or not.
+ * @param workspace The workspace.
+ * @param mirrorsRoot The mirrors folder.
+ * @returns The mirrors.
+ */
+export function mirrorsOf(workspace: Workspace, mirrorsRoot: string): readonly Mirror[] {
+  return workspace.projects.flatMap((project) =>
+    project.file.repositories.map((repository) => {
+      const name = repositoryNameOf(repository.url);
+      return { name, path: join(mirrorsRoot, `${name}.git`), url: repository.url };
+    }),
+  );
+}
 
 /**
- * Builds what the Go module server needs: the toolchain cache, the host's commands, a request to the Go proxy that follows no redirect and gives up after a minute, and the logger.
+ * Builds what the Go module server needs: the toolchain cache, the workspace mirrors whose modules it never asks for, the host's commands, a request to the Go proxy that follows no redirect and gives up after a minute, and the logger.
  * @param cacheRoot The toolchain cache.
  * @param logger The logger.
+ * @param mirrors The workspace mirrors.
  * @returns The context.
  */
-function goModuleContext(cacheRoot: string, logger: Logger): GoModuleContext {
+function goModuleContext(
+  cacheRoot: string,
+  logger: Logger,
+  mirrors: readonly Mirror[],
+): GoModuleContext {
   return {
     cacheRoot,
+    mirrors,
     read: hostEffects.read,
     upstream: (url) => fetch(url, { redirect: 'manual', signal: AbortSignal.timeout(60_000) }),
     logger,
@@ -416,7 +434,13 @@ async function modelProxyOf(
       ...(settings.toolchains === undefined
         ? {}
         : {
-            modules: goModuleServer(goModuleContext(settings.toolchains.cacheRoot, context.logger)),
+            modules: goModuleServer(
+              goModuleContext(
+                settings.toolchains.cacheRoot,
+                context.logger,
+                mirrorsOf(context.workspace, settings.mirrorsRoot),
+              ),
+            ),
           }),
     }),
   );
@@ -436,16 +460,15 @@ function shareSocket(socket: string): Result<void, string> {
 /**
  * Reads the host's facts and builds what a session unit is made from on it.
  * @param settings The session root, the guard command and the session PATH.
- * @param loopback The registry tunnel the units reach package registries through, and the model proxy, whose Go module server their go fetches missing modules through.
+ * @param registryProxyUrl The registry tunnel the units reach package registries through.
  * @param environments The runs' slot environments, whose variables sessions get.
  * @returns The host dependencies, without the proxy.
  */
 async function hostOf(
   settings: SessionSettings,
-  loopback: { readonly registryProxyUrl: string; readonly proxy: Pick<ModelProxy, 'baseUrl'> },
+  registryProxyUrl: string,
   environments: RunEnvironments,
 ): Promise<Omit<HostDependencies, 'proxy'>> {
-  const { registryProxyUrl, proxy } = loopback;
   return {
     facts: await readHostFacts(),
     sessionRoot: settings.sessionRoot,
@@ -453,8 +476,7 @@ async function hostOf(
     registryProxyUrl,
     goModCache:
       settings.toolchains === undefined ? undefined : goModCache(settings.toolchains.cacheRoot),
-    goModuleProxyUrl:
-      settings.toolchains === undefined ? undefined : proxy.baseUrl({ base: goModulesBase }),
+    goModuleServer: settings.toolchains !== undefined,
     projectCaches:
       settings.toolchains === undefined ? undefined : projectCaches(settings.toolchains.cacheRoot),
     limits: unitLimits,
@@ -599,7 +621,7 @@ export async function startSessions(
     guardRoot: settings.guardRoot,
     share: shareSocket,
     proxy,
-    host: await hostOf(settings, { registryProxyUrl, proxy }, context.environments),
+    host: await hostOf(settings, registryProxyUrl, context.environments),
     workspace: { workspace: workspace.file.workspace.name },
     agents: agentSettingsOf(workspace.file.agents),
     runsRoot: settings.runsRoot,

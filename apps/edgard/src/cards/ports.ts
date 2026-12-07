@@ -36,7 +36,7 @@ import { join } from 'node:path';
 import type { SessionSettings } from '../configuration';
 import { errors } from '../error';
 import type { Logger } from '../process/logger';
-import { repositoryNameOf, repositoryOf } from '../process/sessions';
+import { mirrorsOf, repositoryOf } from '../process/sessions';
 import { hostEffects, releaseSlot } from '../sessions/host';
 import {
   borrowOf,
@@ -57,7 +57,7 @@ import { sandboxOf } from './sandbox';
 import { prepareOf, setupOf } from './setup';
 import { closingOf, silenceOf } from './silence';
 import { download } from './mise';
-import { goModCache, projectCaches, toolchainsOf, type Mirror, type Toolchain } from './toolchains';
+import { goModCache, projectCaches, toolchainsOf, type Toolchain } from './toolchains';
 import {
   adminOf,
   askOf,
@@ -144,21 +144,6 @@ function limitsOf(workspace: Workspace): RunLimits {
     reviewPasses: limits.review_passes,
     largeDiffLines: limits.large_diff_lines,
   };
-}
-
-/**
- * Lists the bare mirrors of the workspace's repositories, where the slot service keeps them, whether fetched yet or not.
- * @param workspace The workspace.
- * @param mirrorsRoot The mirrors folder.
- * @returns The mirrors.
- */
-function mirrorsOf(workspace: Workspace, mirrorsRoot: string): readonly Mirror[] {
-  return workspace.projects.flatMap((project) =>
-    project.file.repositories.map((repository) => {
-      const name = repositoryNameOf(repository.url);
-      return { name, path: join(mirrorsRoot, `${name}.git`), url: repository.url };
-    }),
-  );
 }
 
 /**

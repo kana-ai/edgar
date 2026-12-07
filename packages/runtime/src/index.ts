@@ -143,6 +143,7 @@ export {
 export {
   proxyHandler,
   startProxy,
+  type ModuleCall,
   type ProxyOptions,
   type ProxyRoute,
   type ProxySession,

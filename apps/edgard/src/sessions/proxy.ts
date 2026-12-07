@@ -15,6 +15,7 @@ import {
   rotatingStore,
   type CredentialStore,
   type ModelProvider,
+  type ModuleCall,
   type ProxyOptions,
   type ProxySession,
   type Renewals,
@@ -82,8 +83,8 @@ export interface ProxyDependencies {
   readonly logger: Logger;
   readonly serve: Serve;
   readonly port: number;
-  /** Answers the GET requests under `/modules/`, such as the Go module server; without it they are refused. */
-  readonly modules?: (path: string) => Promise<Response>;
+  /** Answers the GET requests under `/modules/<session token>/`, such as the Go module server; without it they are refused. */
+  readonly modules?: (path: string, call: ModuleCall) => Promise<Response>;
 }
 
 /** The sessions the proxy knows: by token, the token by session id, what each session stands for, and the rests of workspace subscription tokens and the renewals of ChatGPT logins, shared by every session of the worker. */

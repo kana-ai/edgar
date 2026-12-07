@@ -228,27 +228,47 @@ describe('the model egress proxy', () => {
     expect(proxy.calls).toEqual([]);
   });
 
-  test('sends a GET under /modules/ to the module server with the path after the prefix, and sends nothing upstream', async () => {
-    const asked: string[] = [];
-    const modules = (path: string) => {
-      asked.push(path);
+  test("sends a GET under /modules/<token>/ to the module server with the token's session and the path after it, and sends nothing upstream", async () => {
+    const asked: { readonly path: string; readonly sessionId: string }[] = [];
+    const modules = (path: string, call: { readonly sessionId: string }) => {
+      asked.push({ path, sessionId: call.sessionId });
       return Promise.resolve(new Response('v1.0.0\n'));
     };
     const proxy = proxyWith(sse, { modules });
-    const reply = await proxy.handle(call('/modules/go/example.com/m/@v/list', '', '', 'GET'));
+    const reply = await proxy.handle(
+      call('/modules/token-open/go/example.com/m/@v/list', '', '', 'GET'),
+    );
     expect([reply.status, await reply.text(), asked, proxy.calls]).toEqual([
       200,
       'v1.0.0\n',
-      ['go/example.com/m/@v/list'],
+      [{ path: 'go/example.com/m/@v/list', sessionId: 's1' }],
       [],
     ]);
   });
 
   test.each([
-    ['a POST under /modules/', '/modules/go/example.com/m/@v/list', 'POST', true],
+    ['no token', '/modules/go/example.com/m/@v/list'],
+    ['an unknown token', '/modules/token-unknown/go/example.com/m/@v/list'],
+    ['an ended session', '/modules/token-ended/go/example.com/m/@v/list'],
+  ])(
+    'refuses a module request with %s with 401, and asks the module server nothing',
+    async (_name, path) => {
+      const asked: string[] = [];
+      const modules = (served: string) => {
+        asked.push(served);
+        return Promise.resolve(new Response('served'));
+      };
+      const proxy = proxyWith(sse, { modules });
+      const reply = await proxy.handle(call(path, 'token-open', '', 'GET'));
+      expect([reply.status, asked]).toEqual([401, []]);
+    },
+  );
+
+  test.each([
+    ['a POST under /modules/', '/modules/token-open/go/example.com/m/@v/list', 'POST', true],
     [
       'a GET under /modules/ with no module server',
-      '/modules/go/example.com/m/@v/list',
+      '/modules/token-open/go/example.com/m/@v/list',
       'GET',
       false,
     ],

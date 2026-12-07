@@ -1,8 +1,16 @@
 import type { Project } from '@edgar/configuration';
-import { describeThrown, fromPromise, type Problem, type Result, type RunId } from '@edgar/core';
+import {
+  describeThrown,
+  fromPromise,
+  fromThrowing,
+  type Problem,
+  type Result,
+  type RunId,
+} from '@edgar/core';
 import { readWithin, toolchainFolder } from '@edgar/runtime';
+import { readFileSync } from 'node:fs';
 import { mkdir, readdir, rm, stat, symlink, writeFile } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, isAbsolute, join, relative } from 'node:path';
 import type { Toolchains } from '../configuration';
 import type { Logger } from '../process/logger';
 import type { HostEffects } from '../sessions/host';
@@ -17,6 +25,37 @@ const moduleLimit = 32;
 
 /** The file in a run's folder that records the tools its checkout was readied with. */
 const recordFile = 'toolchains.json';
+
+/** The most module versions one host go command fetches. */
+const versionBatch = 200;
+
+/**
+ * The file in a slot's git folder that lists its private Go modules, one a line: written when the slot is readied, outside the session home, which units may write, inside the git folder, which the launcher mounts read-only, and read as each session starts.
+ * @param slot The slot.
+ * @returns The file.
+ */
+export function goPrivateFile(slot: string): string {
+  return join(slot, '.git', 'edgar-go-private');
+}
+
+/**
+ * Reads the private Go modules a slot was readied with; a slot readied with none, or with no Go module, has none.
+ * @param slot The slot.
+ * @returns The module paths.
+ */
+export function privateGoModules(slot: string): readonly string[] {
+  const read = fromThrowing(() => readFileSync(goPrivateFile(slot), 'utf8'), describeThrown);
+  return read.ok ? read.value.split('\n').filter((line) => line !== '') : [];
+}
+
+/**
+ * Reads a module path or version from the escaped form of the Go proxy protocol and the module cache.
+ * @param escaped The escaped text.
+ * @returns The text with each `!` and letter back to the capital.
+ */
+export function unescapePath(escaped: string): string {
+  return escaped.replace(/!([a-z])/g, (_, letter: string) => letter.toUpperCase());
+}
 
 /**
  * The Go module cache under the toolchain cache, which sessions read and never write.
@@ -337,7 +376,7 @@ async function recordTools(
 }
 
 /**
- * Fetches every Go module's dependencies into the cache with the installed go, checked against Go's checksum database; a required module whose repository the workspace mirrors comes from that mirror, see mirroredModules. A module that cannot be fetched, such as a private one no mirror stands in for, is logged and the run goes on: Go then names what is missing in the check that needs it.
+ * Fetches every Go module's whole module graph into the cache with the installed go, checked against Go's checksum database, then the zip of every version the cache holds only the go.mod of; a required module whose repository the workspace mirrors comes from that mirror, see mirroredModules. A module that cannot be fetched, such as a private one no mirror stands in for, is logged and the run goes on: Go then names what is missing in the check that needs it.
  * @param context What the toolchains are readied with.
  * @param cacheRoot The toolchain cache.
  * @param go The installed go.
@@ -365,7 +404,7 @@ async function fetchModules(
   const environment = { ...hostGoEnvironment(cacheRoot, bin), ...mirrorEnvironment(mirrored) };
   for (const folder of modules.folders) {
     const fetched = await context.read(
-      [join(bin, 'go'), '-C', folder, 'mod', 'download'],
+      [join(bin, 'go'), '-C', folder, 'mod', 'download', 'all'],
       environment,
     );
     if (!fetched.ok)
@@ -374,6 +413,80 @@ async function fetchModules(
         reason: fetched.error,
       });
   }
+  await fetchZips(context, cacheRoot, join(bin, 'go'), { ...environment, GOWORK: 'off' });
+}
+
+/**
+ * Lists the module versions whose go.mod the cache holds without their zip: go reads the go.mod of every version in a module graph, and fetches the zip only of the versions it builds.
+ * @param cacheRoot The toolchain cache.
+ * @returns Each version as `module@version`, sorted.
+ */
+async function zipless(cacheRoot: string): Promise<readonly string[]> {
+  const download = join(goModCache(cacheRoot), 'cache', 'download');
+  const glob = new Bun.Glob('**/@v/*.mod');
+  const found = await fromPromise(
+    () => Array.fromAsync(glob.scan({ cwd: download, onlyFiles: true })),
+    describeThrown,
+  );
+  const versions: string[] = [];
+  for (const path of found.ok ? found.value : []) {
+    if (await Bun.file(join(download, path.replace(/\.mod$/, '.zip'))).exists()) continue;
+    versions.push(
+      `${unescapePath(dirname(dirname(path)))}@${unescapePath(basename(path, '.mod'))}`,
+    );
+  }
+  return versions.toSorted();
+}
+
+/**
+ * Fetches the zip of every version whose go.mod the cache holds alone, so the cache never holds a go.mod without its zip. A session's go reads the cache it may not write: for a version it lacks entirely it asks the Go module server, but for a version whose go.mod is there it goes straight to the zip and fails on the read-only cache, as after an upgrade that builds a version the graph only named before.
+ * @param context What the toolchains are readied with.
+ * @param cacheRoot The toolchain cache.
+ * @param go The installed go.
+ * @param environment The variables go fetches with.
+ * @returns Once every version was tried.
+ */
+async function fetchZips(
+  context: ToolchainContext,
+  cacheRoot: string,
+  go: string,
+  environment: Readonly<Record<string, string>>,
+): Promise<void> {
+  const versions = await zipless(cacheRoot);
+  for (let start = 0; start < versions.length; start += versionBatch) {
+    const batch = versions.slice(start, start + versionBatch);
+    const fetched = await context.read(
+      [go, '-C', cacheRoot, 'mod', 'download', ...batch],
+      environment,
+    );
+    if (!fetched.ok)
+      context.logger.log('warn', 'go module zips not fetched', {
+        versions: batch.length,
+        reason: fetched.error,
+      });
+  }
+}
+
+/**
+ * Writes the slot's private Go modules: every required module a workspace mirror stands in for, by the rule of mirroredModules, whether that mirror is ready or not, so a session's go never asks the Go proxy or its checksum database for one.
+ * @param context What the toolchains are readied with.
+ * @param slot The slot.
+ * @param texts The slot's go.mod files.
+ * @returns Once written; a file that cannot be written is logged.
+ */
+async function recordPrivate(
+  context: ToolchainContext,
+  slot: string,
+  texts: readonly string[],
+): Promise<void> {
+  const modules = mirroredModules(texts.flatMap(requiredModules), context.mirrors ?? []);
+  const lines = modules.map(({ module }) => `${module}\n`).join('');
+  const written = await fromPromise(async () => {
+    await mkdir(dirname(goPrivateFile(slot)), { recursive: true });
+    await writeFile(goPrivateFile(slot), lines);
+  }, describeThrown);
+  if (!written.ok)
+    context.logger.log('warn', 'private go modules not recorded', { reason: written.error });
 }
 
 /**
@@ -399,6 +512,7 @@ export function toolchainsOf(context: ToolchainContext): Toolchain {
       slot,
     );
     const texts = [...goFiles.values()];
+    if (folders.length > 0) await recordPrivate(context, slot, texts);
     const search = [join(slot, 'node_modules', '.bin'), context.scripts, context.searchPath]
       .filter((folder) => folder !== undefined)
       .join(':');

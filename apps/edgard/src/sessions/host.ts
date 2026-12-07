@@ -39,6 +39,7 @@ import {
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { RunVariables } from '../cards/environments';
+import { privateGoModules } from '../cards/toolchains';
 import { errors } from '../error';
 import type { ModelProxy } from './proxy';
 
@@ -79,8 +80,8 @@ export interface HostDependencies {
   readonly searchPath: string;
   readonly registryProxyUrl: string;
   readonly goModCache?: string | undefined;
-  /** The module server that fetches into the Go module cache what a session's go lacks. */
-  readonly goModuleProxyUrl?: string | undefined;
+  /** Whether the model proxy serves the Go module server, which fetches into the Go module cache what a session's go lacks. */
+  readonly goModuleServer?: boolean | undefined;
   /** The folder of the project caches, which sessions read their project's folder of. */
   readonly projectCaches?: string | undefined;
   readonly limits: UnitLimits;
@@ -95,6 +96,19 @@ const outsideCheckout = ['/usr/bin/env', '-C', '/'];
 
 /** What a host needs of the runtime it serves. */
 type HostedRuntime = Pick<RuntimeAdapter, 'name' | 'environment'>;
+
+/**
+ * Points a session's go at the Go module server under the session's token, with the slot's private modules, when the proxy serves it and the session has a slot.
+ * @param dependencies The proxy and whether it serves the Go module server.
+ * @param slot The slot, empty for none.
+ * @param token The session's token.
+ * @returns The server's URL and the private modules, or undefined.
+ */
+function goModulesOf(dependencies: HostDependencies, slot: string, token: string) {
+  if (dependencies.goModuleServer !== true || slot === '') return undefined;
+  const proxyUrl = dependencies.proxy.baseUrl({ base: `/modules/${token}/go` });
+  return { proxyUrl, privateModules: privateGoModules(slot) };
+}
 
 /**
  * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600; the project's protected paths that exist in the slot as the unit starts are made read-only in it; the variables of the run's slot environment go under the session's own, which they never replace.
@@ -126,7 +140,7 @@ function preparedUnit(
     runtime: runtime.environment,
     registryProxyUrl: dependencies.registryProxyUrl,
     goModCache: dependencies.goModCache,
-    goModuleProxyUrl: dependencies.goModuleProxyUrl,
+    goModules: goModulesOf(dependencies, slot, token),
     projectCache:
       dependencies.projectCaches === undefined || spec.project === undefined
         ? undefined

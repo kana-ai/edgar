@@ -11,7 +11,7 @@ import {
   stepId as stepIdSchema,
 } from '@edgar/core';
 import { buildPrefix, type SessionSpec } from '@edgar/runtime';
-import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { hostEffects, runtimeHost, type HostEffects } from '../../src/sessions/host';
@@ -45,7 +45,7 @@ const allProperties = {
 /**
  * Builds a host over fake effects that log what they were asked, in order.
  * @param overrides Effects to replace.
- * @param caches The folder of the project caches and the slot environment variables of each run, if any.
+ * @param caches The folder of the project caches, the slot environment variables of each run, the Go module cache and whether the Go module server runs, if any.
  * @returns The host and the effect log.
  */
 function hostWith(
@@ -53,6 +53,8 @@ function hostWith(
   caches: {
     readonly projectCaches?: string;
     readonly variables?: (run: string) => Readonly<Record<string, string>>;
+    readonly goModCache?: string;
+    readonly goModuleServer?: boolean;
   } = {},
 ): {
   readonly host: ReturnType<typeof runtimeHost>;
@@ -138,6 +140,24 @@ describe('runtimeHost processes', () => {
     const none = hostWith();
     none.host.processes({ ...spec, project: 'web' }).launch(['claude', '-p']);
     expect(none.files.get(envPath)).not.toContain('EDGAR_PROJECT_CACHE');
+  });
+
+  test("points a session's go at the Go module server under its own token, with the slot's private modules kept from the Go proxy and its checksum database", async () => {
+    const slot = await mkdtemp(join(tmpdir(), 'edgar-host-go-'));
+    await mkdir(join(slot, '.git'), { recursive: true });
+    await writeFile(join(slot, '.git', 'edgar-go-private'), 'github.com/acme/go-lancedb\n');
+    const { host, files } = hostWith({}, { goModCache: '/srv/cache/go/mod', goModuleServer: true });
+    const launched = host.processes({ ...spec, slot }).launch(['claude', '-p']);
+    await rm(slot, { recursive: true, force: true });
+    expect(launched.ok).toBe(true);
+    const written = files.get(envPath) ?? '';
+    expect(written).toContain(`GOPROXY="http://127.0.0.1:7001/modules/${token}/go"\n`);
+    expect(written).toContain('GOPRIVATE="github.com/acme/go-lancedb"\n');
+    expect(written).toContain('GONOPROXY="github.com/acme/go-lancedb"\n');
+    expect(written).toContain('GONOSUMDB="github.com/acme/go-lancedb"\n');
+    const offline = hostWith({}, { goModCache: '/srv/cache/go/mod' });
+    offline.host.processes(spec).launch(['claude', '-p']);
+    expect(offline.files.get(envPath)).toContain('GOPROXY="off"\n');
   });
 
   test("gives a session its run's slot environment under its own variables, which the environment never replaces", () => {
