@@ -21,11 +21,12 @@ import { budgetSignal } from '../../src/steps/budget';
 import type { AgentPort, AgentRequest, Answered } from '../../src/steps/port';
 import { outcomeUnknownText } from '../../src/steps/resume';
 import { replyAgainText } from '../../src/steps/turn';
-import { shutdownReason } from '../../src/machine/decide';
+import { outageTriesInRow, shutdownReason } from '../../src/machine/decide';
 import { defineAgentStep } from '../../src/steps/define';
 import { executeStep, insertStep } from '../../src/steps/execute';
 import type { StepOutcome, StepRow } from '../../src/steps/settle';
 import type { Fence } from '../../src/store/leases';
+import { append } from '../../src/store/guard';
 import { sendSignal } from '../../src/store/signals';
 import {
   answersTold,
@@ -231,6 +232,51 @@ async function state(fence: Fence, step: StepId) {
     .orderBy('n')
     .execute();
   return { run, step: stepRow, sessions, journal };
+}
+
+/**
+ * Records a completed model request of a session of the step now, which is progress.
+ * @param fence The holder's fence.
+ * @param step The step.
+ * @returns Once recorded.
+ */
+async function answered(fence: Fence, step: StepId): Promise<void> {
+  const run = await database
+    .selectFrom('runs')
+    .select('project_id')
+    .where('id', '=', fence.runId)
+    .executeTakeFirstOrThrow();
+  const session = await database
+    .insertInto('sessions')
+    .values({
+      run_id: fence.runId,
+      step_id: step,
+      runtime: 'edgar',
+      model: 'test-model',
+      prefix_sha256: Buffer.alloc(32),
+      definition_sha256: Buffer.alloc(32),
+      status: 'closed',
+      closed_at: sql<Date>`now()`,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await database
+    .insertInto('usage')
+    .values({
+      session_id: session.id,
+      request_key: crypto.randomUUID(),
+      run_id: fence.runId,
+      project_id: run.project_id,
+      model: 'test-model',
+      input_tokens: 1,
+      output_tokens: 1,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      price_id: sql<string>`(SELECT id FROM prices ORDER BY id LIMIT 1)`,
+      cost_micro_usd: 0,
+      complete: true,
+    })
+    .execute();
 }
 
 /**
@@ -876,6 +922,44 @@ describe('the agent step', () => {
       code: 'error_run_deadline_passed',
     });
     expect(await endedComment(fence)).toBe(endedText('deadline'));
+  });
+
+  test('an agent step whose tries ended in an outage six times in a row fails as exhausted, though each made model calls', async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    for (let index = 0; index < outageTriesInRow - 1; index += 1) {
+      await transaction(database, (open) =>
+        append(open, {
+          runId: fence.runId,
+          actor: { kind: 'engine', id: 'scheduler' },
+          release,
+          event: { type: 'run_requeued', data: { afterSeconds: 1, step, kind: 'unavailable' } },
+        }),
+      );
+      await answered(fence, step);
+    }
+    const overloaded = fakePort(
+      scripted([], {
+        type: 'turn.ended',
+        outcome: 'failed',
+        failure: runtimeFailure('error_runtime_overloaded', {
+          runtime: 'edgar',
+          operation: 'messages',
+          retry: 'temporary',
+          progress: 'not_sent',
+          vendorCode: '529',
+          cause: undefined,
+        }),
+      }),
+    );
+    expect(await execute(fence, step, overloaded.port)).toEqual({
+      step: 'failed',
+      run: 'failed',
+    });
+    expect((await state(fence, step)).step.failure).toMatchObject({
+      code: 'error_runtime_overloaded',
+      retry: 'exhausted',
+    });
   });
 
   test('a rate-limited turn waits out the limit without spending an attempt and resumes the same session', async () => {

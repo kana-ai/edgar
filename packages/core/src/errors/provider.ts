@@ -13,6 +13,8 @@ export interface CallFailure {
   readonly progress: Progress;
   /** When the vendor said this call may be sent again, when it said. */
   readonly retryAt?: Date | undefined;
+  /** Set on a temporary failure that waits for a resource another run holds, such as the only slot of a pool, which is not an outage: only the run's deadline bounds the wait. */
+  readonly queued?: true;
 }
 
 /** A classified failure of one outside call: the problem a person reads, the facts code branches on, and the original. */

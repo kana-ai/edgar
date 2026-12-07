@@ -2701,6 +2701,7 @@ describe('implementer retry', () => {
       kind: 'unavailable',
       retry: 'temporary',
       progress: 'not_sent',
+      queued: true,
     });
     expect(driven.reached.at(-1)).toBe('verify');
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);

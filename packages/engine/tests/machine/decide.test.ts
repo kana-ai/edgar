@@ -4,6 +4,7 @@ import {
   cancelReason,
   decide,
   interruption,
+  outageTriesInRow,
   outageWaitSeconds,
   rateLimitWaits,
   shutdownReason,
@@ -18,7 +19,8 @@ const lookupStep: StepSnapshot = {
   attempt: 1,
   requeues: 0,
   rateLimited: 0,
-  outageSince: null,
+  outageWaited: 0,
+  outageTries: null,
   retry: { attempts: 3, baseSeconds: 1, capSeconds: 30 },
   deadline: later,
 };
@@ -90,16 +92,32 @@ describe('decide', () => {
     });
   });
 
-  test('waits out an outage that started 45 minutes ago, and fails one unbroken for two hours as exhausted with it, though the deadline is far', () => {
+  test('waits out an outage the step waited 45 minutes for, and fails one it waited two hours for as exhausted with it, though the deadline is far', () => {
     const outage = { ...failure('unavailable', 'temporary', 'not_sent'), code: 'error_git_failed' };
-    const minutesAgo = (minutes: number) => new Date(now.getTime() - minutes * 60_000);
-    const recent = { ...lookupStep, requeues: 200, outageSince: minutesAgo(45) };
+    const recent = { ...lookupStep, requeues: 200, outageWaited: 45 * 60 };
     expect(decide(recent, err(outage), open).do).toBe('requeue');
-    const long = { ...lookupStep, requeues: 3, outageSince: minutesAgo(outageWaitSeconds / 60) };
+    const long = { ...lookupStep, requeues: 3, outageWaited: outageWaitSeconds };
     expect(decide(long, err(outage), open)).toEqual({
       do: 'fail',
       failure: { ...outage, retry: 'exhausted' },
     });
+  });
+
+  test('waits for a resource another run holds until the deadline, however long it waited already', () => {
+    const busy = { ...failure('unavailable', 'temporary', 'not_sent'), queued: true as const };
+    const waited = { ...lookupStep, outageWaited: 3 * outageWaitSeconds, outageTries: 50 };
+    expect(decide(waited, err(busy), open).do).toBe('requeue');
+  });
+
+  test('fails an agent step whose tries ended in an outage as many times in a row as it may as exhausted, whatever they did before', () => {
+    const outage = failure('unavailable', 'temporary', 'not_sent');
+    const before = { ...lookupStep, outageTries: outageTriesInRow - 2 };
+    expect(decide(before, err(outage), open).do).toBe('requeue');
+    expect(decide({ ...before, outageTries: outageTriesInRow - 1 }, err(outage), open)).toEqual({
+      do: 'fail',
+      failure: { ...outage, retry: 'exhausted' },
+    });
+    expect(decide({ ...lookupStep, outageTries: null }, err(outage), open).do).toBe('requeue');
   });
 
   test('waits out a rate limit until the vendor says it resets, spread by up to a minute, without spending an attempt', () => {

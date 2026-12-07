@@ -269,19 +269,23 @@ export async function cancelHeld(
   return ok({ step: 'cancelled', run: 'cancelled' });
 }
 
-/** The requeues a step already had, counted apart: outages, which its next outage backs off from, the rate limits it waited out, and when its current unbroken outage was first requeued. */
+/** The requeues a step already had, counted apart: outages, which its next outage backs off from, the rate limits it waited out, the seconds it waited out its current outage, and its tries in a row that ended in an outage. */
 export interface Requeues {
   readonly outages: number;
   readonly rateLimits: number;
-  readonly outageSince: Date | null;
+  readonly outageWaited: number;
+  readonly outageTries: number;
 }
 
+/** A requeue for an outage: neither a rate-limit wait nor a wait for a resource another run holds. */
+const outage = sql<boolean>`data->>'kind' IS DISTINCT FROM 'rate_limited' AND data->>'queued' IS NULL`;
+
 /**
- * Counts the requeues a step already had, outages apart from rate-limit waits, so neither limits the other, and finds when its current unbroken outage began: its first outage requeue after the step's last progress, a model request of one of its sessions that completed; a step row ends at its success, so a remote step's outages all belong to one. A lookup's requeues count apart from all of them.
+ * Counts the requeues a step already had, outages apart from rate-limit waits, so neither limits the other. It sums the waits of its current outage: those after the step's last progress, a model request of one of its sessions that completed, never the time a try ran; a step row ends at its success, so a remote step's outages all belong to one. It counts the step's tries in a row that ended in an outage: those after its last other retry or rate-limit wait. Waits for a resource another run holds count in neither. A lookup's requeues count apart from all of them.
  * @param database The database or the step's transaction.
  * @param runId The run.
  * @param stepId The step.
- * @returns How many times an outage requeued the step, how many rate limits it waited out, and when its current outage began, null before any.
+ * @returns The counts, the seconds waited and the tries in a row.
  */
 export async function requeuesOf(
   database: Database,
@@ -289,6 +293,7 @@ export async function requeuesOf(
   stepId: StepId,
 ): Promise<Requeues> {
   const progress = sql<Date>`coalesce((SELECT max(usage.recorded_at) FROM usage JOIN sessions ON sessions.id = usage.session_id WHERE sessions.step_id = ${stepId} AND usage.complete), '-infinity')`;
+  const broken = sql<number>`coalesce((SELECT max(other.n) FROM step_events other WHERE other.run_id = ${runId} AND ((other.type = 'step_retry' AND other.step_id = ${stepId}) OR (other.type = 'run_requeued' AND other.data->>'step' = ${stepId} AND other.data->>'kind' = 'rate_limited'))), -1)`;
   return database
     .selectFrom('step_events')
     .select([
@@ -296,9 +301,10 @@ export async function requeuesOf(
         'outages',
       ),
       sql<number>`(count(*) FILTER (WHERE data->>'kind' = 'rate_limited'))::int`.as('rateLimits'),
-      sql<Date | null>`min(at) FILTER (WHERE data->>'kind' IS DISTINCT FROM 'rate_limited' AND at > ${progress})`.as(
-        'outageSince',
+      sql<number>`coalesce(sum((data->>'afterSeconds')::float8) FILTER (WHERE ${outage} AND at > ${progress}), 0)`.as(
+        'outageWaited',
       ),
+      sql<number>`(count(*) FILTER (WHERE ${outage} AND n > ${broken}))::int`.as('outageTries'),
     ])
     .where('run_id', '=', runId)
     .where('type', '=', 'run_requeued')
@@ -308,7 +314,7 @@ export async function requeuesOf(
 }
 
 /**
- * The journal data of a backoff: a requeue names its step, the outage's kind and its code, so a run that waits says why.
+ * The journal data of a backoff: a requeue names its step, the outage's kind and its code, and whether it waits for a resource another run holds, so a run that waits says why.
  * @param row The step row.
  * @param decision The retry or requeue.
  * @returns The event data.
@@ -317,7 +323,14 @@ function backoffData(row: StepRow, decision: Backoff): JsonValue {
   if (decision.do === 'retry') return { afterSeconds: decision.afterSeconds };
   const { failure } = decision;
   const code = 'code' in failure && typeof failure.code === 'string' ? { code: failure.code } : {};
-  return { afterSeconds: decision.afterSeconds, step: row.id, kind: failure.kind, ...code };
+  const queued = failure.queued === true ? { queued: true } : {};
+  return {
+    afterSeconds: decision.afterSeconds,
+    step: row.id,
+    kind: failure.kind,
+    ...code,
+    ...queued,
+  };
 }
 
 /** A retry, or a requeue with the outage that caused it. */

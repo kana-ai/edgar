@@ -160,10 +160,16 @@ function outageStep(name: string, answer: () => Result<string, CallFailure>) {
  * Journals an outage requeue of a step some minutes ago, as the outcome commit writes it, at an earlier time.
  * @param fence The holder's fence.
  * @param step The step.
- * @param minutes How long ago.
+ * @param requeue How long ago, the seconds it waited, and whether it waited for a resource another run holds.
  * @returns Once journaled.
  */
-async function requeuedAgo(fence: Fence, step: StepId, minutes: number): Promise<void> {
+async function requeuedAgo(
+  fence: Fence,
+  step: StepId,
+  requeue: { readonly minutes: number; readonly waited: number; readonly queued?: true },
+): Promise<void> {
+  const queued = requeue.queued === undefined ? {} : { queued: true };
+  const data = { afterSeconds: requeue.waited, step, kind: 'unavailable', ...queued };
   await transaction(database(), async (open) => {
     const run = await open
       .updateTable('runs')
@@ -182,8 +188,8 @@ async function requeuedAgo(fence: Fence, step: StepId, minutes: number): Promise
         actor_kind: 'engine',
         actor_id: 'scheduler',
         release,
-        data: jsonb({ afterSeconds: 1, step, kind: 'unavailable', code: 'error_git_failed' }),
-        at: sql<Date>`now() - make_interval(mins => ${minutes})`,
+        data: jsonb(data),
+        at: sql<Date>`now() - make_interval(mins => ${requeue.minutes})`,
       })
       .execute();
     return ok(undefined);
@@ -1299,12 +1305,12 @@ describe('executeStep', () => {
     expect((await journal(fence)).at(-1)).toBe('run_requeued');
   });
 
-  test('waits out an outage that started 45 minutes ago and goes on once it passes', async () => {
+  test('waits out an outage it waited 45 minutes for and goes on once it passes', async () => {
     const fence = await runningRun(database());
     const answers: Result<string, CallFailure>[] = [err(gitOutage), ok('done')];
     const flaky = outageStep('flaky', () => answers.shift() ?? ok('done'));
     const row = await stepOf(fence, flaky);
-    await requeuedAgo(fence, row.id, 45);
+    await requeuedAgo(fence, row.id, { minutes: 45, waited: 45 * 60 });
     expect(await executeStep(execution(fence), flaky, row)).toEqual(
       ok({ step: 'pending', run: 'pending' }),
     );
@@ -1320,12 +1326,12 @@ describe('executeStep', () => {
     );
   });
 
-  test('fails a step whose outage has kept it waiting for over two hours unbroken as exhausted with that outage, so the run ends', async () => {
+  test('fails a step that waited out one outage for two hours as exhausted with that outage, so the run ends', async () => {
     const fence = await runningRun(database());
     const stuck = outageStep('stuck', () => err(gitOutage));
     const row = await stepOf(fence, stuck);
-    await requeuedAgo(fence, row.id, 121);
-    await requeuedAgo(fence, row.id, 1);
+    await requeuedAgo(fence, row.id, { minutes: 121, waited: 7_100 });
+    await requeuedAgo(fence, row.id, { minutes: 1, waited: 100 });
     const outcome = await executeStep(execution(fence), stuck, row);
     expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
     const failed = await database()
@@ -1337,16 +1343,43 @@ describe('executeStep', () => {
     expect(failed).toEqual({ code: 'error_git_failed', retry: 'exhausted' });
   });
 
+  test('counts only the waits of an outage, so a try that ran for hours between two outages does not end the step', async () => {
+    const fence = await runningRun(database());
+    const slow = outageStep('slow', () => err(gitOutage));
+    const row = await stepOf(fence, slow);
+    await requeuedAgo(fence, row.id, { minutes: 180, waited: 10 });
+    expect(await executeStep(execution(fence), slow, row)).toEqual(
+      ok({ step: 'pending', run: 'pending' }),
+    );
+  });
+
   test("counts an outage only from the step's last progress, so outages a model answer separated do not add up", async () => {
     const fence = await runningRun(database());
     const blip = outageStep('blip', () => err(gitOutage));
     const row = await stepOf(fence, blip);
-    await requeuedAgo(fence, row.id, 180);
+    await requeuedAgo(fence, row.id, { minutes: 180, waited: 7_300 });
     await answeredAgo(fence, row.id, 60);
-    await requeuedAgo(fence, row.id, 30);
+    await requeuedAgo(fence, row.id, { minutes: 30, waited: 30 });
     expect(await executeStep(execution(fence), blip, row)).toEqual(
       ok({ step: 'pending', run: 'pending' }),
     );
+  });
+
+  test('waits for a slot environment another run holds for three hours and more, recording that it is queued', async () => {
+    const fence = await runningRun(database());
+    const busy = outageStep('busy', () => err({ ...gitOutage, queued: true }));
+    const row = await stepOf(fence, busy);
+    await requeuedAgo(fence, row.id, { minutes: 180, waited: 3 * 3600, queued: true });
+    expect(await executeStep(execution(fence), busy, row)).toEqual(
+      ok({ step: 'pending', run: 'pending' }),
+    );
+    const last = await database()
+      .selectFrom('step_events')
+      .select('data')
+      .where('run_id', '=', fence.runId)
+      .orderBy('n', 'desc')
+      .executeTakeFirstOrThrow();
+    expect(last.data).toMatchObject({ step: row.id, kind: 'unavailable', queued: true });
   });
 
   test('backs an outage off longer with each outage requeue of its step, and records why it requeued', async () => {

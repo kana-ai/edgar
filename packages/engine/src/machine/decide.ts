@@ -36,8 +36,10 @@ export interface StepSnapshot {
   readonly attempt: number;
   /** The outage requeues the step already had; they spend no attempt but lengthen the next outage's backoff. */
   readonly requeues: number;
-  /** When the step's current unbroken outage was first requeued, since the step last made progress; null before its first. The step fails as exhausted once that is `outageWaitSeconds` ago. */
-  readonly outageSince: Date | null;
+  /** The seconds the step waited out its current outage, since it last made progress; the step fails as exhausted once that reaches `outageWaitSeconds`. */
+  readonly outageWaited: number;
+  /** For an agent step, the tries in a row that ended in an outage, whatever progress they made; the step fails as exhausted at `outageTriesInRow`. Null for any other step. */
+  readonly outageTries: number | null;
   /** The rate limits the step already waited out; they spend no attempt, and the step waits out at most `rateLimitWaits`. */
   readonly rateLimited: number;
   readonly retry: RetryPolicy;
@@ -90,8 +92,11 @@ export function decide<Output>(
   return { do: 'fail', failure: { ...failure, retry: attemptsLeft ? 'permanent' : 'exhausted' } };
 }
 
-/** How long one unbroken outage of a step is waited out, from its first requeue since the step last made progress, before the step fails as exhausted with it, so an outage that never passes, such as a local failure marked temporary, cannot keep a run waiting until its deadline. */
+/** How long a step waits out one outage, counted in the waits since it last made progress and not in the time its tries ran, before it fails as exhausted with it, so an outage that never passes, such as a local failure marked temporary, cannot keep a run waiting until its deadline. */
 export const outageWaitSeconds = 7200;
+
+/** The most tries in a row of an agent step that may end in an outage before it fails as exhausted, since each may pay for model calls before it fails. */
+export const outageTriesInRow = 6;
 
 /** The most rate limits one step waits out, each at most an hour, before it fails as exhausted. */
 export const rateLimitWaits = 6;
@@ -138,12 +143,24 @@ function waitOut<Output>(
 }
 
 /**
- * Requeues the run after an outage without spending an attempt, until the run's deadline or until the step's unbroken outage began `outageWaitSeconds` ago, whichever comes first; the requeue keeps the outage, so the journal says why the run waits.
- * @param step The step, for its run deadline and when its outage began.
+ * Tells whether a step waited out an outage as long as it may: `outageWaitSeconds` of waits, or for an agent step `outageTriesInRow` tries in a row; a wait for a resource another run holds is never cut short.
+ * @param step The step, for its waits and tries.
+ * @param failure The outage.
+ * @returns True once the step may wait no more.
+ */
+function outageSpent(step: StepSnapshot, failure: CallFailure): boolean {
+  if (failure.queued === true) return false;
+  const tries = step.outageTries === null ? 0 : step.outageTries + 1;
+  return step.outageWaited >= outageWaitSeconds || tries >= outageTriesInRow;
+}
+
+/**
+ * Requeues the run after an outage without spending an attempt, until the run's deadline or until the step waited out the outage as long as `outageSpent` allows, whichever comes first; the requeue keeps the outage, so the journal says why the run waits.
+ * @param step The step, for its run deadline, its waits and its tries.
  * @param failure The outage.
  * @param afterSeconds The backoff before the run is ready again.
  * @param now The current time.
- * @returns A requeue, or a failure marked exhausted when the outage lasted as long as it may or the backoff would pass the deadline.
+ * @returns A requeue, or a failure marked exhausted when the step waited as long as it may or the backoff would pass the deadline.
  */
 function requeue<Output>(
   step: StepSnapshot,
@@ -151,8 +168,7 @@ function requeue<Output>(
   afterSeconds: number,
   now: Date,
 ): Decision<Output> {
-  const waited = now.getTime() - (step.outageSince ?? now).getTime();
-  return waited >= outageWaitSeconds * 1000 ||
+  return outageSpent(step, failure) ||
     now.getTime() + afterSeconds * 1000 >= step.deadline.getTime()
     ? { do: 'fail', failure: { ...failure, retry: 'exhausted' } }
     : { do: 'requeue', afterSeconds, failure };

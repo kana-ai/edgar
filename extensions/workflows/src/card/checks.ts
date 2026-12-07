@@ -98,14 +98,14 @@ const stoppingProblems: ReadonlySet<string> = new Set([
 const busyProblem = 'error_slot_environment_busy';
 
 /**
- * The wait of a step whose checks could not start because another run holds their slot environment; failing the step as temporary makes the run wait and check again.
+ * The wait of a step whose checks could not start because another run holds their slot environment; failing the step as temporary and queued makes the run wait and check again until its deadline, since the other run may hold it for days.
  * @param checks The checks' outcomes.
  * @returns The temporary failure, or undefined when no check waited.
  */
 export function busyWait(checks: readonly CheckOutcome[]): (Problem & CallFailure) | undefined {
   const busy = checks.find((check) => check.problem?.code === busyProblem)?.problem;
   if (busy === undefined) return undefined;
-  return { ...busy, kind: 'unavailable', retry: 'temporary', progress: 'not_sent' };
+  return { ...busy, kind: 'unavailable', retry: 'temporary', progress: 'not_sent', queued: true };
 }
 
 /**
