@@ -59,9 +59,16 @@ describe('markdownNeutral', () => {
     );
   });
 
+  test('drops the angle brackets a tracker puts around every link target, and keeps the link text', () => {
+    const filed = '[actions/setup-node](https://github.com/actions/setup-node)';
+    const stored = '[actions/setup-node](<https://github.com/actions/setup-node>)';
+    expect(markdownNeutral(stored)).toBe(filed);
+    expect(sameWords({ title: 'Bump', body: stored }, cleanedText('Bump', filed))).toBe(true);
+  });
+
   test('keeps a link whose text is not its target, and words a person added', () => {
     expect(markdownNeutral('[the report](<https://u.example.com>)')).toBe(
-      '[the report](<https://u.example.com>)',
+      '[the report](https://u.example.com)',
     );
     expect(markdownNeutral(`${sent}\n\nOnly on Safari.`)).not.toBe(markdownNeutral(sent));
   });

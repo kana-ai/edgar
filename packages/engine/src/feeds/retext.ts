@@ -71,8 +71,11 @@ export interface RetextOptions {
   readonly signal: AbortSignal;
 }
 
-/** The longest one tracker call may take; the read, the write and the read-back of one card stay under the ten seconds a transaction may wait idle. */
-const callMilliseconds = 3_000;
+/** The longest one tracker call may take; with the half second each of a card's two transactions may wait for its row, its two reads, the write and the read-back stay under the ten seconds a request may wait for an answer. */
+const callMilliseconds = 2_000;
+
+/** The longest a card's transactions may wait for its record's row, together. */
+const lockMilliseconds = 1_000;
 
 /** The text and link a refreshed card's text is built from, as its run's item carries them. */
 const RunItem = z.object({ body: z.string(), url: z.string().min(1) });
@@ -304,19 +307,87 @@ interface Sent {
   oldLength: number | null;
 }
 
+/** A card read under its record's lock that gets the new text: the record its edit is told from and the card as the tracker holds it. */
+interface Going {
+  readonly row: CardRecord;
+  readonly live: StoredCard;
+}
+
+/** What came of a card that is left as it is because the tracker holds no such card or its record is gone. */
+const missing: Decided = { outcome: 'missing', currentLength: null, code: null };
+
 /**
- * Writes one card's new text in one transaction that holds its record's row from before the read until its text and baseline are kept, so a poll's write of the same row waits and then finds its text the baseline. The card is read under the lock right before the write, so a person's edit since the record was read still counts. The text kept is what a read-back after the write answers; a write that may have landed and is not confirmed is kept with no text and no baseline, and reported failed, so the next poll takes what it reads as the baseline and starts nothing.
+ * Holds a card's record row for the rest of the transaction, waiting at most half a second for it, and reads the card right after, so a person's edit since the record was read still counts.
+ * @param open The transaction.
+ * @param target The card, its new text and the capability.
+ * @param record The record its edit is told from, or undefined for the record as the lock finds it.
+ * @returns Why the card is left, the card that gets the text, or the read's failure.
+ */
+async function checked(
+  open: DatabaseTransaction,
+  target: Target,
+  record: CardRecord | undefined,
+): Promise<Result<Decided | Going, ProviderError>> {
+  const { candidate } = target;
+  await sql`SET LOCAL lock_timeout = '500ms'`.execute(open);
+  const row = await open
+    .selectFrom('filed_cards')
+    .select(['title', 'body', 'baseline_title', 'baseline_body'])
+    .where('tracker', '=', candidate.tracker)
+    .where('card', '=', candidate.card)
+    .forUpdate()
+    .executeTakeFirst();
+  if (row === undefined) return ok(missing);
+  const live = await target.retext.read(target.card, timed());
+  if (!live.ok) return err(live.error);
+  if (live.value === undefined) return ok(missing);
+  const told = record ?? { ...row, filing: candidate.filing };
+  const left = leftOf(told, target, live.value);
+  const currentLength = cleanedText(live.value.title, live.value.body).body.length;
+  return ok(
+    left === undefined
+      ? { row: told, live: live.value }
+      : { outcome: left, currentLength, code: null },
+  );
+}
+
+/**
+ * Decides under the record's lock whether a card gets the new text, and when it does, commits its record with no text, no version and no baseline before anything is written, so a write that lands while the refresh fails or the process dies leaves a record whose next read becomes the baseline and counts no edit.
+ * @param database The typed database.
+ * @param target The card, its new text and the capability.
+ * @returns Why the card is left, the card that gets the text, or the failure, which keeps the record as it was.
+ */
+function forgotten(
+  database: Database,
+  target: Target,
+): Promise<Result<Decided | Going, ProviderError | DatabaseFailure>> {
+  return transaction(
+    database,
+    async (open) => {
+      const check = await checked(open, target, undefined);
+      if (!check.ok || !('live' in check.value)) return check;
+      await keepRetext(open, target.candidate, undefined);
+      return check;
+    },
+    { attempts: 1 },
+  );
+}
+
+/**
+ * Writes one card's new text in one transaction that holds its record's row from before the read until its text and baseline are kept, so a poll's write of the same row waits and then finds its text the baseline. The card is read again under the lock and its edit told from the record `forgotten` found, right before the write. The text kept is what a read-back after the write answers; a write that may have landed and is not confirmed keeps no text and no baseline, and is reported failed, so the next poll takes what it reads as the baseline and starts nothing.
  * shortcut: a tracker that cannot update a card on a condition leaves the time between the read and the write for a person's edit to be overwritten; send the version read with the write once a tracker takes one.
  * shortcut: the row stays held for up to three calls while a poll waits at most two seconds for a lock, so that poll's page fails and is read again on its next tick; skip held rows in the poll if that ever happens often.
  * @param database The typed database.
  * @param target The card, its new text and the capability.
+ * @param row The record its edit is told from.
  * @param sent Where the transaction says whether the write may have reached the tracker.
  * @param actor Who asked.
- * @returns What came of the card, or the failure, which writes nothing.
+ * @returns What came of the card, or the failure, which keeps the forgotten record.
  */
-function refresh(
+function written(
   database: Database,
   target: Target,
+  row: CardRecord,
   sent: Sent,
   actor: MemberId | null,
 ): Promise<Result<Decided, ProviderError | DatabaseFailure>> {
@@ -324,27 +395,16 @@ function refresh(
   return transaction(
     database,
     async (open): Promise<Result<Decided, ProviderError>> => {
-      const row = await open
-        .selectFrom('filed_cards')
-        .select(['title', 'body', 'baseline_title', 'baseline_body'])
-        .where('tracker', '=', candidate.tracker)
-        .where('card', '=', candidate.card)
-        .forUpdate()
-        .executeTakeFirst();
-      if (row === undefined) return ok({ outcome: 'missing', currentLength: null, code: null });
-      const live = await target.retext.read(target.card, timed());
-      if (!live.ok) return err(live.error);
-      if (live.value === undefined)
-        return ok({ outcome: 'missing', currentLength: null, code: null });
-      sent.oldLength = cleanedText(live.value.title, live.value.body).body.length;
-      const left = leftOf({ ...row, filing: candidate.filing }, target, live.value);
-      if (left !== undefined)
-        return ok({ outcome: left, currentLength: sent.oldLength, code: null });
-      const written = await target.retext.write(target.card, target.body, timed());
-      if (!written.ok && ['not_sent', 'refused'].includes(written.error.progress))
-        return err(written.error);
+      const check = await checked(open, target, row);
+      if (!check.ok) return err(check.error);
+      if (!('live' in check.value)) return ok(check.value);
+      const { live } = check.value;
+      sent.oldLength = cleanedText(live.title, live.body).body.length;
+      const answer = await target.retext.write(target.card, target.body, timed());
+      if (!answer.ok && ['not_sent', 'refused'].includes(answer.error.progress))
+        return err(answer.error);
       sent.wrote = true;
-      const stored = confirmed(written, await target.retext.read(target.card, timed()), live.value);
+      const stored = confirmed(answer, await target.retext.read(target.card, timed()), live);
       await keepRetext(open, candidate, stored);
       await auditRetext(open, target, { actor, ...sent, confirmed: stored !== undefined });
       return ok(stored === undefined ? unconfirmed(sent) : refreshedOf(sent));
@@ -376,7 +436,8 @@ function unconfirmed(sent: Sent): Decided {
 }
 
 /**
- * Writes a card's new text, and when its transaction failed after a write that may have reached the tracker, keeps the card with no text and no baseline in a transaction of its own, so the next poll takes what it reads as the baseline and starts nothing.
+ * Writes a card's new text in two transactions: the first decides under the lock and forgets the card's record, the second writes and keeps what a read-back answers. When the second fails after a write that may have reached the tracker, the record stays forgotten and an audit entry says the write went unconfirmed.
+ * shortcut: a poll that reads the card between the two transactions keeps the old text as the baseline again, so a write that then lands and is not confirmed counts as an edit, and a person's edit made there is taken as the baseline; the window is the milliseconds between one commit and the next lock, close it with a marker column if a poll ever lands there.
  * @param database The typed database.
  * @param target The card, its new text and the capability.
  * @param actor Who asked.
@@ -387,15 +448,16 @@ async function refreshed(
   target: Target,
   actor: MemberId | null,
 ): Promise<Result<Decided, ProviderError | DatabaseFailure>> {
+  const going = await forgotten(database, target);
+  if (!going.ok) return going;
+  if (!('live' in going.value)) return ok(going.value);
   const sent: Sent = { wrote: false, oldLength: null };
-  const done = await refresh(database, target, sent, actor);
+  const done = await written(database, target, going.value.row, sent, actor);
   if (done.ok || !sent.wrote) return done;
-  const forgotten = await transaction(database, async (open) => {
-    await keepRetext(open, target.candidate, undefined);
-    await auditRetext(open, target, { actor, ...sent, confirmed: false });
-    return ok(unconfirmed(sent));
-  });
-  return forgotten;
+  const noted = await transaction(database, async (open) =>
+    ok(await auditRetext(open, target, { actor, ...sent, confirmed: false })),
+  );
+  return noted.ok ? ok(unconfirmed(sent)) : noted;
 }
 
 /** What came of one card, and whether the refresh stops there. */
@@ -500,7 +562,7 @@ export async function retextCards(
   const candidates = await candidatesOf(database, options);
   if (!candidates.ok) return candidates;
   const started = Date.now();
-  const worst = (options.dryRun ? 1 : 3) * callMilliseconds;
+  const worst = options.dryRun ? callMilliseconds : 4 * callMilliseconds + lockMilliseconds;
   const cards: RetextedCard[] = [];
   let called = false;
   for (const candidate of candidates.value) {

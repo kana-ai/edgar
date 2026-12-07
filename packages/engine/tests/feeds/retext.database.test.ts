@@ -15,7 +15,7 @@ import {
   type StoredCard,
 } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { owe } from '../../src/delivery/owe';
 import { cardBody } from '../../src/feeds/mirror';
@@ -223,6 +223,30 @@ async function filedRun(
   return run;
 }
 
+/** A write whose answer was lost: it may have landed. */
+const lost: ProviderError = {
+  code: 'error_tracker_unavailable',
+  kind: 'unavailable',
+  message: 'm',
+  fix: 'f',
+  retry: 'permanent',
+  progress: 'sent_without_answer',
+  provider: 'cards',
+  operation: 'issue.retext',
+  vendorCode: undefined,
+  target: undefined,
+  cause: undefined,
+};
+
+/** The record of a card that keeps no text, no version and no baseline. */
+const forgottenRecord = {
+  title: null,
+  body: null,
+  upstream_version: null,
+  baseline_title: null,
+  baseline_body: null,
+};
+
 /** A tracker that holds cards: reads answer what it holds, and a write stores the text in its own form while it answers the text as sent. */
 interface FakeTracker {
   readonly retext: CardRetext;
@@ -367,6 +391,21 @@ async function lockWaited(): Promise<void> {
     if ((found.rows[0]?.waiting ?? 0) > 0) return;
     await Bun.sleep(20);
   }
+}
+
+/**
+ * Holds the filed cards table against every update for one second in a transaction of the owner's, so a refresh's update of a record fails on its lock timeout.
+ * @returns Once the table is held, the transaction that releases it.
+ */
+async function tableHeld(): Promise<{ readonly released: Promise<unknown> }> {
+  const { promise: holding, resolve } = Promise.withResolvers<undefined>();
+  const released = asOwner(database(), async (open) => {
+    await sql`LOCK TABLE filed_cards IN SHARE MODE`.execute(open);
+    resolve(undefined);
+    await Bun.sleep(1_000);
+  });
+  await Promise.race([holding, released]);
+  return { released };
 }
 
 describe('refreshing the text of a filed card', () => {
@@ -514,6 +553,13 @@ describe('refreshing the text of a filed card', () => {
           }),
         ),
       );
+    const shape = await sql<{
+      kind: string;
+      body: string | null;
+    }>`SELECT jsonb_typeof(desired) AS kind, desired->>'body' AS body FROM owed_writes WHERE target = 'n-filed' AND slot = 'file'`.execute(
+      database(),
+    );
+    expect(shape.rows).toEqual([{ kind: 'string', body: null }]);
     const added = `${filedText('n-edited').body}\n\nIt fails on Safari only.`;
     const tracker = trackerOf(
       new Map([
@@ -542,24 +588,11 @@ describe('refreshing the text of a filed card', () => {
     await filedRun(project, 'u-a');
     const first = soon(60);
     expect(await poll(project, [filedCard('u-a', first, filedText('u-a'))])).toBe(0);
-    const lost: ProviderError = {
-      code: 'error_tracker_unavailable',
-      kind: 'unavailable',
-      message: 'm',
-      fix: 'f',
-      retry: 'permanent',
-      progress: 'sent_without_answer',
-      provider: 'cards',
-      operation: 'issue.retext',
-      vendorCode: undefined,
-      target: undefined,
-      cause: undefined,
-    };
     const reads: string[] = [];
     const retext: CardRetext = {
       read: async (card) => {
         reads.push(card);
-        return reads.length === 1 ? ok(stored(filedText('u-a'), first)) : err(lost);
+        return reads.length <= 2 ? ok(stored(filedText('u-a'), first)) : err(lost);
       },
       write: async () => err(lost),
     };
@@ -567,13 +600,7 @@ describe('refreshing the text of a filed card', () => {
     expect(report.cards).toMatchObject([
       { card: 'u-a', outcome: 'failed', code: 'error_card_retext_unconfirmed' },
     ]);
-    expect(await kept('u-a')).toEqual({
-      title: null,
-      body: null,
-      upstream_version: null,
-      baseline_title: null,
-      baseline_body: null,
-    });
+    expect(await kept('u-a')).toEqual(forgottenRecord);
     expect(await audited('u-a')).toHaveLength(1);
     const landed = { title: 'Checkout fails', body: trackerForm(newBody('u-a')) };
     expect(await poll(project, [filedCard('u-a', soon(120), landed)])).toBe(0);
@@ -677,11 +704,160 @@ describe('refreshing the text of a filed card', () => {
       'refreshed_before',
       'refreshed_before',
     ]);
-    expect(tracker.reads).toEqual(['t-a', 't-a', 't-b', 't-b', 't-c', 't-c']);
+    expect(tracker.reads).toEqual(cards.flatMap((card) => [card, card, card]));
     const unknown = await retextCards(
       database(),
       retextOptions(tracker.retext, { keys, after: 'no-such-card' }),
     );
     expect(unknown).toMatchObject({ ok: false, error: { code: 'error_card_after_unknown' } });
+  });
+  test('commits the record with no text before the write, so a refresh that fails after a write that may have landed leaves a record whose next read becomes the baseline, with an unconfirmed audit entry', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'f-a');
+    const first = soon(60);
+    expect(await poll(project, [filedCard('f-a', first, filedText('f-a'))])).toBe(0);
+    const during: unknown[] = [];
+    const version = soon(120);
+    const tracker = oneCard('f-a', stored(filedText('f-a'), first), version, async () => {
+      during.push(await kept('f-a'));
+    });
+    const held: { readonly released: Promise<unknown> }[] = [];
+    const retext: CardRetext = {
+      write: tracker.retext.write,
+      read: async (card, signal) => {
+        if (tracker.writes.length > 0) held.push(await tableHeld());
+        return tracker.retext.read(card, signal);
+      },
+    };
+    const report = await refresh(retext, ['EDG-f-a']);
+    await Promise.all(held.map((hold) => hold.released));
+    expect(during).toEqual([forgottenRecord]);
+    expect(held).toHaveLength(1);
+    expect(report.cards).toMatchObject([
+      { card: 'f-a', outcome: 'failed', code: 'error_card_retext_unconfirmed' },
+    ]);
+    expect(await kept('f-a')).toEqual(forgottenRecord);
+    expect(await audited('f-a')).toMatchObject([{ detail: { confirmed: false } }]);
+    const landed = { title: 'Checkout fails', body: trackerForm(newBody('f-a')) };
+    expect(await poll(project, [filedCard('f-a', version, landed)])).toBe(0);
+    expect(await edits(project)).toEqual([]);
+  });
+
+  test('leaves the record with no text when a write may have landed and nothing after it can be stored, so the next poll starts nothing', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'f-b');
+    const first = soon(60);
+    expect(await poll(project, [filedCard('f-b', first, filedText('f-b'))])).toBe(0);
+    const version = soon(120);
+    const tracker = oneCard('f-b', stored(filedText('f-b'), first), version);
+    const stranger = memberId.parse('0195f0a0-0000-7000-8000-0000000000ff');
+    const report = await refresh(tracker.retext, ['EDG-f-b'], { actor: stranger });
+    expect(tracker.writes).toEqual([newBody('f-b')]);
+    expect(report.cards).toMatchObject([{ card: 'f-b', outcome: 'failed' }]);
+    expect(await kept('f-b')).toEqual(forgottenRecord);
+    expect(await audited('f-b')).toEqual([]);
+    const landed = { title: 'Checkout fails', body: trackerForm(newBody('f-b')) };
+    expect(await poll(project, [filedCard('f-b', version, landed)])).toBe(0);
+    expect(await edits(project)).toEqual([]);
+  });
+
+  test('keeps a write whose read-back is older than its answer unconfirmed, with no text', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'b-a');
+    const first = soon(60);
+    expect(await poll(project, [filedCard('b-a', first, filedText('b-a'))])).toBe(0);
+    const live = stored(filedText('b-a'), first);
+    const reads: string[] = [];
+    const retext: CardRetext = {
+      read: async (card) => {
+        reads.push(card);
+        return ok(live);
+      },
+      write: async (card, body) => ok(stored({ title: card, body }, soon(120))),
+    };
+    const report = await refresh(retext, ['EDG-b-a']);
+    expect(reads).toHaveLength(3);
+    expect(report.cards).toMatchObject([
+      { card: 'b-a', outcome: 'failed', code: 'error_card_retext_unconfirmed' },
+    ]);
+    expect(await kept('b-a')).toEqual(forgottenRecord);
+    expect(await audited('b-a')).toMatchObject([{ detail: { confirmed: false } }]);
+  });
+
+  test('takes a write whose answer was lost as landed when the read-back shows the new text, and keeps that text as the baseline', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'c-a');
+    const first = soon(60);
+    expect(await poll(project, [filedCard('c-a', first, filedText('c-a'))])).toBe(0);
+    const version = soon(120);
+    const landed = { title: 'Checkout fails', body: trackerForm(newBody('c-a')) };
+    const reads: string[] = [];
+    const retext: CardRetext = {
+      read: async (card) => {
+        reads.push(card);
+        return ok(reads.length <= 2 ? stored(filedText('c-a'), first) : stored(landed, version));
+      },
+      write: async () => err(lost),
+    };
+    const report = await refresh(retext, ['EDG-c-a']);
+    expect(report.cards).toMatchObject([{ card: 'c-a', outcome: 'refreshed', code: null }]);
+    expect(await kept('c-a')).toEqual({
+      ...landed,
+      upstream_version: version,
+      baseline_title: landed.title,
+      baseline_body: landed.body,
+    });
+    expect(await audited('c-a')).toMatchObject([{ detail: { confirmed: true } }]);
+    expect(await poll(project, [filedCard('c-a', version, landed)])).toBe(0);
+    expect(await edits(project)).toEqual([]);
+  });
+
+  test('tells an edit from the record as its lock finds it, not as the refresh first listed it', async () => {
+    const project = await oneFeed();
+    for (const card of ['x-a', 'x-b']) await filedRun(project, card);
+    const first = soon(60);
+    const reads = ['x-a', 'x-b'].map((card) => filedCard(card, first, filedText(card)));
+    expect(await poll(project, reads)).toBe(0);
+    const tracker = trackerOf(
+      new Map(['x-a', 'x-b'].map((card) => [card, stored(filedText(card), first)])),
+      soon(120),
+    );
+    const retext: CardRetext = {
+      write: tracker.retext.write,
+      read: async (card, signal) => {
+        if (tracker.reads.length === 0)
+          await database()
+            .updateTable('filed_cards')
+            .set(editedText)
+            .where('card', '=', 'x-b')
+            .execute();
+        return tracker.retext.read(card, signal);
+      },
+    };
+    const report = await refresh(retext, ['EDG-x-a', 'EDG-x-b']);
+    expect(report.cards.map((card) => [card.card, card.outcome])).toEqual([
+      ['x-a', 'refreshed'],
+      ['x-b', 'edited'],
+    ]);
+    expect(tracker.writes).toEqual([newBody('x-a')]);
+  });
+
+  test('redacts the credential values it is given from the text it writes', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'o-a');
+    const first = soon(60);
+    expect(await poll(project, [filedCard('o-a', first, filedText('o-a'))])).toBe(0);
+    const secret = 'plain-value-0042';
+    const item = { ...runItem('o-a'), body: `The value ${secret} leaked.` };
+    await database()
+      .updateTable('runs')
+      .set({ input: jsonb({ trust: 'team', item }) })
+      .where('ticket', '=', 'ALERT-o-a')
+      .execute();
+    const tracker = oneCard('o-a', stored(filedText('o-a'), first), soon(120));
+    await refresh(tracker.retext, ['EDG-o-a'], { outwardSecrets: [secret] });
+    expect(tracker.writes).toHaveLength(1);
+    expect(tracker.writes.join('')).toContain('The value ');
+    expect(tracker.writes.join('')).not.toContain(secret);
   });
 });

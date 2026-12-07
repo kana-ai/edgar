@@ -133,24 +133,19 @@ export function sameText(
   return today.title === item.title && today.body === item.body;
 }
 
-/** A link whose text is its own target, with the target in angle brackets or bare. */
-const selfLinks = [/\[([^\]\n]*)\]\(<([^>\n]*)>\)/g, /\[([^\]\n]*)\]\(([^)\s]*)\)/g];
-
 /**
- * Writes a text in a form that keeps every word and drops only the markdown a tracker may add or change when it stores the text: backslash escapes, a link whose text is its own target, star and plus bullets, trailing spaces and runs of blank lines. Words a person added still differ.
+ * Writes a text in a form that keeps every word and drops only the markdown a tracker may add or change when it stores the text: backslash escapes, angle brackets around a link's target, a link whose text is its own target, star and plus bullets, trailing spaces and runs of blank lines. Words a person added still differ.
+ * shortcut: an image the tracker hosts again under its own address still differs, so a card holding one reads as edited and is left alone, or, once a poll kept its baseline, is written again with the same words; absorb hosted images if filed cards ever carry many.
  * @param text The text.
  * @returns The text in that form.
  */
 export function markdownNeutral(text: string): string {
-  const unescaped = text.replace(/\\([\\`*_{}[\]()#+\-.!|<>~])/g, '$1');
-  const linked = selfLinks.reduce(
-    (current, pattern) =>
-      current.replace(pattern, (whole: string, label: string, target: string) =>
-        label === target ? target : whole,
-      ),
-    unescaped,
-  );
-  return linked
+  return text
+    .replace(/\\([\\`*_{}[\]()#+\-.!|<>~])/g, '$1')
+    .replace(/\]\(<([^>\n]*)>\)/g, ']($1)')
+    .replace(/\[([^\]\n]*)\]\(([^)\s]*)\)/g, (whole: string, label: string, target: string) =>
+      label === target ? target : whole,
+    )
     .replace(/^(\s*)[*+] /gm, '$1- ')
     .replace(/[ \t]+$/gm, '')
     .replace(/\n{3,}/g, '\n\n')
