@@ -63,6 +63,8 @@ export interface GrantStore {
     clientId: string,
     minted: Minted,
   ) => Promise<Result<Access | undefined, Problem>>;
+  /** Revokes the connection of the app that holds a token, by the hash of its access or refresh token; a token no connection of the app holds changes nothing. */
+  readonly revoke: (hash: Buffer, clientId: string) => Promise<Result<undefined, Problem>>;
 }
 
 /**
@@ -117,6 +119,7 @@ export function createGrantStore(database: Database): GrantStore {
       }),
     rotate: (refreshHash, clientId, minted) =>
       rotateTokens(database, refreshHash, clientId, minted),
+    revoke: (hash, clientId) => revokeTokens(database, hash, clientId),
   };
 }
 
@@ -227,6 +230,29 @@ async function rotateTokens(
       .executeTakeFirst(),
   );
   return row.ok ? ok(row.value?.access) : row;
+}
+
+/**
+ * Revokes the connection of an app that holds a token as its access or its refresh token; one already revoked keeps when it was.
+ * @param database The typed database.
+ * @param hash The SHA-256 of the token sent.
+ * @param clientId The app that sent it.
+ * @returns Nothing, also when no connection of the app holds the token, or the database failure.
+ */
+async function revokeTokens(
+  database: Database,
+  hash: Buffer,
+  clientId: string,
+): Promise<Result<undefined, Problem>> {
+  return read(database, async (writer) => {
+    await writer
+      .updateTable('access_tokens')
+      .set({ revoked_at: sql<Date>`coalesce(revoked_at, now())` })
+      .where((token) => token.or([token('hash', '=', hash), token('refresh_hash', '=', hash)]))
+      .where('client_id', '=', clientId)
+      .execute();
+    return undefined;
+  });
 }
 
 /**

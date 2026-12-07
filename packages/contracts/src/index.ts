@@ -56,6 +56,7 @@ export {
   Version,
   WebLink,
 } from './wire/fields';
+export { LogEntry, LogsFound, LogsQuery } from './wire/logs';
 export {
   AcceptInput,
   CaptureInput,

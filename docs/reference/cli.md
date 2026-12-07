@@ -465,6 +465,18 @@ Role: viewer.
 
 Shows a project's release notes, newest release first: the cards each release shipped, breaking changes first. The default limit is 10.
 
+### logs
+
+#### edgar logs
+
+```text
+edgar logs --project <slug> --text <text> [--start <time>] [--end <time>] [--limit <n>] [--source <mount>]
+```
+
+Role: viewer.
+
+Searches a project's logs for a text, newest first, through the same search agents use, and prints the entries it found. The window defaults to the last 24 hours and reaches 7 days back at most; `--start` and `--end` are ISO times. A start further back, an end in the future or a limit above 200 is moved, and a note says so. The project searches the mounts its [`[[investigate]]`](configuration.md#investigate) entries read that offer a log search; `--source` picks one of them by its mount id, and the first is the default. A project with none is refused with `error_logs_unmounted`. Each entry's text is redacted of the workspace's secrets. No entries is not proof nothing was logged.
+
 ### agents
 
 #### edgar agents

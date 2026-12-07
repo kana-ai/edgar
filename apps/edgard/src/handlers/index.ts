@@ -67,6 +67,7 @@ import {
   createAccountChatUnlink,
   type NotificationsDependencies,
 } from './notifications';
+import { createLogsQuery, type LogsDependencies } from './logs';
 import { createChatMessages } from './messages';
 import { createReleases } from './releases';
 import { createRunsGet, createRunsList } from './runs';
@@ -84,7 +85,7 @@ import { createRunsStep, createRunsTimeline } from './timeline';
 import { createRunsTranscript } from './transcript';
 import { createUsage, type UsageDependencies } from './usage';
 
-/** What the handlers need: the database, `[access]` as the seed of roles, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the workspace's model variables and their last tests, the personal senders of the mounted notifiers, the feeders that tell who has a card, the memory store, the cap of one Chat answer, and the money caps of the UTC day and month. */
+/** What the handlers need: the database, `[access]` as the seed of roles, the runs folder the run files are read from, the release the action handlers journal, the workspace root and doctor the settings read, the mounted extensions, the agent registry, the key that seals members' provider credentials and the fetch that tests them, the workspace's model variables and their last tests, the personal senders of the mounted notifiers, the feeders that tell who has a card, the memory store, the log sources of each project with the redactor of their answers, the cap of one Chat answer, and the money caps of the UTC day and month. */
 export type HandlerDependencies = AccountDependencies &
   RunFiles &
   ActionDependencies &
@@ -96,6 +97,7 @@ export type HandlerDependencies = AccountDependencies &
   WorkspaceKeysDependencies &
   NotificationsDependencies &
   MemoryDependencies &
+  LogsDependencies &
   ChatDependencies &
   UsageDependencies &
   Pick<RetryDependencies, 'feeders'>;
@@ -242,6 +244,7 @@ export function createHandlers(dependencies: HandlerDependencies): Handlers {
     ...runTabHandlers(dependencies),
     usage: createUsage(dependencies),
     releases: createReleases(dependencies),
+    logsQuery: createLogsQuery(dependencies),
     events: createEvents(dependencies),
     runsRetry: createRunsRetry(dependencies),
     runsReplay: createRunsReplay(dependencies),

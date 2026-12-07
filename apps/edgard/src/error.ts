@@ -494,6 +494,31 @@ export const errors = {
     description: 'No project #{project} is visible to you.',
     fix: 'Check the project name in edgar.toml, or ask an admin for a role in the project.',
   },
+  error_logs_unmounted: {
+    kind: 'not_found',
+    description: 'Project #{project} has no log source that can be searched.',
+    fix: 'Add an [[investigate]] entry to project #{project} whose source is a mount with a log search, then restart edgard.',
+  },
+  error_logs_source_unknown: {
+    kind: 'invalid',
+    description: 'Project #{project} has no log source #{source}; it reads #{sources}.',
+    fix: 'Set source to one of #{sources}, or leave it out to search the first.',
+  },
+  error_logs_search_invalid: {
+    kind: 'invalid',
+    description: 'The log search of #{source} refused the search: #{reason}',
+    fix: 'Change the text or the window as the reason says, then search again.',
+  },
+  error_logs_search_unavailable: {
+    kind: 'unavailable',
+    description: 'The log search of #{source} cannot answer now: #{reason}',
+    fix: 'Try again in a minute. If it keeps failing, run edgar doctor and check mount #{source}.',
+  },
+  error_logs_search_unreadable: {
+    kind: 'internal',
+    description: 'The log search of #{source} answered in a shape EDGAR cannot read: #{reason}',
+    fix: 'Update the extension behind mount #{source}; this is a bug in the extension.',
+  },
   error_memory_too_large: {
     kind: 'invalid',
     description: 'The memory is #{bytes} bytes; a memory holds at most #{max} bytes.',

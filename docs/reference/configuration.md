@@ -513,6 +513,8 @@ Each entry reads the last whole window of a log source and files what the `inves
 
 The same sources also reach the agents of a team run that name `logs.read`, such as the `analyst`, when the project's first repository sets `private = true`. A public repository's agents get no lines, so its public pull requests never show one. When such a session starts, EDGAR reads the last 24 hours of each source, warnings and errors only, within the same byte caps, and gives the lines in the session's first message, fenced as data, each with an evidence reference the agent cites. A run an outside author started never gets them, so their text cannot steer internal log lines into a public pull request. A project with no entry gives no lines, and a source that cannot be read is named with its error code.
 
+A member with a role in the project can also search these sources, when their mount offers a log search, with `edgar logs` or the `logs_query` tool on `/mcp`. See [Search a project's logs](../guides/mcp.md#search-a-projects-logs).
+
 ```toml
 [[investigate]]
 source = "logs"

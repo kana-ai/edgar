@@ -5,7 +5,7 @@ The `google-cloud-logging` extension reads the log entries of one Google Cloud p
 ## What it does
 
 - An agent can read recent log entries of the project while it works on a task.
-- **Log search.** An agent can search the project's logs for a text within a time window of up to 7 days back, with the tool `search`. See [Log search for agents](#log-search-for-agents).
+- **Log search.** An agent can search the project's logs for a text within a time window of up to 7 days back, with the tool `search`. See [Log search for agents](#log-search-for-agents). A person can run the same search from an MCP client with `logs_query`, or with `edgar logs`, for a project whose `[[investigate]]` entry reads the mount. See [Search a project's logs](mcp.md#search-a-projects-logs).
 - Serious entries become incidents. Entries of one kind collapse into one incident: fifteen alerts make one work item.
 - Each work item links to the project's logs in the Google Cloud console with an "Open in Cloud Logging" link.
 - An Admin sees every kind of error the log feeders brought in on the console's Errors page: how many times and in how many incidents it was seen, when first and last, and what EDGAR did about its newest incident. They can keep the page to one log feeder or project. The API is `GET /v1/errors`.

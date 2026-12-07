@@ -163,4 +163,45 @@ describe('the OAuth store', () => {
     const connected = await store.connect({ ...code, clientName: 'Desk app' }, expired.hashes);
     expect([connected.ok, await signIn(expired.access)]).toEqual([true, 'error_token_invalid']);
   });
+
+  test('revokes a connection by its refresh token or its access token, and only for its own app', async () => {
+    const connectionOf = async () => {
+      const code = await codeOf(new Date(Date.now() + 60_000));
+      const tokens = minted(new Date(Date.now() + 3_600_000));
+      await store.connect({ ...code, clientName: 'Desk app' }, tokens.hashes);
+      return { clientId: code.clientId, ...tokens };
+    };
+    const [byRefresh, byAccess] = [await connectionOf(), await connectionOf()];
+    const otherApp = await store.revoke(byRefresh.hashes.refreshHash, byAccess.clientId);
+    const before = await signIn(byRefresh.access);
+    const revoked = [
+      await store.revoke(byRefresh.hashes.refreshHash, byRefresh.clientId),
+      await store.revoke(byAccess.hashes.accessHash, byAccess.clientId),
+      await store.revoke(hashOf('unknown'), byAccess.clientId),
+    ];
+    const refreshed = await store.rotate(
+      byRefresh.hashes.refreshHash,
+      byRefresh.clientId,
+      minted(new Date()).hashes,
+    );
+    expect([
+      otherApp,
+      before,
+      revoked,
+      refreshed,
+      await signIn(byRefresh.access),
+      await signIn(byAccess.access),
+    ]).toEqual([
+      { ok: true, value: undefined },
+      'accepted',
+      [
+        { ok: true, value: undefined },
+        { ok: true, value: undefined },
+        { ok: true, value: undefined },
+      ],
+      { ok: true, value: undefined },
+      'error_token_invalid',
+      'error_token_invalid',
+    ]);
+  });
 });
