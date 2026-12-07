@@ -74,7 +74,7 @@ export interface HostEffects {
 
 /** What a runtime host is built from. */
 export interface HostDependencies {
-  readonly proxy: Pick<ModelProxy, 'tokenOf' | 'providers' | 'baseUrl'>;
+  readonly proxy: Pick<ModelProxy, 'tokenOf' | 'moduleTokenOf' | 'providers' | 'baseUrl'>;
   readonly facts: HostFacts;
   readonly sessionRoot: string;
   readonly searchPath: string;
@@ -98,14 +98,14 @@ const outsideCheckout = ['/usr/bin/env', '-C', '/'];
 type HostedRuntime = Pick<RuntimeAdapter, 'name' | 'environment'>;
 
 /**
- * Points a session's go at the Go module server under the session's token, with the slot's private modules, when the proxy serves it and the session has a slot.
+ * Points a session's go at the Go module server under the session's module token, with the slot's private modules, when the proxy serves it and the session has a slot.
  * @param dependencies The proxy and whether it serves the Go module server.
  * @param slot The slot, empty for none.
- * @param token The session's token.
+ * @param token The session's module token.
  * @returns The server's URL and the private modules, or undefined.
  */
-function goModulesOf(dependencies: HostDependencies, slot: string, token: string) {
-  if (dependencies.goModuleServer !== true || slot === '') return undefined;
+function goModulesOf(dependencies: HostDependencies, slot: string, token: string | undefined) {
+  if (dependencies.goModuleServer !== true || slot === '' || token === undefined) return undefined;
   const proxyUrl = dependencies.proxy.baseUrl({ base: `/modules/${token}/go` });
   return { proxyUrl, privateModules: privateGoModules(slot) };
 }
@@ -140,7 +140,7 @@ function preparedUnit(
     runtime: runtime.environment,
     registryProxyUrl: dependencies.registryProxyUrl,
     goModCache: dependencies.goModCache,
-    goModules: goModulesOf(dependencies, slot, token),
+    goModules: goModulesOf(dependencies, slot, dependencies.proxy.moduleTokenOf(spec.sessionId)),
     projectCache:
       dependencies.projectCaches === undefined || spec.project === undefined
         ? undefined

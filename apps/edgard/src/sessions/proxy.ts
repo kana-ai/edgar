@@ -53,6 +53,8 @@ export interface ModelProxy {
   readonly register: (entry: ProxyEntry) => Promise<Result<string, Problem>>;
   readonly revoke: (token: string) => void;
   readonly tokenOf: (sessionId: string) => string | undefined;
+  /** The session's module token, which only the module server takes. */
+  readonly moduleTokenOf: (sessionId: string) => string | undefined;
   readonly providers: readonly ModelProvider[];
   readonly baseUrl: (provider: Pick<ModelProvider, 'base'>) => string;
   readonly secrets: () => readonly string[];
@@ -87,10 +89,12 @@ export interface ProxyDependencies {
   readonly modules?: (path: string, call: ModuleCall) => Promise<Response>;
 }
 
-/** The sessions the proxy knows: by token, the token by session id, what each session stands for, and the rests of workspace subscription tokens and the renewals of ChatGPT logins, shared by every session of the worker. */
+/** The sessions the proxy knows: by token, the token by session id, the same for module tokens, what each session stands for, and the rests of workspace subscription tokens and the renewals of ChatGPT logins, shared by every session of the worker. */
 interface Sessions {
   readonly byToken: Map<string, ProxySession>;
   readonly tokens: Map<string, string>;
+  readonly byModuleToken: Map<string, ProxySession>;
+  readonly moduleTokens: Map<string, string>;
   readonly holders: WeakMap<ProxySession, Holder>;
   readonly rests: Rests;
   readonly renewals: Renewals;
@@ -214,7 +218,15 @@ async function recordUsage(
 }
 
 /**
- * Registers a session: reads the run's spend as its starting point, then issues a 256-bit token for it.
+ * Makes a 256-bit token.
+ * @returns The token, in base64url.
+ */
+function newToken(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+}
+
+/**
+ * Registers a session: reads the run's spend as its starting point, then issues a 256-bit token for it, and a 256-bit module token.
  * @param dependencies The spend reader.
  * @param sessions The sessions the proxy knows.
  * @param entry The session.
@@ -227,7 +239,8 @@ async function register(
 ): Promise<Result<string, Problem>> {
   const opened = await dependencies.spendOf(entry.runId);
   if (!opened.ok) return opened;
-  const token = Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString('base64url');
+  const token = newToken();
+  const moduleToken = newToken();
   const session: ProxySession = {
     sessionId: entry.sessionId,
     model: entry.model,
@@ -237,6 +250,8 @@ async function register(
   };
   sessions.byToken.set(token, session);
   sessions.tokens.set(entry.sessionId, token);
+  sessions.byModuleToken.set(moduleToken, session);
+  sessions.moduleTokens.set(entry.sessionId, moduleToken);
   sessions.holders.set(session, { runId: entry.runId, record: entry.record, opened: opened.value });
   return ok(token);
 }
@@ -317,7 +332,14 @@ function proxyOptions(dependencies: ProxyDependencies, sessions: Sessions): Prox
       logger.log('error', 'usage lost', { requestKey, reason });
     },
     bodyLimit,
-    ...(dependencies.modules === undefined ? {} : { modules: dependencies.modules }),
+    ...(dependencies.modules === undefined
+      ? {}
+      : {
+          modules: {
+            sessionOf: (token: string) => sessions.byModuleToken.get(token),
+            serve: dependencies.modules,
+          },
+        }),
   };
 }
 
@@ -330,6 +352,8 @@ export function startModelProxy(dependencies: ProxyDependencies): ModelProxy {
   const sessions: Sessions = {
     byToken: new Map(),
     tokens: new Map(),
+    byModuleToken: new Map(),
+    moduleTokens: new Map(),
     holders: new WeakMap(),
     rests: new Map(),
     renewals: new Map(),
@@ -340,9 +364,13 @@ export function startModelProxy(dependencies: ProxyDependencies): ModelProxy {
     revoke: (token) => {
       const session = sessions.byToken.get(token);
       sessions.byToken.delete(token);
-      if (session !== undefined) sessions.tokens.delete(session.sessionId);
+      if (session === undefined) return;
+      sessions.tokens.delete(session.sessionId);
+      sessions.byModuleToken.delete(sessions.moduleTokens.get(session.sessionId) ?? '');
+      sessions.moduleTokens.delete(session.sessionId);
     },
     tokenOf: (sessionId) => sessions.tokens.get(sessionId),
+    moduleTokenOf: (sessionId) => sessions.moduleTokens.get(sessionId),
     providers: dependencies.providers,
     baseUrl: (provider) => `http://127.0.0.1:${server.port}${provider.base}`,
     secrets: () => [
@@ -353,6 +381,7 @@ export function startModelProxy(dependencies: ProxyDependencies): ModelProxy {
           ),
         ),
         ...(dependencies.members?.seen ?? []),
+        ...sessions.moduleTokens.values(),
       ]),
     ],
     stop: () => server.stop(),

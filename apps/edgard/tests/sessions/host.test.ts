@@ -19,6 +19,7 @@ import { policyOf } from '../../src/sessions/guard';
 
 const sessionId = sessionIdSchema.parse('5f0e2d1c-3b4a-4968-8776-655443322110');
 const token = 'sentinel-session-token';
+const moduleToken = 'sentinel-module-token';
 const spec: SessionSpec = {
   sessionId,
   runId: runIdSchema.parse('0b9f3c1e-7a4d-4c2b-9e8f-1a2b3c4d5e6f'),
@@ -109,6 +110,7 @@ function hostWith(
     {
       proxy: {
         tokenOf: (id) => (id === sessionId ? token : undefined),
+        moduleTokenOf: (id) => (id === sessionId ? moduleToken : undefined),
         providers: [anthropic, openai],
         baseUrl: (provider) => `http://127.0.0.1:7001${provider.base}`,
       },
@@ -142,7 +144,7 @@ describe('runtimeHost processes', () => {
     expect(none.files.get(envPath)).not.toContain('EDGAR_PROJECT_CACHE');
   });
 
-  test("points a session's go at the Go module server under its own token, with the slot's private modules kept from the Go proxy and its checksum database", async () => {
+  test("points a session's go at the Go module server under its own module token, with the slot's private modules kept from the Go proxy and its checksum database", async () => {
     const slot = await mkdtemp(join(tmpdir(), 'edgar-host-go-'));
     await mkdir(join(slot, '.git'), { recursive: true });
     await writeFile(join(slot, '.git', 'edgar-go-private'), 'github.com/acme/go-lancedb\n');
@@ -151,7 +153,8 @@ describe('runtimeHost processes', () => {
     await rm(slot, { recursive: true, force: true });
     expect(launched.ok).toBe(true);
     const written = files.get(envPath) ?? '';
-    expect(written).toContain(`GOPROXY="http://127.0.0.1:7001/modules/${token}/go"\n`);
+    expect(written).toContain(`GOPROXY="http://127.0.0.1:7001/modules/${moduleToken}/go"\n`);
+    expect(written).not.toContain(`/modules/${token}/`);
     expect(written).toContain('GOPRIVATE="github.com/acme/go-lancedb"\n');
     expect(written).toContain('GONOPROXY="github.com/acme/go-lancedb"\n');
     expect(written).toContain('GONOSUMDB="github.com/acme/go-lancedb"\n');
@@ -276,7 +279,12 @@ describe('runtimeHost spawn', () => {
     const { host } = hostWith();
     const weak = runtimeHost(
       {
-        proxy: { tokenOf: () => token, providers: [], baseUrl: () => 'http://127.0.0.1:7001' },
+        proxy: {
+          tokenOf: () => token,
+          moduleTokenOf: () => moduleToken,
+          providers: [],
+          baseUrl: () => 'http://127.0.0.1:7001',
+        },
         facts: { ...allProperties, agentUser: false },
         sessionRoot: '/srv/sessions',
         searchPath: '/opt/runtimes/bin:/usr/bin:/bin',

@@ -148,7 +148,7 @@ describe('startModelProxy', () => {
     ]);
   });
 
-  test("answers a session's module request through the module server it was given, under that session's token only", async () => {
+  test("answers a session's module request under its own module token only, never its model token, and refuses it once the session is revoked", async () => {
     const asked: string[] = [];
     const modules = (path: string, call: { readonly sessionId: string }) => {
       asked.push(`${call.sessionId} ${path}`);
@@ -156,17 +156,30 @@ describe('startModelProxy', () => {
     };
     const { proxy, seen } = started({ modules });
     const token = await registered(proxy, seen);
+    const moduleToken = proxy.moduleTokenOf(sessionId) ?? '';
     const options = seen.options[0];
     if (options === undefined) throw new Error('the proxy was not served');
-    const ask = (path: string) =>
-      proxyHandler(options)(new Request(`http://127.0.0.1:7001${path}`));
-    const served = await ask(`/modules/${token}/go/example.com/m/@v/list`);
-    const refused = await ask('/modules/not-a-token/go/example.com/m/@v/list');
-    expect([served.status, refused.status, asked]).toEqual([
-      200,
-      401,
-      [`${sessionId} go/example.com/m/@v/list`],
-    ]);
+    const ask = async (key: string) =>
+      (
+        await proxyHandler(options)(
+          new Request(`http://127.0.0.1:7001/modules/${key}/go/example.com/m/@v/list`),
+        )
+      ).status;
+    const served = await ask(moduleToken);
+    const byModelToken = await ask(token);
+    const secret = proxy.secrets().includes(moduleToken);
+    proxy.revoke(token);
+    const revoked = await ask(moduleToken);
+    expect([
+      moduleToken.length,
+      moduleToken === token,
+      served,
+      byModelToken,
+      secret,
+      revoked,
+      asked,
+    ]).toEqual([43, false, 200, 401, true, 401, [`${sessionId} go/example.com/m/@v/list`]]);
+    expect(proxy.moduleTokenOf(sessionId)).toBeUndefined();
   });
 
   test('gives each provider a loopback base URL that holds no token', async () => {

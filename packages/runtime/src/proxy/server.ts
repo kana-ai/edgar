@@ -40,8 +40,14 @@ export interface ProxyOptions {
   /** Told of each request the proxy refuses, and of each one its provider answers with an error. */
   readonly refused?: (session: ProxySession, refusal: Problem) => void;
   readonly bodyLimit: number;
-  /** Answers a GET under `/modules/<session token>/`, such as the Go module server, given the path after the token and the token's session; without it those requests are refused like any other. */
-  readonly modules?: (path: string, call: ModuleCall) => Promise<Response>;
+  /** Answers a GET under `/modules/<module token>/`, such as the Go module server; without it those requests are refused like any other. */
+  readonly modules?: ModuleServer;
+}
+
+/** The module server: the session a module token stands for, a token of its own and never a model token, and the answer to a path after it. */
+export interface ModuleServer {
+  readonly sessionOf: (token: string) => ProxySession | undefined;
+  readonly serve: (path: string, call: ModuleCall) => Promise<Response>;
 }
 
 /** One request to the module server: the session whose token it carries, and a signal that aborts when its client goes away. */
@@ -50,7 +56,7 @@ export interface ModuleCall {
   readonly signal: AbortSignal;
 }
 
-/** The path prefix whose GET requests go to the module server, followed by the session token. */
+/** The path prefix whose GET requests go to the module server, followed by the module token. */
 const modulesPrefix = '/modules/';
 
 /**
@@ -302,28 +308,23 @@ async function screen(options: ProxyOptions, request: Request): Promise<Admitted
 }
 
 /**
- * Hands a module request to the module server once its path's first part is the token of a live session; the token goes in the path because go sends no credentials to a loopback URL over plain HTTP.
- * @param options The proxy options.
+ * Hands a module request to the module server once its path's first part is the module token of a live session; the token goes in the path because go sends no credentials to a loopback URL over plain HTTP, and it is not the model token, since go prints the URL in its errors.
  * @param modules The module server.
  * @param request The client request.
  * @param path The path after `/modules/`.
  * @returns The module server's answer, or 401.
  */
-function moduleRequest(
-  options: ProxyOptions,
-  modules: NonNullable<ProxyOptions['modules']>,
-  request: Request,
-  path: string,
-): Promise<Response> {
+function moduleRequest(modules: ModuleServer, request: Request, path: string): Promise<Response> {
   const slash = path.indexOf('/');
-  const session = slash < 0 ? undefined : options.sessionOf(path.slice(0, slash));
+  const session = slash < 0 ? undefined : modules.sessionOf(path.slice(0, slash));
   if (session === undefined || session.ended)
     return Promise.resolve(refusal(401, 'authentication_error', 'unknown or ended session'));
-  return modules(path.slice(slash + 1), { sessionId: session.sessionId, signal: request.signal });
+  const call = { sessionId: session.sessionId, signal: request.signal };
+  return modules.serve(path.slice(slash + 1), call);
 }
 
 /**
- * Builds the model egress proxy: a GET under `/modules/<session token>/` goes to the module server when there is one; otherwise allow-listed calls only, token to session, budget and in-flight checks, credential swap, exact-host forward, usage metering.
+ * Builds the model egress proxy: a GET under `/modules/<module token>/` goes to the module server when there is one; otherwise allow-listed calls only, token to session, budget and in-flight checks, credential swap, exact-host forward, usage metering.
  * @param options What the proxy is wired to.
  * @returns The request handler.
  */
@@ -336,7 +337,7 @@ export function proxyHandler(options: ProxyOptions): (request: Request) => Promi
       request.method === 'GET' &&
       pathname.startsWith(modulesPrefix)
     )
-      return moduleRequest(options, options.modules, request, pathname.slice(modulesPrefix.length));
+      return moduleRequest(options.modules, request, pathname.slice(modulesPrefix.length));
     const admitted = await screen(options, request);
     if (admitted instanceof Response) return admitted;
     const id = admitted.session.sessionId;

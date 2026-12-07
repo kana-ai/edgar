@@ -228,15 +228,29 @@ describe('the model egress proxy', () => {
     expect(proxy.calls).toEqual([]);
   });
 
-  test("sends a GET under /modules/<token>/ to the module server with the token's session and the path after it, and sends nothing upstream", async () => {
+  /**
+   * Builds a module server whose own tokens map to the open and the ended session: a model token is not one of them.
+   * @param serve Answers a module request.
+   * @returns The module server.
+   */
+  const moduleServer = (serve: NonNullable<ProxyOptions['modules']>['serve']) => ({
+    sessionOf: (token: string) =>
+      new Map([
+        ['module-open', open],
+        ['module-ended', { ...open, sessionId: 's2', ended: true }],
+      ]).get(token),
+    serve,
+  });
+
+  test("sends a GET under /modules/<module token>/ to the module server with the token's session and the path after it, and sends nothing upstream", async () => {
     const asked: { readonly path: string; readonly sessionId: string }[] = [];
-    const modules = (path: string, call: { readonly sessionId: string }) => {
-      asked.push({ path, sessionId: call.sessionId });
+    const modules = moduleServer((path, served) => {
+      asked.push({ path, sessionId: served.sessionId });
       return Promise.resolve(new Response('v1.0.0\n'));
-    };
+    });
     const proxy = proxyWith(sse, { modules });
     const reply = await proxy.handle(
-      call('/modules/token-open/go/example.com/m/@v/list', '', '', 'GET'),
+      call('/modules/module-open/go/example.com/m/@v/list', '', '', 'GET'),
     );
     expect([reply.status, await reply.text(), asked, proxy.calls]).toEqual([
       200,
@@ -249,15 +263,16 @@ describe('the model egress proxy', () => {
   test.each([
     ['no token', '/modules/go/example.com/m/@v/list'],
     ['an unknown token', '/modules/token-unknown/go/example.com/m/@v/list'],
-    ['an ended session', '/modules/token-ended/go/example.com/m/@v/list'],
+    ['a model token', '/modules/token-open/go/example.com/m/@v/list'],
+    ['an ended session', '/modules/module-ended/go/example.com/m/@v/list'],
   ])(
     'refuses a module request with %s with 401, and asks the module server nothing',
     async (_name, path) => {
       const asked: string[] = [];
-      const modules = (served: string) => {
+      const modules = moduleServer((served) => {
         asked.push(served);
         return Promise.resolve(new Response('served'));
-      };
+      });
       const proxy = proxyWith(sse, { modules });
       const reply = await proxy.handle(call(path, 'token-open', '', 'GET'));
       expect([reply.status, asked]).toEqual([401, []]);
@@ -265,15 +280,15 @@ describe('the model egress proxy', () => {
   );
 
   test.each([
-    ['a POST under /modules/', '/modules/token-open/go/example.com/m/@v/list', 'POST', true],
+    ['a POST under /modules/', '/modules/module-open/go/example.com/m/@v/list', 'POST', true],
     [
       'a GET under /modules/ with no module server',
-      '/modules/token-open/go/example.com/m/@v/list',
+      '/modules/module-open/go/example.com/m/@v/list',
       'GET',
       false,
     ],
   ])('refuses %s as not allow-listed', async (_name, path, method, served) => {
-    const modules = () => Promise.resolve(new Response('served'));
+    const modules = moduleServer(() => Promise.resolve(new Response('served')));
     const proxy = proxyWith(sse, served ? { modules } : {});
     expect((await proxy.handle(call(path, 'token-open', '{}', method))).status).toBe(404);
   });

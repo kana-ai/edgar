@@ -84,6 +84,7 @@ function hostWith(unfetched: readonly string[] = []) {
     environment: Readonly<Record<string, string>>,
   ): Promise<Result<string, string>> => {
     const [, , folder = '', verb = '', spec = ''] = argv;
+    if (verb === 'mod' && spec === 'graph') return ok('');
     calls.push(`${verb} ${verb === 'mod' ? folder : spec}`);
     const name = spec.split('@')[0] ?? '';
     if (verb === 'mod') goEnvironments.push(environment);
@@ -304,42 +305,84 @@ describe('toolchainsOf', () => {
     expect(await readFile(goPrivateFile(slot), 'utf8')).toBe('github.com/acme/go-lancedb\n');
   });
 
-  test('fetches the whole module graph of each Go module, then the zip of every version the cache holds only the go.mod of', async () => {
+  test("fetches the whole module graph of each Go module, then the zip of each version in that graph the cache holds only the go.mod of, never another project's or a mirrored one, and tries a failed one again only the next day", async () => {
     const slot = await slotWith('graph', ['.']);
     const download = join(goModCache(cacheRoot), 'cache', 'download');
     for (const [path, extensions] of [
       ['github.com/!burnt!sushi/toml/@v/v1.4.0', ['info', 'mod']],
       ['github.com/!burnt!sushi/toml/@v/v1.5.0', ['info', 'mod', 'zip']],
+      ['gopkg.in/check.v1/@v/v0.0.0-20161208181325-20d25e280405', ['mod']],
       ['golang.org/x/text/@v/v0.3.0', ['mod']],
+      ['github.com/acme/go-lancedb/@v/v0.0.0-20261101000000-0123456789ab', ['mod']],
     ] as const)
       for (const extension of extensions) {
         await mkdir(join(download, path, '..'), { recursive: true });
         await writeFile(join(download, `${path}.${extension}`), '');
       }
-    const commands: (readonly string[])[] = [];
-    const host = hostWith();
-    const read: ToolchainContext['read'] = (argv, environment) => {
-      if (argv[3] === 'mod') commands.push(argv.slice(1));
-      return host.read(argv, environment);
+    const graph = [
+      'example.com/x github.com/BurntSushi/toml@v1.5.0',
+      'example.com/x github.com/acme/go-lancedb@v0.0.0-20261101000000-0123456789ab',
+      'github.com/BurntSushi/toml@v1.5.0 github.com/BurntSushi/toml@v1.4.0',
+      'github.com/BurntSushi/toml@v1.5.0 gopkg.in/check.v1@v0.0.0-20161208181325-20d25e280405',
+      'example.com/x go@1.24.3',
+    ].join('\n');
+    const commands: string[] = [];
+    const read: ToolchainContext['read'] = (argv) => {
+      if (argv[3] !== 'mod') return hostWith().read(argv, {});
+      commands.push(argv.slice(1).join(' ').replace(slot, '<slot>').replace(cacheRoot, '<cache>'));
+      if (argv[4] === 'graph') return Promise.resolve(ok(`${graph}\n`));
+      return Promise.resolve(
+        argv.at(-1)?.startsWith('gopkg.in/') === true ? err('it exited 1: 410 Gone') : ok(''),
+      );
     };
-    await toolchainsOf(contextWith(read).context)(slot, 'web');
+    const mirrors = [
+      {
+        name: 'octo/go-lancedb',
+        path: join(root, 'mirrors', 'octo', 'go-lancedb.git'),
+        url: 'https://github.com/octo/go-lancedb',
+      },
+    ];
+    const { context, logged } = contextWith(read, {
+      mirrors,
+      refresh: () => Promise.resolve(false),
+    });
+    const step = toolchainsOf(context);
+    await step(slot, 'web');
+    await step(slot, 'web');
     await rm(join(goModCache(cacheRoot), 'cache'), { recursive: true, force: true });
+    const once = ['-C <slot> mod download all', '-C <slot> mod graph'];
     expect(commands).toEqual([
-      ['-C', slot, 'mod', 'download', 'all'],
-      [
-        '-C',
-        cacheRoot,
-        'mod',
-        'download',
-        'github.com/BurntSushi/toml@v1.4.0',
-        'golang.org/x/text@v0.3.0',
-      ],
+      ...once,
+      '-C <cache> mod download github.com/BurntSushi/toml@v1.4.0',
+      '-C <cache> mod download gopkg.in/check.v1@v0.0.0-20161208181325-20d25e280405',
+      ...once,
+      '-C <cache> mod download github.com/BurntSushi/toml@v1.4.0',
     ]);
+    expect(logged.filter((line) => line === 'warn go module zip not fetched')).toHaveLength(1);
+  });
+
+  test('takes no module path from a go.mod that is not a Go module path, so a hostile go.mod makes nothing private and writes nothing', async () => {
+    const slot = await slotWith('hostile', [], {
+      'go.mod': 'module example.com/app\n\ngo 1.24.3\n\nrequire x,*,y/web v1.0.0\n',
+    });
+    const host = hostWith();
+    const mirrors = [
+      {
+        name: 'octo/web',
+        path: join(root, 'mirrors', 'octo', 'web.git'),
+        url: 'https://github.com/octo/web',
+      },
+    ];
+    await toolchainsOf(
+      contextWith(host.read, { mirrors, refresh: () => Promise.resolve(true) }).context,
+    )(slot, 'web');
+    expect(host.goEnvironments[0]?.['GOPRIVATE']).toBeUndefined();
+    expect(await readFile(goPrivateFile(slot), 'utf8')).toBe('');
   });
 
   test('downloads as before when no mirror stands in, or the mirror is not on the host yet', async () => {
     const slot = await slotWith('public', [], {
-      'go.mod': 'module example.com/app\n\ngo 1.24.3\n\nrequire rsc.io/quote v1.5.2\n',
+      'go.mod': 'module example.com/app\n\ngo 1.24.3\n\nrequire github.com/acme/quote v1.5.2\n',
     });
     const host = hostWith();
     const absent = [
@@ -353,7 +396,7 @@ describe('toolchainsOf', () => {
     expect(host.goEnvironments[0]?.['GOPROXY']).toBe('https://proxy.golang.org');
     expect(host.goEnvironments[0]?.['GOPRIVATE']).toBeUndefined();
     expect(host.goEnvironments[0]?.['GIT_CONFIG_COUNT']).toBeUndefined();
-    expect(await readFile(goPrivateFile(slot), 'utf8')).toBe('rsc.io/quote\n');
+    expect(await readFile(goPrivateFile(slot), 'utf8')).toBe('github.com/acme/quote\n');
   });
 
   test('fetches the mirror a required module needs when no run has used its repository yet', async () => {
@@ -374,6 +417,7 @@ describe('toolchainsOf', () => {
     await toolchainsOf(contextWith(host.read, { mirrors: [absent], refresh }).context)(slot, 'web');
     expect(fetched).toEqual(['https://github.com/octo/quote']);
     expect(host.goEnvironments[0]?.['GOPRIVATE']).toBe('github.com/octo/quote');
+    expect(host.goEnvironments[0]?.['GOVCS']).toBe('private:git,public:off');
   });
 });
 
@@ -397,6 +441,24 @@ describe('requiredModules', () => {
       'example.com/two',
       'example.com/three',
     ]);
+  });
+
+  test('keeps only Go module paths, never a list, a pattern, a space or a path with no host', () => {
+    const text = [
+      'require (',
+      '\tgithub.com/BurntSushi/toml v1.5.0',
+      '\tgopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405',
+      '\tx,*,y/web v1.0.0',
+      '\tgithub.com/acme/*  v1.0.0',
+      '\tgithub.com/acme/[web] v1.0.0',
+      '\tgithub.com/acme/we?b v1.0.0',
+      '\tlocalhost/web v1.0.0',
+      '\tgithub.com/acme/../web v1.0.0',
+      '\tGitHub.com/acme/web v1.0.0',
+      '\t"github.com/acme/quoted" v1.0.0',
+      ')',
+    ].join('\n');
+    expect(requiredModules(text)).toEqual(['github.com/BurntSushi/toml', 'gopkg.in/check.v1']);
   });
 });
 
@@ -431,6 +493,19 @@ describe('mirroredModules', () => {
         mirror: '/srv/mirrors/octo/go-lancedb.git',
       },
     ]);
+  });
+
+  test("matches a module only on its mirror's host, so a public module of another host with the same name stays public", () => {
+    const api = [
+      {
+        name: 'octo/api',
+        path: '/srv/mirrors/octo/api.git',
+        url: 'https://github.com/octo/api.git',
+      },
+    ];
+    expect(
+      mirroredModules(['k8s.io/api', 'google.golang.org/api', 'github.com/acme/api'], api),
+    ).toEqual([{ module: 'github.com/acme/api', mirror: '/srv/mirrors/octo/api.git' }]);
   });
 });
 
