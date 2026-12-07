@@ -157,16 +157,17 @@ export function createAccountReviewLevel(
   };
 }
 
-/** A chat link to make: the member, the address they signed in with, the address the chat service is asked about, and who links them, null for the server's own command line. */
+/** A chat link to make: the member, the address they signed in with, the address the chat service is asked about, who links them, null for the server's own command line, and whether it is made without the direct message that confirms it. */
 interface ChatLinkRequest {
   readonly member: MemberId;
   readonly email: string;
   readonly chatEmail: string;
   readonly actor: MemberId | null;
+  readonly quiet: boolean;
 }
 
 /**
- * Links a member's chat account: the chat extension looks up the address it is given, the account it finds gets one direct message straight through the chat sender, not through the outbox, and only once the chat service took it is the account kept on their member row, with an audit entry.
+ * Links a member's chat account: the chat extension looks up the address it is given, the account it finds gets one direct message straight through the chat sender, not through the outbox, unless the link is quiet, and only once the chat service took it is the account kept on their member row, with an audit entry that says when it was quiet.
  * @param dependencies The database and the personal senders.
  * @param request The member, their addresses and who links them.
  * @param signal Cancels the lookup and the message.
@@ -189,11 +190,13 @@ async function linkChat(
   if (found.value === undefined)
     return err(problem(errors, 'error_chat_user_not_found', { service, email: request.chatEmail }));
   const account = found.value;
-  const notice: Notice = { kind: 'health', state: 'test', summary: linkedSummary };
-  const delivery = { operationId: `link:${request.member}:${crypto.randomUUID()}`, notice };
-  const to = { chatUser: account.user, email: request.email };
-  const sent = await sender.send(delivery, to, signal);
-  if (!sent.ok) return unavailable(sent.error.code);
+  if (!request.quiet) {
+    const notice: Notice = { kind: 'health', state: 'test', summary: linkedSummary };
+    const delivery = { operationId: `link:${request.member}:${crypto.randomUUID()}`, notice };
+    const to = { chatUser: account.user, email: request.email };
+    const sent = await sender.send(delivery, to, signal);
+    if (!sent.ok) return unavailable(sent.error.code);
+  }
   return transaction(dependencies.database, async (open) => {
     await open
       .updateTable('members')
@@ -204,7 +207,12 @@ async function linkChat(
       actor: request.actor,
       action: 'member.chat_linked',
       target: request.email,
-      detail: { chatUser: account.user, chatEmail: request.chatEmail, handle: account.handle },
+      detail: {
+        chatUser: account.user,
+        chatEmail: request.chatEmail,
+        handle: account.handle,
+        ...(request.quiet ? { quiet: true } : {}),
+      },
     });
     return ok(account.handle);
   });
@@ -224,14 +232,20 @@ export function createAccountChatLink(
     const shown = await shownOf(dependencies, member.value);
     if (!shown.ok) return shown;
     const { email } = shown.value;
-    const request = { member: member.value, email, chatEmail: email, actor: member.value };
+    const request = {
+      member: member.value,
+      email,
+      chatEmail: email,
+      actor: member.value,
+      quiet: false,
+    };
     const linked = await linkChat(dependencies, request, context.signal);
     return linked.ok ? shownOf(dependencies, member.value) : linked;
   };
 }
 
 /**
- * Builds the handler with which an Admin links a member's chat account by the address the chat service knows them by, for a person whose chat address is not the one they signed in with.
+ * Builds the handler with which an Admin links a member's chat account by the address the chat service knows them by, for a person whose chat address is not the one they signed in with; a quiet link sends them no message.
  * @param dependencies The database and the personal senders.
  * @returns The handler; a member nobody signed in as, or no chat account with that address, is not found, and no chat sender, a failed lookup or a refused message is unavailable.
  */
@@ -252,7 +266,8 @@ export function createMemberChatLink(
     if (!member.success)
       return err(problem(errors, 'error_member_not_found', { email: input.email }));
     const actor = memberOf(context.scope) ?? null;
-    const request = { member: member.data, email: input.email, chatEmail: input.chatEmail, actor };
+    const { email, chatEmail } = input;
+    const request = { member: member.data, email, chatEmail, actor, quiet: input.quiet === true };
     const linked = await linkChat(dependencies, request, context.signal);
     return linked.ok ? ok({ email: input.email, handle: linked.value }) : linked;
   };

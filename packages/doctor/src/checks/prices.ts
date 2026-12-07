@@ -35,7 +35,7 @@ function modelIn(row: unknown): readonly string[] {
  * @param row The row.
  * @returns Whether the table exists.
  */
-function found(row: unknown): boolean {
+export function found(row: unknown): boolean {
   return typeof row === 'object' && row !== null && 'found' in row && row.found === true;
 }
 

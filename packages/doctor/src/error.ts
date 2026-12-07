@@ -153,4 +153,15 @@ export const errors = {
       'Agent #{agent} names the model #{model}, which has no price in force, so the model proxy refuses its calls.',
     fix: 'Name a priced model in agents/#{agent}/AGENT.md, or upgrade EDGAR to a release that prices #{model}.',
   },
+  error_member_chat_unfound: {
+    kind: 'not_found',
+    description:
+      '#{service} finds nobody at #{email}, the address they sign in with, so notices show their name without a mention.',
+    fix: 'Ask them for the address #{service} knows them by, then run edgar members chat --email #{email} --quiet true --chat-email followed by that address.',
+  },
+  error_chat_lookup_unavailable: {
+    kind: 'unavailable',
+    description: 'Could not check which members #{service} finds: #{reason}.',
+    fix: 'Run edgar doctor again once #{service} answers.',
+  },
 } as const satisfies ErrorCatalog;

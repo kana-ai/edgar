@@ -180,6 +180,30 @@ describe('the API pipeline', () => {
     expect((await statuses('admin')).filter((status) => status === 403)).toEqual([]);
   });
 
+  it('refuses a quiet chat link to a viewer and an operator before its handler runs', async () => {
+    const ran: string[] = [];
+    const handlers: Handlers = {
+      memberChatLink: async (input) => {
+        ran.push(input.email);
+        return ok({ email: input.email, handle: 'charles' });
+      },
+    };
+    const body = JSON.stringify({
+      email: 'charles@example.com',
+      chatEmail: 'charles@chat.example.com',
+      quiet: true,
+    });
+    const answers = await Promise.all(
+      (['viewer', 'operator', 'admin'] as const).map((role) =>
+        send(setup({ role, handlers }).pipeline, '/v1/members/chat', { method: 'POST', body }),
+      ),
+    );
+    expect([answers.map((answer) => answer.status), ran]).toEqual([
+      [403, 403, 200],
+      ['charles@example.com'],
+    ]);
+  });
+
   it('answers the integrations to an admin and refuses them to a viewer and an operator before any handler runs', async () => {
     const ran: string[] = [];
     const extensions: OutputOf<'extensions'> = {
