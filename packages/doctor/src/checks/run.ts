@@ -3,6 +3,7 @@ import type { Environment } from '@edgar/core';
 import { report, type DoctorReport } from '../report/check';
 import { checkAccess } from './access';
 import { checkAgents, checkModes, checkRuntimes, type LoadRegistry } from './agents';
+import { checkBaseFailures, type ReadBaseFailures } from './base';
 import { checkChatAccounts, type ReadUnlinkedMembers } from './chat';
 import { checkApplicationDatabase, checkDatabase, type InspectDatabase } from './database';
 import { checkEnvironment } from './environment';
@@ -23,10 +24,11 @@ export interface DoctorDependencies {
   readonly probes?: HostProbes;
   readonly readPrices?: ReadPricedModels;
   readonly readMembers?: ReadUnlinkedMembers;
+  readonly readBaseFailures?: ReadBaseFailures;
 }
 
 /**
- * Checks a workspace folder: its data files, project checks and scripts folder, its agents and skills, its extensions, the variables they read and who they admit, where notices go, what agent sessions need on this host, then its database, the prices of the models its agents name and whether the chat service finds each member. A bad setup is a report, never a throw.
+ * Checks a workspace folder: its data files, project checks and scripts folder, its agents and skills, its extensions, the variables they read and who they admit, where notices go, what agent sessions need on this host, then its database, the prices of the models its agents name, whether the chat service finds each member, and the project checks that failed on their base commit lately. A bad setup is a report, never a throw.
  * @param root The workspace root.
  * @param processEnvironment The process's own variables.
  * @param resolveHost Resolves an `@edgar/*` import to the host's own module.
@@ -80,6 +82,7 @@ export async function runDoctor(
       environment,
       dependencies.readMembers,
     )),
+    ...(await checkBaseFailures(workspace.workspace, environment, dependencies.readBaseFailures)),
     ...checkApplicationDatabase(workspace.workspace, environment),
   ]);
 }

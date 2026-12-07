@@ -23,7 +23,10 @@ The checks behind `edgar doctor`. The command line runs them on demand, and `edg
 ```bash
 bun run --cwd packages/doctor test
 bun run --cwd packages/doctor check
+bun run --cwd packages/doctor test:database
 ```
+
+`test:database` needs `EDGAR_DATABASE_OWNER_URL` and the database from [`compose.yaml`](../../compose.yaml).
 
 ## Read more
 

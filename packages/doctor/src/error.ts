@@ -164,4 +164,10 @@ export const errors = {
     description: 'Could not check which members #{service} finds: #{reason}.',
     fix: 'Run edgar doctor again once #{service} answers.',
   },
+  error_project_check_fails_on_base: {
+    kind: 'invalid',
+    description:
+      'Project #{project}: the check #{check} fails on the base commit, so it tests no change; first seen #{first} UTC, last seen #{last} UTC in the last 7 days, with #{lines}.',
+    fix: 'Make #{check} pass on the base branch of #{project}: change its command in the [[checks]] of the project file, or the script it runs, so it matches the repository as it is now.',
+  },
 } as const satisfies ErrorCatalog;
