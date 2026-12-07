@@ -19,6 +19,7 @@ import {
   deployWaitSeconds,
   evidenceSeconds,
   mergeWaitSeconds,
+  partsPollSeconds,
 } from './catalog';
 import { claimed, earlyClaimed, overlapCheckSeconds, overlapRechecked } from './claim';
 import { earlyLanded, landedChecked } from './landed';
@@ -29,6 +30,7 @@ import {
   ended,
   merged,
   opened,
+  partsMerged,
   readied,
   rechecked,
   reslotted,
@@ -62,6 +64,7 @@ import {
   Halt,
   Handed,
   Moved,
+  PartsMerging,
   Planned,
   PullClosed,
   PullConflict,
@@ -538,7 +541,35 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
 }
 
 /**
- * The forge's word on the card, and the last step, which ends every run: succeeded on a merge or for a replay the verifier read, or stopped with the problem an earlier step handed on after its comment; a member of a change across repositories that ends declined or covered tells every other member why.
+ * The wait of the run that planned a change across repositories for the other members to merge after its own merged first, and the read of how they stand after each wait.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function partsSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineWaitStep({
+      name: 'parts-wait',
+      stage: 8,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: partsPollSeconds,
+      input: PartsMerging,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'parts-merged',
+      stage: 8,
+      kind: 'local',
+      jumps: ['deploy', 'ended', 'parts-wait'],
+      input: z.unknown(),
+      output: z.union([DeployWatch, PullClosed, PartsMerging]),
+      run: (context) => partsMerged(ports, context),
+    }),
+  ];
+}
+
+/**
+ * The forge's word on the card, the wait of the run that planned a change across repositories for the other members to merge after its own merged first, as `partsSteps` says, and the last step, which ends every run: succeeded on a merge or for a replay the verifier read, or stopped with the problem an earlier step handed on after its comment; a member of a change across repositories that ends declined, covered or with its pull request closed tells the others why.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -549,11 +580,12 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'merge', 'ready'],
+      jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'merge', 'ready', 'deploy', 'parts-wait'],
       input: z.union([PullClosed, PullConflict, PullPushed, PullReadied, PullPartEnded]),
-      output: z.union([DeployWatch, PullClosed, Halt, Drafted, PullWatch]),
+      output: z.union([DeployWatch, PullClosed, Halt, Drafted, PullWatch, PartsMerging]),
       run: (context, closed) => merged(ports, context, closed),
     }),
+    ...partsSteps(ports),
     defineWaitStep({
       name: 'deploy',
       stage: 8,

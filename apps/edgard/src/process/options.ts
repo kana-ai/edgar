@@ -1,8 +1,10 @@
+import { partsNowOf } from '../cards/parts';
 import { lateAnnounceOf } from '../cards/records';
 import {
   loadWorkspace,
   type AccessSection,
   type MountRouting,
+  type Project,
   type Workspace,
 } from '@edgar/configuration';
 import { ok, type MicroUsd, type Problems, type Result } from '@edgar/core';
@@ -33,6 +35,7 @@ import type { ReminderPlan } from './reminders';
  * @param comments The poll's options, which the comment intake shares.
  * @param release The release that sends.
  * @param signal The stop signal.
+ * @param projects The workspace's projects, which a late announcement of a change across repositories reads.
  * @returns The watch options.
  */
 export function watchOf(
@@ -40,9 +43,11 @@ export function watchOf(
   comments: PollOptions,
   release: string,
   signal: AbortSignal,
+  projects: readonly Project[],
 ): WatchOptions {
   const intake = { comments, kinds: sources.forgeKinds };
-  return { forges: sources.forges, release, signal, limit: 50, intake, late: lateAnnounceOf() };
+  const late = lateAnnounceOf(partsNowOf(projects));
+  return { forges: sources.forges, release, signal, limit: 50, intake, late };
 }
 
 /**

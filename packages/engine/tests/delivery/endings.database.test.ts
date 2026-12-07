@@ -764,3 +764,111 @@ describe('tellEnded on a run whose item answers requests', () => {
     expect(await endedOn(run)).toEqual([{ extension: 'code', target: 'acme/web#12' }]);
   });
 });
+
+describe('the ending of a part of a change across repositories', () => {
+  /**
+   * Seeds the run that planned a change, a retry of it, and a part the retry started on the same card, failed with a fix unless it is still open.
+   * @param unfinished Whether the part has not ended, as one parked for a person has not.
+   * @returns The first run that planned the change, the part and the part's project's slug.
+   */
+  async function failedPart(
+    unfinished = false,
+  ): Promise<{ first: RunId; part: RunId; slug: string }> {
+    const first = await seedRun(database(), await seedProject(database()));
+    const retry = await seedRun(database(), await seedProject(database()));
+    await database()
+      .updateTable('runs')
+      .set({ retry_of: first, retry_from_stage: 0 })
+      .where('id', '=', retry)
+      .execute();
+    const project = await seedProject(database());
+    const part = await seedRun(database(), project, `part:${retry}:api`);
+    await database()
+      .updateTable('runs')
+      .set({
+        ...(unfinished ? {} : { status: 'failed', finished_at: new Date() }),
+        ticket: 'ENG-412',
+        settings: jsonb({ tracker: 'linear' }),
+        failure: jsonb({ kind: 'unavailable', message: 'The checks fail.', fix: 'Fix them.' }),
+      })
+      .where('id', '=', part)
+      .execute();
+    const { slug } = await database()
+      .selectFrom('projects')
+      .select('slug')
+      .where('id', '=', project)
+      .executeTakeFirstOrThrow();
+    return { first, part, slug };
+  }
+
+  test('tells the first run that planned the change once, with why and the fix, and owes the shared card nothing', async () => {
+    const { first, part, slug } = await failedPart();
+    const end = () =>
+      transaction(database(), async (open) => {
+        await tellEnded(open, part, 'failed');
+        return ok(undefined);
+      });
+    await end();
+    await end();
+    expect(await toldOf(database(), part)).toEqual({ comments: [], notices: [] });
+    const kept = await database()
+      .selectFrom('signals')
+      .select(['run_id', 'name', 'dedupe_key', 'payload'])
+      .where('dedupe_key', '=', part)
+      .execute();
+    expect(kept).toEqual([
+      {
+        run_id: first,
+        name: 'part.ended',
+        dedupe_key: part,
+        payload: { project: slug, ending: 'failed', reason: 'The checks fail.', fix: 'Fix them.' },
+      },
+    ]);
+  });
+
+  test('a part a person cancels tells the first run that planned the change once, with the reason given, while a part a step ended told its own ending', async () => {
+    const { first, part, slug } = await failedPart(true);
+    await database().updateTable('runs').set({ failure: null }).where('id', '=', part).execute();
+    const declined = (await failedPart(true)).part;
+    for (const run of [part, part, declined]) {
+      const cancelled = await transaction(database(), (open) =>
+        cancelRun(open, run, { kind: 'member', id: 'gil' }, release, {
+          reason: 'Not needed after all',
+        }),
+      );
+      expect(cancelled.ok).toBe(true);
+    }
+    const kept = await database()
+      .selectFrom('signals')
+      .select(['run_id', 'dedupe_key', 'payload'])
+      .where('dedupe_key', 'in', [part, declined])
+      .execute();
+    expect(kept).toEqual([
+      {
+        run_id: first,
+        dedupe_key: part,
+        payload: {
+          project: slug,
+          ending: 'failed',
+          reason: 'It was cancelled: Not needed after all',
+        },
+      },
+    ]);
+    expect(await toldOf(database(), part)).toEqual({ comments: [], notices: [] });
+  });
+
+  test('a part that has not failed, such as one parked for a person, tells nobody yet, and still owes the card nothing', async () => {
+    const { part } = await failedPart(true);
+    await transaction(database(), async (open) => {
+      await tellEnded(open, part, 'crashed');
+      return ok(undefined);
+    });
+    expect(await toldOf(database(), part)).toEqual({ comments: [], notices: [] });
+    const kept = await database()
+      .selectFrom('signals')
+      .select('id')
+      .where('dedupe_key', '=', part)
+      .execute();
+    expect(kept).toEqual([]);
+  });
+});

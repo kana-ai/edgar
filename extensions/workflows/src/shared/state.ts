@@ -634,10 +634,11 @@ export type EvidenceEntry = z.infer<typeof EvidenceEntry>;
 /** The most characters of why another part of a change ended that a run keeps. */
 export const partReasonLimit = 2000;
 
-/** How another part of a change across repositories ended without a pull request to merge: declined, covered by another change, or failed, with why. */
+/** How another part of a change across repositories ended: declined, covered by another change, failed, with why and what a person can do, its pull request closed without a merge, or merged. */
 const PartEnding = z.strictObject({
-  ending: z.enum(['declined', 'covered', 'failed']),
+  ending: z.enum(['declined', 'covered', 'failed', 'closed', 'merged']),
   reason: z.string().max(partReasonLimit),
+  fix: z.string().max(partReasonLimit).exactOptional(),
 });
 
 /** Another part of a change across repositories as the verifier reads it: its repository, the pull request it opened, and how it ended without one. */
@@ -943,6 +944,12 @@ export const PullPartEnded = z.strictObject({
   url: z.string(),
   head: commitId,
   draft: z.boolean().exactOptional(),
+});
+
+/** What the run that planned a change across repositories waits with once its own pull request merged before the other members': the forge's word on that merge and how many times it read the members since. */
+export const PartsMerging = z.strictObject({
+  closed: PullClosed,
+  polls: z.int().min(0),
 });
 
 /** What the merge wait ends with when the pull request conflicts with its base: its number, link and the head the forge read. */

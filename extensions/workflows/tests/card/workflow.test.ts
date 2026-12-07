@@ -192,6 +192,8 @@ const loopOnly = new Set([
   'revetted',
   'pushed-slot',
   'pushed-next',
+  'parts-wait',
+  'parts-merged',
 ]);
 
 /** The steps only a project that names its releases reaches, or turns analysis on. */

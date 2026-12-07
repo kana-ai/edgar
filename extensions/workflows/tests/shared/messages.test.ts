@@ -3,6 +3,7 @@ import { upstreamId, type NoticePull } from '@edgar/core';
 import {
   briefOf,
   catchUpQuestion,
+  changeOpenedText,
   ciStoppedText,
   declinedNotice,
   declinedText,
@@ -162,6 +163,25 @@ describe('openedText', () => {
     } as const;
     expect(openedText('link', ranOf(facts), 'passed', undefined)).toBe(
       'I opened a pull request for this: link. My checks ran on this change: unit passed; suites failed, and fails the same way on the base commit. On the base commit, suites prints `FAILED 1 of 12 suites`. CI passed. It needs a review and a merge.',
+    );
+  });
+
+  test('quotes the base lines in the one comment of a change across repositories too', () => {
+    const lines = [
+      { repository: 'acme/api', stands: 'acme/api#1' },
+      { repository: 'acme/web', stands: 'acme/web#2' },
+    ];
+    const ran = { text: 'My checks ran on this change: unit passed.', any: true };
+    expect(
+      changeOpenedText(
+        lines,
+        [],
+        { ...ran, onBase: 'On the base commit, unit prints `x`.' },
+        'passed',
+        undefined,
+      ),
+    ).toContain(
+      'In acme/api: My checks ran on this change: unit passed. On the base commit, unit prints `x`. CI passed.',
     );
   });
 

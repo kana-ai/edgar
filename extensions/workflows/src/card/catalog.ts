@@ -51,6 +51,9 @@ export const cardAnswers = {
 /** How long a run waits for a person to merge or close its pull request, past the run's deadline, so a team member's comments revise it all that time. */
 export const mergeWaitSeconds = 14 * 24 * 60 * 60;
 
+/** How often the run that planned a change across repositories reads again whether the other members merged, once its own pull request merged first. */
+export const partsPollSeconds = 60 * 60;
+
 /** How long the evidence step may run, under the run's lease: a stack's health check and a browser taking each screenshot can take minutes. */
 export const evidenceSeconds = 25 * 60;
 

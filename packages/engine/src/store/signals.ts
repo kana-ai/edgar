@@ -28,8 +28,7 @@ export const pullSignal = 'pull.closed';
 /** The signal kept on a run that opened a pull request when its card closes upstream; no wait takes it, so the run goes on, and the pull watch reads it while the pull request stays open. */
 export const cardClosedSignal = 'card.closed';
 
-/** The signal one part of a change across repositories keeps on the first attempt of the run that planned the change when it ends without a pull request, once per part's run; no wait takes it, so the run hears it at its next step boundary, and the pull watch reads it while the run rests on its pull request. */
-export const partEndedSignal = 'part.ended';
+export { partEndedSignal } from '../delivery/endings';
 
 /** A signal for a run; repeats with the same name and dedupe key are kept once. */
 export interface SignalInput {
