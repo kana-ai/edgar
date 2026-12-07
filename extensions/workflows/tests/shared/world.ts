@@ -13,6 +13,7 @@ import {
   type CheckRun,
   type ClosedPull,
   type ClosedPullsRequest,
+  type OpenPulls,
   type CommitRequest,
   type DraftRequest,
   type EvidenceProvider,
@@ -239,6 +240,14 @@ export interface World {
   closedPulls: Result<readonly ClosedPull[], ProviderError>;
   /** Each time the forge was asked for them: what was asked and whether it was background work, kept apart from the log, which the other tests read whole. */
   readonly closedReads: { readonly request: ClosedPullsRequest; readonly background: boolean }[];
+  /** What the forge answers when asked for a repository's open pull requests, by repository; a repository not listed has none. */
+  readonly openLists: Map<string, Result<Omit<OpenPulls, 'private'>, ProviderError>>;
+  /** Each repository whose open pull requests the forge was asked for, and whether it was background work. */
+  readonly openReads: { readonly repository: string; readonly background: boolean }[];
+  /** Whether the forge says a repository is private with its open pull requests, by repository; a repository not listed is private. */
+  readonly repositoryPrivates: Map<string, boolean>;
+  /** What the forge answers when asked for one pull request by its number, before `pullRead`. */
+  readonly pullReads: Map<number, Result<PullRequest, ProviderError>>;
   /** What the forge answers when asked whether one commit holds another, when set, in place of the world's commits. */
   containsFailure: ProviderError | undefined;
   /** What the forge answers when asked for a pull request's patches, when set, in place of the files kept for it. */
@@ -441,6 +450,10 @@ export function world(): World {
     claims: [],
     closedPulls: ok([]),
     closedReads: [],
+    openLists: new Map(),
+    openReads: [],
+    repositoryPrivates: new Map(),
+    pullReads: new Map(),
     containsFailure: undefined,
     patchFailure: undefined,
     patches: new Map(),
@@ -551,10 +564,17 @@ function forge(state: World): Forge {
       if (answer.ok) state.heads.set(request.branch, answer.value.sha);
       return answer;
     },
-    pull: async () => state.pullRead ?? ok(livePull(state)),
+    pull: async (_repository, number) =>
+      state.pullReads.get(number) ?? state.pullRead ?? ok(livePull(state)),
     closedPulls: async (request, signal) => {
       state.closedReads.push({ request, background: isBackground(signal) });
       return state.closedPulls;
+    },
+    openPulls: async (repository, signal) => {
+      state.openReads.push({ repository, background: isBackground(signal) });
+      const listed = state.openLists.get(repository) ?? ok({ pulls: [], complete: true });
+      const hidden = state.repositoryPrivates.get(repository) ?? true;
+      return listed.ok ? ok({ ...listed.value, private: hidden }) : listed;
     },
     patches: async (_repository, number) =>
       state.patchFailure === undefined

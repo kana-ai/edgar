@@ -137,6 +137,8 @@ function comments(state: World): readonly (readonly [string, string])[] {
 
 /** The steps only a loop or a park reaches, never a clean first pass. */
 const loopOnly = new Set([
+  'plan-overlap-wait',
+  'plan-overlap-again',
   'overlap-wait',
   'overlap-again',
   'early-wait',
@@ -660,9 +662,10 @@ describe('cardToPr', () => {
       });
       const driven = await drive(flow(state), state, team);
       expect(driven.cancelled).toBeUndefined();
-      expect(driven.reached.slice(0, 7)).toEqual([
+      expect(driven.reached.slice(0, 8)).toEqual([
         'seen',
         'recent',
+        'open',
         'stage-triage',
         'triage',
         'confirmed',
@@ -682,9 +685,10 @@ describe('cardToPr', () => {
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled).toBeUndefined();
-    expect(driven.reached.slice(0, 7)).toEqual([
+    expect(driven.reached.slice(0, 8)).toEqual([
       'seen',
       'recent',
+      'open',
       'stage-triage',
       'triage',
       'confirmed',
@@ -785,9 +789,10 @@ describe('cardToPr', () => {
     state.replies.triage = `\`\`\`json\n${reply}\n\`\`\``;
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled).toBeUndefined();
-    expect(driven.reached.slice(0, 7)).toEqual([
+    expect(driven.reached.slice(0, 8)).toEqual([
       'seen',
       'recent',
+      'open',
       'stage-triage',
       'triage',
       'confirmed',
@@ -808,9 +813,10 @@ describe('cardToPr', () => {
       state.replies.triage = reply;
       const driven = await drive(flow(state), state, team);
       expect(driven.waiting).toBeUndefined();
-      expect(driven.reached.slice(0, 10)).toEqual([
+      expect(driven.reached.slice(0, 11)).toEqual([
         'seen',
         'recent',
+        'open',
         'stage-triage',
         'triage',
         'confirmed',
@@ -838,9 +844,10 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(0, 10)).toEqual([
+    expect(driven.reached.slice(0, 11)).toEqual([
       'seen',
       'recent',
+      'open',
       'stage-triage',
       'triage',
       'confirmed',
@@ -870,13 +877,15 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(6, 13)).toEqual([
+    expect(driven.reached.slice(7, 16)).toEqual([
       'plan',
       'plan-confirmed',
       'planned',
       'plan',
       'plan-confirmed',
       'planned',
+      'plan-open',
+      'plan-overlap',
       'slot',
     ]);
     const plans = state.prompts.filter((prompt) => prompt.startsWith('Triage chose'));
@@ -896,7 +905,7 @@ describe('cardToPr', () => {
       title: 't'.repeat(201),
     });
     const driven = await drive(flow(state), state, team);
-    expect(driven.reached.slice(6)).toEqual([
+    expect(driven.reached.slice(7)).toEqual([
       'plan',
       'plan-confirmed',
       'planned',
@@ -1215,6 +1224,7 @@ describe('the analyst', () => {
     expect(driven.reached.slice(0, driven.reached.indexOf('plan') + 1)).toEqual([
       'seen',
       'recent',
+      'open',
       'stage-triage',
       'triage',
       'confirmed',
@@ -1685,6 +1695,8 @@ describe('who may push', () => {
     await drive(workflow, state, team);
     const remote = workflow.steps.filter((step) => step.kind === 'remote');
     expect(remote.map((step) => (step.kind === 'remote' ? step.delivery : undefined))).toEqual([
+      'idempotent',
+      'idempotent',
       'idempotent',
       'idempotent',
       'idempotent',
@@ -2618,7 +2630,7 @@ describe('implementer retry', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(12, 22)).toEqual([
+    expect(driven.reached.slice(15, 25)).toEqual([
       'implement',
       'implemented',
       'base',
@@ -4305,7 +4317,7 @@ describe('card context', () => {
       );
     }
     expect(triage).toContain(
-      'Other open cards of this project that Edgar already has runs for (1), each with the packages its run fixes, as repository|ecosystem|package',
+      'Other open cards of this project, and of other projects on the same repository, that Edgar already has runs for (1), each with the packages its run fixes, as repository|ecosystem|package',
     );
     expect(triage.indexOf(said)).toBeLessThan(triage.indexOf('It also happens on Safari.'));
   });
@@ -4367,6 +4379,11 @@ describe('card context', () => {
       },
     ];
     const input = { ...team, item: { ...team.item, targets: ['api|npm|tar', 'api|npm|lodash'] } };
+    state.effects['plan-overlap-wait'] = [
+      (next) => {
+        next.others = [];
+      },
+    ];
     await drive(flow(state), state, input);
     const triage = state.prompts[0] ?? '';
     const plan = state.prompts.find((prompt) => prompt.startsWith('Triage chose')) ?? '';
@@ -5121,11 +5138,13 @@ describe('every obstacle in the review loop leads on', () => {
     expect(driven.cancelled).toBeUndefined();
     expect(state.asked).toEqual([]);
     const fixed = driven.reached.indexOf('fixed');
-    expect(driven.reached.slice(fixed, fixed + 5)).toEqual([
+    expect(driven.reached.slice(fixed, fixed + 7)).toEqual([
       'fixed',
       'plan',
       'plan-confirmed',
       'planned',
+      'plan-open',
+      'plan-overlap',
       'slot',
     ]);
     expect(state.log.filter((entry) => entry.startsWith('slot:'))).toEqual([`slot:${base}`]);

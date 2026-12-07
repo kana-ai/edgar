@@ -80,11 +80,38 @@ import { implemented, proved, slotted } from './implement';
 import { checkedPlan, PlanChecked } from './proof';
 import { analyzed, consulted, planned, replanned, reseen, seen } from './intake';
 import { recentRead } from './landed';
+import { openRead } from './open';
 import { bounced, judged, reviewed } from './review';
 import { savedRound } from './history';
 import { Reply } from '../shared/reply';
 import { waitSeconds } from '../verdicts/triage';
 import { planWaitSeconds } from './plan';
+import { planOpen, planOverlap } from './overlap';
+import { overlapCheckSeconds, overlapRechecked } from './claim';
+
+/**
+ * The reads before triage: the pull requests merged or closed lately, and the open pull requests of the workspace's repositories.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function readSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    idempotent(
+      'recent',
+      0,
+      { input: Seen, output: Seen },
+      (state) => state.project.repository,
+      (context, state, signal) => recentRead(ports, context, state, signal),
+    ),
+    idempotent(
+      'open',
+      0,
+      { input: Seen, output: Seen },
+      (state) => state.project.repository,
+      (context, state, signal) => openRead(ports, context, state, signal),
+    ),
+  ];
+}
 
 /**
  * The gate that skips triage when the project turns it off, triage, the check of the commits a decline cites, and the reading of triage's answer.
@@ -224,11 +251,57 @@ function planSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Planned, Halt, Triaged, Deciding, Moved, PlanWaiting]),
       run: (context, reply) => planned(ports, context, reply),
     }),
+    ...planOverlapSteps(ports),
   ];
 }
 
 /**
- * The steps from the card to the run's checkout: seen, the read of the pull requests merged or closed lately, triage, the question triage may ask a person first, the wait triage may take for an earlier run to plan, the decision the planner may ask a person for, the wait the planner may take for a time, the analysis a project may turn on, plan, slot.
+ * The check after the plan for an earlier open run already making the same change, the timed wait it may take for that run, and the step after it, which checks again.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function planOverlapSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    idempotent(
+      'plan-open',
+      1,
+      { input: Planned, output: Planned },
+      (state) => state.project.repository,
+      (context, state, signal) => planOpen(ports, context, state, signal),
+    ),
+    defineLocalStep({
+      name: 'plan-overlap',
+      stage: 1,
+      kind: 'local',
+      jumps: ['plan-overlap-wait', 'slot'],
+      input: Planned,
+      output: Planned,
+      run: (context, state) => planOverlap(ports, context, state),
+    }),
+    defineWaitStep({
+      name: 'plan-overlap-wait',
+      stage: 1,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: overlapCheckSeconds,
+      outlivesDeadline: true,
+      input: Planned,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'plan-overlap-again',
+      stage: 1,
+      kind: 'local',
+      jumps: ['plan-open'],
+      input: z.unknown(),
+      output: Planned,
+      run: (context) => overlapRechecked(ports, context, 'plan-overlap-wait', Planned, 'plan-open'),
+    }),
+  ];
+}
+
+/**
+ * The steps from the card to the run's checkout: seen, the read of the pull requests merged or closed lately, the read of the open pull requests of the workspace's repositories, triage, the question triage may ask a person first, the wait triage may take for an earlier run to plan, the decision the planner may ask a person for, the wait the planner may take for a time, the analysis a project may turn on, plan, slot.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -243,13 +316,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Seen, Planned]),
       run: (context, input) => seen(ports, context, input),
     }),
-    idempotent(
-      'recent',
-      0,
-      { input: Seen, output: Seen },
-      (state) => state.project.repository,
-      (context, state, signal) => recentRead(ports, context, state, signal),
-    ),
+    ...readSteps(ports),
     ...triageSteps(ports),
     personWait('ask', 0, Asking, cardAnswers.ask),
     defineLocalStep({

@@ -579,12 +579,36 @@ function targetsOf(card: z.infer<typeof RunCard>): string[] {
 const RunPull = z.strictObject({ title: z.string(), url: z.string() });
 
 /**
- * Builds the port that lists the other open cards of the run's project that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the key and link `namedCard` gives it for text posted where this run's comments go, so a machine finding is named by the card filed for it and never by its own link, and a card that lives on another mount by its title alone, since triage's and the planner's reasons are posted there, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
+ * Pairs each project with every other project whose first repository is the same, as two lists of slugs read side by side.
+ * @param projects The workspace's projects.
+ * @returns The slugs of each project and of the other project that shares its repository.
+ */
+function sharedOf(projects: readonly Project[]): {
+  readonly own: readonly string[];
+  readonly other: readonly string[];
+} {
+  const named = projects.flatMap((project) => {
+    const [first] = project.file.repositories;
+    if (first === undefined) return [];
+    return [{ slug: project.file.project.name, repository: repositoryNameOf(first.url) }];
+  });
+  const pairs = named.flatMap((left) =>
+    named
+      .filter((right) => right.slug !== left.slug && right.repository === left.repository)
+      .map((right) => [left.slug, right.slug] as const),
+  );
+  return { own: pairs.map(([left]) => left), other: pairs.map(([, right]) => right) };
+}
+
+/**
+ * Builds the port that lists the other open cards of the run's project, and of every other project whose first repository is the same, that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the key and link `namedCard` gives it for text posted where this run's comments go, so a machine finding is named by the card filed for it and never by its own link, and a card that lives on another mount by its title alone, since triage's and the planner's reasons are posted there, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
  * Only an earlier run counts, so of two runs that triage the same ask filed twice, the later one stands down and the earlier one does the work. A replay is never another card's run; a replay itself sees the runs that started before the run it replays, as that run saw them.
  * shortcut: a card whose runs all ended is left out though it may still be open; read the tracker when triage needs those too.
+ * @param projects The workspace's projects, whose first repositories tell which other projects work on the same one; none lists only the run's own project.
  * @returns The port.
  */
-export function othersOf(): CardPorts['others'] {
+export function othersOf(projects: readonly Project[] = []): CardPorts['others'] {
+  const shared = sharedOf(projects);
   return async (context) => {
     const latest = await sql<{
       readonly title: string;
@@ -606,7 +630,11 @@ export function othersOf(): CardPorts['others'] {
             ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS paths
         FROM runs r JOIN runs own ON own.id = ${context.runId}
           LEFT JOIN runs origin ON origin.id = (own.settings->>'replay')::uuid
-        WHERE r.project_id = own.project_id AND r.workflow = ${cardWorkflow}
+        WHERE (r.project_id = own.project_id OR EXISTS (
+            SELECT 1 FROM unnest(${shared.own}::text[], ${shared.other}::text[]) AS pair(own_slug, other_slug)
+              JOIN projects op ON op.slug = pair.own_slug JOIN projects rp ON rp.slug = pair.other_slug
+            WHERE op.id = own.project_id AND rp.id = r.project_id))
+          AND r.workflow = ${cardWorkflow}
           AND r.ticket IS NOT NULL AND r.ticket IS DISTINCT FROM own.ticket
           AND r.status NOT IN ('succeeded', 'failed', 'cancelled') AND ${notReplay('r')}
           AND (r.created_at, r.id) < (coalesce(origin.created_at, own.created_at), coalesce(origin.id, own.id))

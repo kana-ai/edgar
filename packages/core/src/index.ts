@@ -148,6 +148,8 @@ export {
   type GitAccess,
   type NoteReplies,
   type NoteReply,
+  type OpenPull,
+  type OpenPulls,
   type PostedReview,
   type PullRequest,
   type RepositoryName,

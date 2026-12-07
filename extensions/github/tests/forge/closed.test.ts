@@ -1,6 +1,6 @@
 import { err, ok, Secret, type ProviderError } from '@edgar/core';
 import { describe, expect, test } from 'bun:test';
-import { closedPulls, keptContains, patches, type ClosedCache } from '../../src/forge/closed';
+import { closedCache, closedPulls, keptContains, patches } from '../../src/forge/closed';
 import { answer, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
@@ -27,7 +27,7 @@ const failed: ProviderError = {
  */
 function contextWith(answers: readonly (Response | Error)[]) {
   const fake = replay(answers);
-  const cache: ClosedCache = { lists: new Map(), patches: new Map(), contains: new Map() };
+  const cache = closedCache();
   return {
     context: { environment: { GITHUB_TOKEN: new Secret('ghp_closed_token') }, fetch: fake.fetch },
     cache,
@@ -67,6 +67,7 @@ const listed = {
             merged: true,
             closedAt: '2026-01-01T12:00:00Z',
             updatedAt: '2026-01-01T12:00:00Z',
+            headRefOid: 'a'.repeat(40),
             mergedBy: { login: 'acme-maintainer' },
             mergeCommit: { oid: 'c'.repeat(40) },
             files: { nodes: [{ path: 'package.json' }, { path: 'yarn.lock' }] },
@@ -79,6 +80,7 @@ const listed = {
             merged: false,
             closedAt: '2025-11-01T12:00:00Z',
             updatedAt: '2025-11-02T12:00:00Z',
+            headRefOid: 'b'.repeat(40),
             mergedBy: null,
             mergeCommit: null,
             files: { nodes: [{ path: 'package.json' }] },
@@ -242,7 +244,7 @@ describe('patches', () => {
 
 describe('keptContains', () => {
   test('asks once for a pair of commits, and asks again after a failure', async () => {
-    const cache: ClosedCache = { lists: new Map(), patches: new Map(), contains: new Map() };
+    const cache = closedCache();
     const answers = [err(failed), ok(true)];
     let asked = 0;
     const ask = async () => {

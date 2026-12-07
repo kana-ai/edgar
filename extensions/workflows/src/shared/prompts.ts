@@ -20,6 +20,7 @@ import {
   reaskReplyLimit,
   type Drafted,
   type Findings,
+  type OpenChange,
   type Planned,
   type Reask,
   type Reviewable,
@@ -125,7 +126,7 @@ function otherCards(state: Pick<z.infer<typeof Seen>, 'input' | 'others'>, ask: 
       `- ${title}${namedText(key, url)}${targets === undefined ? '' : `; fixes: ${targets.join(', ')}`}${paths === undefined ? '' : `; plans to change: ${paths.join(', ')}`}${pull === undefined ? '' : `; Edgar's pull request: ${pull.title} (${pull.url})`}`,
   );
   return [
-    `Other open cards of this project that Edgar already has runs for (${state.others.length}), each with the packages its run fixes, as repository|ecosystem|package, and the paths its plan changes, when known, and the pull request Edgar opened for it, if any. ${ask}`,
+    `Other open cards of this project, and of other projects on the same repository, that Edgar already has runs for (${state.others.length}), each with the packages its run fixes, as repository|ecosystem|package, and the paths its plan changes, when known, and the pull request Edgar opened for it, if any. ${ask}`,
     ...(own === undefined
       ? []
       : [
@@ -152,6 +153,34 @@ function landedPulls(state: Pick<z.infer<typeof Seen>, 'recent'>, ask: string): 
     fence(untrusted(lines.join('\n')), 'the pull requests merged or closed lately', {
       maxBytes: 16_384,
     }),
+  ];
+}
+
+/**
+ * Who opened an open pull request, as triage and the planner read it: Edgar, a fork, whose text no one checked, or a person or another tool.
+ * @param pull The open pull request.
+ * @returns The words.
+ */
+function openedBy(pull: z.infer<typeof OpenChange>): string {
+  if (pull.byEdgar) return 'opened by Edgar';
+  return pull.fork ? 'opened from a fork, untrusted' : 'opened by a person or another tool';
+}
+
+/**
+ * Fences the open pull requests of the workspace's repositories, each with its repository, the branch it goes into, who opened it, its files and the start of its description, so a change already under way, even one whose run ended or that lives in another repository, is not made a second time.
+ * @param state Any state with the open pull requests read.
+ * @param ask What the step does with a card one of them already answers.
+ * @returns The note and the fenced pull requests, or nothing when there are none.
+ */
+function openPulls(state: Pick<z.infer<typeof Seen>, 'open'>, ask: string): string[] {
+  if (state.open.length === 0) return [];
+  const lines = state.open.map(
+    (pull) =>
+      `- ${pull.title} (${pull.url}) in ${pull.repository} into ${pull.base}; ${openedBy(pull)}; files: ${pull.paths.join(', ') || 'not listed'}; description: ${pull.body.replaceAll('\n', ' ') || 'none'}`,
+  );
+  return [
+    `Open pull requests of this project's repository, and those Edgar opened in the workspace's other repositories (${state.open.length}). An open pull request into the default branch is a change already under way, whatever became of the run that opened it; one into another branch, such as a release branch, is not. ${ask}`,
+    fence(untrusted(lines.join('\n')), 'the open pull requests', { maxBytes: 32_768 }),
   ];
 }
 
@@ -453,6 +482,10 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...landedPulls(
       state,
       'When a merged one already makes the change this card asks for, decide "nothing" and name it and its link in the reason. When a person closed one that makes the same change without merging it, decide "nothing" and name it, unless the card says to make that change again.',
+    ),
+    ...openPulls(
+      state,
+      'When one of them already makes the fix this card asks for, such as the same fault handled the same way or the same package moved to a version that ends this card\'s findings, in this repository or another, decide "nothing" and name it and its link in the reason: never start a second change for it. When it makes only part of the fix, decide "work" on only what it leaves.',
     ),
     ...waitNote(state),
   ].join('\n\n');
@@ -769,6 +802,10 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     ...landedPulls(
       state,
       'Plan only what this card needs beyond a merged one, and decline when a merged one already makes the change.',
+    ),
+    ...openPulls(
+      state,
+      'Plan only what this card needs beyond them, never the same change again, and decline naming it and its link when one of them already makes the change.',
     ),
   ].join('\n\n');
 }

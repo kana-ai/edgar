@@ -5,6 +5,7 @@ import {
   type ClosedPull,
   type FilePatch,
   type Forge,
+  type OpenPull,
   problem,
   type ProviderError,
   type Result,
@@ -15,6 +16,7 @@ import type { CardPorts } from '../shared/ports';
 import { errors } from '../error';
 import {
   landedLimit,
+  nearLimit,
   type ChangedLines,
   type LandedPull,
   type Reviewable,
@@ -146,7 +148,12 @@ function landedOf(pull: ClosedPull): LandedPull {
  * @param failure Why the forge could not be read.
  * @returns The state.
  */
-function unread<T>(ports: CardPorts, context: StepContext, state: T, failure: ProviderError): T {
+export function unread<T>(
+  ports: CardPorts,
+  context: StepContext,
+  state: T,
+  failure: ProviderError,
+): T {
   ports.unchecked(context, { code: failure.code, message: failure.message });
   return state;
 }
@@ -160,12 +167,12 @@ interface Search {
 }
 
 /**
- * Tells how a closed pull request's patches stand against the run's change, by `likeness`; a file the forge sent no patch for, or a forge that serves none, is unknown, which is noted on the run's log and never the same.
+ * Tells how a pull request's patches stand against the run's change, by `likeness`; a file the forge sent no patch for, or a forge that serves none, is unknown, which is noted on the run's log and never the same.
  * @param ports The ports.
  * @param context The step's context.
  * @param forge The project's forge.
  * @param search What the check reads against.
- * @param pull The closed pull request.
+ * @param pull The pull request, by its number and title.
  * @returns How it stands, or the forge's failure.
  */
 async function standing(
@@ -173,7 +180,7 @@ async function standing(
   context: StepContext,
   forge: Forge,
   search: Search,
-  pull: ClosedPull,
+  pull: Pick<ClosedPull, 'number' | 'title'>,
 ): Promise<Result<Likeness, ProviderError>> {
   const read =
     forge.patches === undefined
@@ -332,8 +339,101 @@ function sinceOf(state: Checked, now: number): Date {
   return new Date(Math.min(window, read));
 }
 
+/** What the open pull requests of the run's repository hold against its change. */
+type Pending = NonNullable<Checked['pending']>;
+
+/** How long an open pull request may go without an update and still hold a run, in days; one that makes the very same change covers it however old. */
+export const staleDays = 14;
+
 /**
- * Reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, and keeps on the state what `matched` finds for the step after it; after a wait for other runs that still names one it may take the list the forge kept from the last minute and reads at most 3 pages. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run with no changed lines is not checked.
+ * Picks the open pull requests a check compares: those into the project's default branch that share a file with the change, none of its card's own runs, at most 10, oldest first; on the run's log it notes one that changes more files than the forge listed and shares none of those listed, and more than 10 that share one.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param search What the check reads against.
+ * @param pulls The open pull requests the forge listed, oldest first.
+ * @returns The pull requests to compare.
+ */
+function sharing(
+  ports: CardPorts,
+  context: StepContext,
+  search: Search,
+  pulls: readonly OpenPull[],
+): readonly OpenPull[] {
+  const paths = new Set(search.own.map((file) => file.path));
+  const into = pulls.filter(
+    (pull) => pull.base === search.state.project.defaultBranch && !search.family.has(pull.url),
+  );
+  const shares = (pull: OpenPull) => pull.paths.some((path) => paths.has(path));
+  const note = (what: string) =>
+    ports.unchecked(context, problem(errors, 'error_open_unread', { what }));
+  const cut = into.filter((pull) => pull.filesCut && !shares(pull)).length;
+  if (cut > 0) note(`${cut} that change more files than the forge lists`);
+  const shared = into.filter(shares);
+  if (shared.length > candidateLimit)
+    note(`${shared.length - candidateLimit} that share a file with this change`);
+  return shared.slice(0, candidateLimit);
+}
+
+/**
+ * Tells whether an open pull request still has the head its list saw, read afresh, so a push since the list was kept never covers a run by the old change; a failure to read it is noted and counts as moved.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param forge The project's forge.
+ * @param search What the check reads against.
+ * @param pull The open pull request.
+ * @returns True when its head is still the one listed.
+ */
+async function unmoved(
+  ports: CardPorts,
+  context: StepContext,
+  forge: Forge,
+  search: Search,
+  pull: OpenPull,
+): Promise<boolean> {
+  const read = await forge.pull(search.state.project.repository, pull.number, search.signal);
+  if (read.ok) return read.value.headSha === pull.headSha && read.value.state === 'open';
+  return unread(ports, context, false, read.error);
+}
+
+/**
+ * Compares the run's change with every open pull request of its repository into its default branch, whoever opened it, as `sharing` picks them, by `likeness` on their patches: the first that provably makes the same change and whose head, read afresh, is the one compared, however old, and those updated in the last `staleDays` that change some of the same lines differently, a moved one among them, an older one being noted instead; a shared file whose lines cannot be read is noted and counts as neither. A forge that cannot list them or read a patch, and a list the forge cut, are noted on the run's log, never covered and never failed.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param forge The project's forge.
+ * @param search What the check reads against.
+ * @returns What the open pull requests hold, none when the forge cannot list them.
+ */
+async function pendingOf(
+  ports: CardPorts,
+  context: StepContext,
+  forge: Forge,
+  search: Search,
+): Promise<Pending> {
+  if (forge.openPulls === undefined) return { near: [] };
+  const listed = await forge.openPulls(search.state.project.repository, search.signal);
+  if (!listed.ok) return unread(ports, context, { near: [] }, listed.error);
+  if (!listed.value.complete) {
+    const what = "past the forge's page limit";
+    ports.unchecked(context, problem(errors, 'error_open_unread', { what }));
+  }
+  const near: Pending['near'] = [];
+  for (const pull of sharing(ports, context, search, listed.value.pulls)) {
+    const found = await standing(ports, context, forge, search, pull);
+    if (!found.ok) return unread(ports, context, { near }, found.error);
+    const change = { title: pull.title.slice(0, 1000), url: pull.url };
+    const same = found.value === 'same' && (await unmoved(ports, context, forge, search, pull));
+    if (same) return { same: change, near };
+    if (found.value === 'apart' || found.value === 'unknown') continue;
+    if (pull.updatedAt.getTime() < ports.now().getTime() - staleDays * day) {
+      const days = `${staleDays}`;
+      ports.unchecked(context, problem(errors, 'error_open_stale', { title: pull.title, days }));
+    } else if (near.length < nearLimit) near.push(change);
+  }
+  return { near };
+}
+
+/**
+ * Reads afresh the pull requests into the project's default branch merged since the run's base and those closed without merging in the last 30 days, and keeps on the state what `matched` finds for the step after it, with what every open pull request of the repository holds against the change, as `pendingOf` says; after a wait for other runs that still names one it may take the list the forge kept from the last minute and reads at most 3 pages. Every forge read is background work, so a low quota refuses it first; a forge that cannot list them, a rate limit or any failure to read is noted on the run's log and leaves the run as it would be without the check, never covered and never failed. A run with no changed lines, or whose project has no forge, is not checked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The checked state.
@@ -349,19 +449,23 @@ async function landedRead<S extends Checked>(
   signal: AbortSignal,
 ): Promise<Result<S, CallFailure>> {
   const forge = ports.forges.get(state.project.mount);
-  if (own.length === 0 || forge?.closedPulls === undefined) return ok(state);
+  if (own.length === 0 || forge === undefined) return ok(state);
   const family = await ports.family(context);
   if (!family.ok) return family;
+  const background = inBackground(signal);
+  const search = { state, own, family: new Set(family.value), signal: background };
+  const checked = { ...state, pending: await pendingOf(ports, context, forge, search) };
+  if (forge.closedPulls === undefined) return ok(checked);
   const { repository, defaultBranch } = state.project;
   const since = sinceOf(state, ports.now().getTime());
-  const background = inBackground(signal);
   const again = (state.waiting?.near.length ?? 0) > 0;
   const request = { repository, base: defaultBranch, since, fresh: !again, pages: again ? 3 : 10 };
   const listed = await forge.closedPulls(request, background);
-  if (!listed.ok) return ok(unread(ports, context, state, listed.error));
-  const search = { state, own, family: new Set(family.value), signal: background };
+  if (!listed.ok) return ok(unread(ports, context, checked, listed.error));
   const found = await matched(ports, context, forge, search, listed.value);
-  return ok(found.ok ? { ...state, ...found.value } : unread(ports, context, state, found.error));
+  return ok(
+    found.ok ? { ...checked, ...found.value } : unread(ports, context, checked, found.error),
+  );
 }
 
 /**
@@ -418,11 +522,11 @@ function packagesOf(state: z.infer<typeof Seen>): string[] {
 
 /**
  * Tells whether a pull request names a package, as a whole word of its title or of one of its paths.
- * @param pull The pull request.
+ * @param pull The pull request's title and paths.
  * @param name The package name, lowercased.
  * @returns True when it names it.
  */
-function names(pull: ClosedPull, name: string): boolean {
+export function names(pull: Pick<ClosedPull, 'title' | 'paths'>, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const word = new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?:$|[^a-z0-9_-])`, 'i');
   return word.test(pull.title) || pull.paths.some((path) => word.test(path));

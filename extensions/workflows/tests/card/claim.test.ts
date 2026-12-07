@@ -464,6 +464,51 @@ describe('the claim before the branch', () => {
     expect(state.drafts[0]?.body).not.toContain(otherPull);
   });
 
+  test('counts only the time the run spent waiting, so a long review between the waits leaves the rest of the 3 days', async () => {
+    const day = 24 * 3600 * 1000;
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['early-wait'] = [
+      (now) => {
+        now.now = new Date(now.now.getTime() + 2 * day);
+        now.claims = [];
+      },
+    ];
+    state.effects['review'] = [
+      (now) => {
+        now.now = new Date(now.now.getTime() + 5 * day);
+        now.claims = [claimant(otherMinimatch)];
+      },
+    ];
+    state.effects['overlap-wait'] = [
+      (now) => {
+        now.claims = [];
+      },
+    ];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'overlap-wait')).toHaveLength(1);
+    expect(state.drafts[0]?.body).not.toContain(otherPull);
+  });
+
+  test('a wait already under way before its count was kept counts from when it began', async () => {
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['early-wait'] = [
+      (now) => {
+        const kept = Reviewable.parse(now.stored.get('early-wait'));
+        const { overlapFrom: _from, overlapWaited: _waited, ...before } = kept;
+        now.stored.set('early-wait', before);
+        now.now = new Date(now.now.getTime() + 3 * 24 * 3600 * 1000);
+      },
+    ];
+    const driven = await drive(flow(state, minimatch), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'early-wait')).toHaveLength(1);
+    expect(driven.reached).not.toContain('overlap-wait');
+    expect(state.drafts[0]?.body).toContain(otherPull);
+  });
+
   test('goes on after waiting 3 days for a run that still changes the same lines differently, naming its pull request', async () => {
     const state = world();
     claimedDuringReview(state, [claimant(otherMinimatch)]);

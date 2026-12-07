@@ -1848,6 +1848,31 @@ describe('the others port', () => {
     );
   });
 
+  test('also lists the cards of another project on the same repository, never of one on another repository', async () => {
+    const project = await seedProject(fresh.database, 'others-shared');
+    const sibling = await seedProject(fresh.database, 'others-sibling');
+    const apart = await seedProject(fresh.database, 'others-apart');
+    const asking = await carded(project, 's-own');
+    await carded(sibling, 's-sibling', { minutes: 5 });
+    await carded(apart, 's-apart', { minutes: 6 });
+    const on = (name: string, url: string) => ({
+      folder: `/w/projects/${name}`,
+      file: ProjectFile.parse({ project: { name }, repositories: [{ url }] }),
+    });
+    const workers = 'https://github.com/octo/workers.git';
+    const projects = [
+      on('others-shared', workers),
+      on('others-sibling', workers),
+      on('others-apart', 'https://github.com/octo/web.git'),
+    ];
+    const listed = await transaction(fresh.database, async (open) =>
+      ok(await othersOf(projects)({ runId: asking, step: 'seen', transaction: open })),
+    );
+    expect(listed).toEqual(
+      ok([{ title: 'Card s-sibling', url: 'https://tracker.example.com/s-sibling' }]),
+    );
+  });
+
   test("names a machine finding by the card filed for its run, and by its title alone before that, never by the finding's own link", async () => {
     const project = await seedProject(fresh.database, 'others-filed');
     const asking = await carded(project, 'n-own');
