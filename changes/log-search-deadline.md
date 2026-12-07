@@ -1,0 +1,4 @@
+### Fixed
+
+- The Google Cloud Logging `search` tool now answers within 15 seconds with the entries it has read so far, instead of failing when a slow search ran past an agent's 20-second limit for one tool call. It also keeps reading the empty pages Google sends while it scans a long window, so it can find entries that come after them. When it stops before Google finishes, its note says the scan was unfinished. Before, it said more entries matched, even when it had found none.
+- The `search` tool now looks up its text's words in Google's log index with `SEARCH()` before matching the exact text. Before, Google read every log line in the window, which took more than a minute for two days of logs, so searches ran out of time. The index matches whole words, so search for whole words, not part of a word.

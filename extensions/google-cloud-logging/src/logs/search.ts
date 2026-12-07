@@ -67,8 +67,11 @@ const textChars = 1000;
 /** The most bytes of entries one answer holds, below the 32 KB a session's desk passes on, so the answer says itself what it left out. */
 const answerBytes = 24_576;
 
-/** The most pages one search reads, and the bytes of Google's answers it reads in all, so it ends within the desk's 20 seconds. */
-const [pageLimit, readBytes] = [3, 4_000_000];
+/** The most pages one search reads, and the bytes of Google's answers it reads in all. Google answers empty pages with a next page while it still scans, so the bound is generous. */
+const [pageLimit, readBytes] = [20, 4_000_000];
+
+/** How long one search reads before it answers what it has, below the desk's 20 seconds for one call. */
+const searchMilliseconds = 15_000;
 
 /** What an answer with no entries says, so a session never reads it as nothing having happened. */
 const emptyNote =
@@ -84,7 +87,7 @@ const Input = z.strictObject({
     .max(500)
     .regex(/^[^\p{Cc}]*$/u, 'use text without control characters')
     .describe(
-      'Text to find anywhere in an entry, such as "connection reset by peer". It is matched as one quoted string, never as a filter.',
+      'Text to find anywhere in an entry, such as "connection reset by peer". It is matched as whole words through the log index, then as one quoted string, never as a filter.',
     ),
   start: stamp
     .optional()
@@ -146,7 +149,7 @@ export function windowOf(input: Pick<Input, 'start' | 'end'>, now: number): Resu
 }
 
 /**
- * Builds the Logging filter of a search: the mount's standing filter, the text as one string literal, the resource type, the log, and the window.
+ * Builds the Logging filter of a search: the mount's standing filter, the text as an indexed SEARCH() of its words and as one string literal, the resource type, the log, and the window. Without SEARCH(), Google scans every line of the window, which takes minutes over a few days.
  * @param options The project and its standing filter.
  * @param input The search.
  * @param window The window.
@@ -160,6 +163,7 @@ export function searchFilter(
   const log = input.logName === undefined ? undefined : encodeURIComponent(input.logName);
   return [
     options.filter === undefined ? undefined : `(${options.filter})`,
+    `SEARCH(${literalOf(input.text)})`,
     literalOf(input.text),
     input.resourceType === undefined
       ? undefined
@@ -215,20 +219,22 @@ export function shapeOf(
   return { found, cut: false };
 }
 
-/** What the pages of one search gave: the entries, newest first, the ones that did not parse, whether more match, and whether Google's answer was too big to read. */
+/** What the pages of one search gave: the entries, newest first, the ones that did not parse, whether Google had more to give, whether its answer was too big to read, and whether the search ran out of time. */
 interface Read {
   readonly entries: readonly CloudEntry[];
   readonly unreadable: number;
   readonly more: boolean;
   readonly cut: boolean;
+  readonly stopped: boolean;
 }
 
 /**
- * Reads pages, newest first, until the limit, the page bound, the byte budget, or the last page.
+ * Reads pages, newest first, until the limit, the page bound, the byte budget, the last page, or the deadline, when it keeps what it read.
  * @param context The fetcher, the tokens and the project.
  * @param body The request body.
  * @param limit The most entries to read.
  * @param signal Cancels the call.
+ * @param deadline Ends the search with what it read.
  * @returns The entries read, or the classified failure.
  */
 async function readNewest(
@@ -236,14 +242,18 @@ async function readNewest(
   body: Readonly<Record<string, unknown>>,
   limit: number,
   signal: AbortSignal,
+  deadline: AbortSignal,
 ): Promise<Result<Read, ProviderError>> {
+  const either = AbortSignal.any([signal, deadline]);
   const entries: CloudEntry[] = [];
   let token: string | undefined;
   let [bytes, unreadable, pages, more] = [0, 0, 0, true];
   while (more && entries.length < limit && pages < pageLimit) {
-    const read = await page(context, body, token, readBytes - bytes, signal);
+    const read = await page(context, body, token, readBytes - bytes, either);
+    if (!read.ok && deadline.aborted && !signal.aborted)
+      return ok({ entries, unreadable, more: true, cut: false, stopped: true });
     if (!read.ok) return read;
-    if (read.value.cut) return ok({ entries, unreadable, more: true, cut: true });
+    if (read.value.cut) return ok({ entries, unreadable, more: true, cut: true, stopped: false });
     [bytes, pages] = [bytes + read.value.bytes, pages + 1];
     entries.push(...read.value.read);
     unreadable += read.value.unreadable;
@@ -254,6 +264,7 @@ async function readNewest(
     unreadable,
     more: more || entries.length > limit,
     cut: false,
+    stopped: false,
   });
 }
 
@@ -310,8 +321,17 @@ function notesOf(
           `Only the newest ${shaped.found.length} entries fit in ${answerBytes} bytes; narrow the window or the text to see older ones.`,
         ]
       : []),
-    ...(read.more && !shaped.cut
-      ? ['More entries match than this answer holds; narrow the window or raise the limit.']
+    ...(read.stopped
+      ? [
+          'The search ran out of time before Google finished scanning the window. Narrow the window, or add resourceType or logName, to search the rest.',
+        ]
+      : []),
+    ...(read.more && !read.stopped && !shaped.cut
+      ? [
+          read.entries.length < Math.min(limit ?? defaultLimit, entryLimit)
+            ? `Google had not finished scanning the window after ${pageLimit} pages. Narrow the window, or add resourceType or logName, to search the rest.`
+            : 'More entries match than this answer holds; narrow the window or raise the limit.',
+        ]
       : []),
     ...(read.unreadable > 0
       ? [`${read.unreadable} entries could not be read and are left out.`]
@@ -326,6 +346,7 @@ function notesOf(
  * @param input The search.
  * @param window The window.
  * @param signal Cancels the call.
+ * @param milliseconds How long the search reads before it answers what it has.
  * @returns The answer, or a failure no answer covers.
  */
 async function searched(
@@ -333,6 +354,7 @@ async function searched(
   input: Input,
   window: Window,
   signal: AbortSignal,
+  milliseconds: number,
 ): Promise<Result<SearchAnswer, ProviderError>> {
   const limit = Math.min(input.limit ?? defaultLimit, entryLimit);
   const body = {
@@ -341,7 +363,7 @@ async function searched(
     orderBy: 'timestamp desc',
     pageSize: limit,
   };
-  const read = await readNewest(context, body, limit, signal);
+  const read = await readNewest(context, body, limit, signal, AbortSignal.timeout(milliseconds));
   if (!read.ok) return answerOf(read.error);
   const shaped = shapeOf(read.value.entries, answerBytes);
   return ok({
@@ -357,13 +379,17 @@ async function searched(
 /**
  * Builds the read-only tool that searches the mount's project for log entries that hold a text, within a window of at most 7 days back, newest first, with each entry's text untrusted.
  * @param now The clock, in milliseconds.
+ * @param milliseconds How long one search reads before it answers what it has.
  * @returns The tool.
  */
-export function searchLogs(now: () => number = Date.now): ToolDefinition<SearchContext> {
+export function searchLogs(
+  now: () => number = Date.now,
+  milliseconds = searchMilliseconds,
+): ToolDefinition<SearchContext> {
   const tokens = new WeakMap<SearchContext, TokenSource>();
   return {
     name: 'search',
-    description: `Searches this mount's Google Cloud project for log entries that hold a text, within a window of at most 7 days back (default: the last 24 hours), and answers at most ${entryLimit} entries, newest first, each with its time, severity, resource, service, log and text.`,
+    description: `Searches this mount's Google Cloud project for log entries that hold a text, within a window of at most 7 days back (default: the last 24 hours), and answers at most ${entryLimit} entries, newest first, each with its time, severity, resource, service, log and text. Search for whole words, since words are looked up in the log index. A search reads for ${searchMilliseconds / 1000} seconds at most; once an entry shows the log or resource you want, narrow with logName or resourceType.`,
     reads: true,
     input: Input,
     run: async (input, context, call) => {
@@ -380,7 +406,7 @@ export function searchLogs(now: () => number = Date.now): ToolDefinition<SearchC
         tokenSource(context.environment.GOOGLE_APPLICATION_CREDENTIALS_JSON, context.fetch, now);
       tokens.set(context, source);
       const cloud = { options: context.options, fetch: context.fetch, tokens: source, now };
-      return searched(cloud, parsed.data, window.value, call.signal);
+      return searched(cloud, parsed.data, window.value, call.signal, milliseconds);
     },
   };
 }

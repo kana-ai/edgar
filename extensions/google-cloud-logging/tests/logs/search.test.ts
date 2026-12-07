@@ -132,7 +132,7 @@ describe('searchFilter', () => {
       { start: now - hour, end: now },
     );
     expect(filter).toBe(
-      '(severity >= WARNING) AND "reset \\"peer\\"" AND resource.type = "cloud_run_revision" AND logName = "projects/shop-prod-381/logs/run.googleapis.com%2Fstderr" AND timestamp >= "2026-11-28T05:00:00.000Z" AND timestamp <= "2026-11-28T06:00:00.000Z"',
+      '(severity >= WARNING) AND SEARCH("reset \\"peer\\"") AND "reset \\"peer\\"" AND resource.type = "cloud_run_revision" AND logName = "projects/shop-prod-381/logs/run.googleapis.com%2Fstderr" AND timestamp >= "2026-11-28T05:00:00.000Z" AND timestamp <= "2026-11-28T06:00:00.000Z"',
     );
   });
 });
@@ -176,7 +176,7 @@ describe('search', () => {
     expect(first).toEqual({
       resourceNames: ['projects/shop-prod-381'],
       filter:
-        '"ECONNREFUSED" AND timestamp >= "2026-11-27T06:00:00.000Z" AND timestamp <= "2026-11-28T06:00:00.000Z"',
+        'SEARCH("ECONNREFUSED") AND "ECONNREFUSED" AND timestamp >= "2026-11-27T06:00:00.000Z" AND timestamp <= "2026-11-28T06:00:00.000Z"',
       orderBy: 'timestamp desc',
       pageSize: 50,
     });
@@ -224,13 +224,81 @@ describe('search', () => {
     expect(JSON.stringify(ran.value)).toContain('fit in 24576 bytes');
   });
 
-  test('says more match when Google has another page past the page bound', async () => {
+  test('says more match when the limit is reached and Google has another page', async () => {
     const more = () => Response.json({ entries: [entry(0, 'a')], nextPageToken: 'next' });
     const { context, sent } = await mountWith([granted(), more(), more(), more()]);
-    const ran = await searchLogs(() => now).run({ text: 'a' }, context, call);
-    expect(listed(sent)).toHaveLength(3);
+    const ran = await searchLogs(() => now).run({ text: 'a', limit: 2 }, context, call);
+    expect(listed(sent)).toHaveLength(2);
     expect(ran).toMatchObject({ ok: true, value: { status: 'found', complete: false } });
     expect(JSON.stringify(ran)).toContain('More entries match');
+    expect(JSON.stringify(ran)).not.toContain('had not finished scanning');
+  });
+
+  test('follows empty pages while Google scans, and finds what comes after them', async () => {
+    const scanning = () => Response.json({ nextPageToken: 'scan' });
+    const pages = [
+      ...Array.from({ length: 5 }, scanning),
+      Response.json({ entries: [entry(0, 'a')] }),
+    ];
+    const { context, sent } = await mountWith([granted(), ...pages]);
+    const ran = await searchLogs(() => now).run({ text: 'a' }, context, call);
+    expect(listed(sent)).toHaveLength(6);
+    expect(ran).toMatchObject({ ok: true, value: { status: 'found', complete: true, notes: [] } });
+    expect(JSON.stringify(ran)).toContain('"text":"a"');
+  });
+
+  test('says Google had not finished scanning, never that more match, at the page bound', async () => {
+    const scanning = () => Response.json({ nextPageToken: 'scan' });
+    const { context, sent } = await mountWith([granted(), ...Array.from({ length: 20 }, scanning)]);
+    const ran = await searchLogs(() => now).run({ text: 'a' }, context, call);
+    expect(listed(sent)).toHaveLength(20);
+    expect(ran).toMatchObject({
+      ok: true,
+      value: { status: 'found', complete: false, entries: [] },
+    });
+    expect(JSON.stringify(ran)).toContain(
+      'Google had not finished scanning the window after 20 pages',
+    );
+    expect(JSON.stringify(ran)).not.toContain('More entries match');
+  });
+
+  test('answers what it read when the deadline ends a slow page, instead of failing', async () => {
+    const answers = [
+      granted(),
+      Response.json({ entries: [entry(0, 'first')], nextPageToken: 'next' }),
+    ];
+    const { json } = await serviceAccount();
+    const context: SearchContext = {
+      options: { projectId: 'shop-prod-381' },
+      environment: { GOOGLE_APPLICATION_CREDENTIALS_JSON: new Secret(json) },
+      fetch: (_url, init) => {
+        const next = answers.shift();
+        if (next !== undefined) return Promise.resolve(next);
+        return new Promise((_resolve, reject) => {
+          init.signal?.addEventListener('abort', () => reject(new Error('aborted')));
+        });
+      },
+    };
+    const ran = await searchLogs(() => now, 50).run({ text: 'first' }, context, call);
+    expect(ran).toMatchObject({ ok: true, value: { status: 'found', complete: false } });
+    expect(JSON.stringify(ran)).toContain('"text":"first"');
+    expect(JSON.stringify(ran)).toContain('The search ran out of time');
+  });
+
+  test('fails, never answers, when the caller cancels the search', async () => {
+    const cancel = new AbortController();
+    const { json } = await serviceAccount();
+    const context: SearchContext = {
+      options: { projectId: 'shop-prod-381' },
+      environment: { GOOGLE_APPLICATION_CREDENTIALS_JSON: new Secret(json) },
+      fetch: (url) => {
+        if (url !== listEndpoint) return Promise.resolve(granted());
+        cancel.abort();
+        return Promise.reject(new Error('aborted'));
+      },
+    };
+    const ran = await searchLogs(() => now).run({ text: 'x' }, context, { signal: cancel.signal });
+    expect(ran.ok).toBe(false);
   });
 
   test('refuses an empty window and sends nothing', async () => {
