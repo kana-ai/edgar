@@ -1,7 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { sql } from 'kysely';
 import { asOwner, freshDatabase } from '../../src/harness';
-import { createDatabase, defaultSessionLimits } from '../../src/postgres/pool';
+import { createDatabase, defaultSessionLimits, jsonb } from '../../src/postgres/pool';
 
 const fresh = await freshDatabase();
 
@@ -44,5 +44,54 @@ describe('a pooled connection', () => {
     await solo.destroy();
     expect(failure).toBeInstanceOf(Error);
     expect(after.rows[0]?.pid).not.toBe(before.rows[0]?.pid);
+  });
+
+  test('stores text a tool printed with a NUL character or half a character, which jsonb refuses as they are', async () => {
+    const value = {
+      output: 'line one\u0000line two',
+      half: 'cut \ud83d',
+      ['key\u0000']: ['\udc00 tail', 1, null, true],
+    };
+    const stored = await sql<{ value: unknown }>`SELECT ${jsonb(value)} AS value`.execute(
+      fresh.database,
+    );
+    expect(stored.rows).toEqual([
+      {
+        value: {
+          output: 'line oneline two',
+          half: 'cut \ufffd',
+          key: ['\ufffd tail', 1, null, true],
+        },
+      },
+    ]);
+  });
+
+  test('drops a NUL character from text it binds, which a text column refuses', async () => {
+    const stored = await sql<{ text: string }>`SELECT ${'one\u0000two'}::text AS text`.execute(
+      fresh.database,
+    );
+    expect(stored.rows).toEqual([{ text: 'onetwo' }]);
+  });
+
+  test('cleans keys at every depth, the later of two keys that clean alike winning', async () => {
+    const stored = await sql<{
+      value: unknown;
+    }>`SELECT ${jsonb({ outer: { ['in\u0000ner']: 'x', inner: 'y' } })} AS value`.execute(
+      fresh.database,
+    );
+    expect(stored.rows).toEqual([{ value: { outer: { inner: 'y' } } }]);
+  });
+
+  test('drops a NUL from the strings of a bound array and of an in list', async () => {
+    const stored = await sql<{
+      tags: string[];
+    }>`SELECT ${['a\u0000b', 'c']}::text[] AS tags`.execute(fresh.database);
+    expect(stored.rows).toEqual([{ tags: ['ab', 'c'] }]);
+    const found = await fresh.database
+      .selectFrom('projects')
+      .select('name')
+      .where('name', 'in', ['x\u0000y', 'z'])
+      .execute();
+    expect(found).toEqual([]);
   });
 });

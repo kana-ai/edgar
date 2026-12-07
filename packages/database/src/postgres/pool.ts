@@ -1,4 +1,19 @@
-import { Kysely, PostgresDialect, sql, type RawBuilder, type Transaction } from 'kysely';
+import {
+  Kysely,
+  OperationNodeTransformer,
+  PostgresDialect,
+  sql,
+  type KyselyPlugin,
+  type PluginTransformQueryArgs,
+  type PluginTransformResultArgs,
+  type PrimitiveValueListNode,
+  type QueryResult,
+  type RawBuilder,
+  type RootOperationNode,
+  type Transaction,
+  type UnknownRow,
+  type ValueNode,
+} from 'kysely';
 import pg from 'pg';
 import type { JsonValue, Tables } from '../../tables';
 import type { DatabaseURL } from './url';
@@ -63,12 +78,98 @@ function databaseTypes(): pg.TypeOverrides {
 }
 
 /**
- * Binds a value as jsonb; the driver would send a JavaScript array as a Postgres array.
+ * Makes text storable in jsonb, which refuses the NUL character and half of a two-unit character: the NUL is dropped and a half is replaced by U+FFFD.
+ * @param text The text, as a tool or a person wrote it.
+ * @returns The storable text.
+ */
+function storableText(text: string): string {
+  return text.replaceAll('\u0000', '').toWellFormed();
+}
+
+/**
+ * Whether text holds a character jsonb refuses.
+ * @param text The text.
+ * @returns True when it holds a NUL or half of a two-unit character.
+ */
+function refused(text: string): boolean {
+  return text.includes('\u0000') || !text.isWellFormed();
+}
+
+/**
+ * Cleans each string and object key on its way into the JSON text, so a value carrying text a tool printed is stored instead of failing the whole write.
+ * @param _key The key the value sits under, cleaned with its object; when two keys clean to the same key, the later one wins, as jsonb keeps the last of duplicate keys.
+ * @param value The value.
+ * @returns The value with storable text.
+ */
+function storableJson(_key: string, value: unknown): unknown {
+  if (typeof value === 'string') return refused(value) ? storableText(value) : value;
+  if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
+  if (!Object.keys(value).some(refused)) return value;
+  return Object.fromEntries(Object.entries(value).map(([key, item]) => [storableText(key), item]));
+}
+
+/**
+ * Whether a bound value holds a NUL, in a string or in any string of an array.
+ * @param value The bound value.
+ * @returns True when it holds one.
+ */
+function holdsNul(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes('\u0000');
+  return Array.isArray(value) && value.some(holdsNul);
+}
+
+/**
+ * Drops the NUL from a bound string, or from each string of an array, as a text[] column binds them.
+ * @param value The bound value.
+ * @returns The value without a NUL.
+ */
+function withoutNul(value: unknown): unknown {
+  if (typeof value === 'string') return value.replaceAll('\u0000', '');
+  return Array.isArray(value) ? value.map(withoutNul) : value;
+}
+
+/**
+ * Drops the NUL character from every string a query binds, alone or in an array: Postgres refuses it in text, so one NUL in text a tool or person wrote would fail the whole write. A half character needs nothing here, since the driver encodes it as U+FFFD; jsonb text from `jsonb` carries its NUL already escaped and is cleaned there.
+ */
+class StorableStrings extends OperationNodeTransformer {
+  /**
+   * Cleans one bound value.
+   * @param node The value node.
+   * @returns The node, without a NUL in its strings.
+   */
+  protected override transformValue(node: ValueNode): ValueNode {
+    if (!holdsNul(node.value)) return super.transformValue(node);
+    return { ...node, value: withoutNul(node.value) };
+  }
+
+  /**
+   * Cleans a list of bound values, as an insert of many rows or an `in` binds them.
+   * @param node The list node.
+   * @returns The node, without a NUL in its strings.
+   */
+  protected override transformPrimitiveValueList(
+    node: PrimitiveValueListNode,
+  ): PrimitiveValueListNode {
+    if (!node.values.some(holdsNul)) return super.transformPrimitiveValueList(node);
+    return { ...node, values: node.values.map(withoutNul) };
+  }
+}
+
+/** The plugin every pool runs its queries through, so text is cleaned once for every write. */
+const storableStrings: KyselyPlugin = {
+  transformQuery: (args: PluginTransformQueryArgs): RootOperationNode =>
+    new StorableStrings().transformNode(args.node),
+  transformResult: (args: PluginTransformResultArgs): Promise<QueryResult<UnknownRow>> =>
+    Promise.resolve(args.result),
+};
+
+/**
+ * Binds a value as jsonb; the driver would send a JavaScript array as a Postgres array. Every jsonb write goes through here, the transcript's too, so text jsonb refuses is cleaned once for all of them.
  * @param value The JSON value.
  * @returns The bound, cast value.
  */
 export function jsonb(value: JsonValue): RawBuilder<JsonValue> {
-  return sql<JsonValue>`${JSON.stringify(value)}::jsonb`;
+  return sql<JsonValue>`${JSON.stringify(value, storableJson)}::jsonb`;
 }
 
 /**
@@ -101,5 +202,5 @@ export function createDatabase(settings: DatabaseSettings): Database {
   pool.on('connect', (client) => {
     client.on('error', surfacedOnTheQuery);
   });
-  return new Kysely<Tables>({ dialect: new PostgresDialect({ pool }) });
+  return new Kysely<Tables>({ dialect: new PostgresDialect({ pool }), plugins: [storableStrings] });
 }
