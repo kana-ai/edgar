@@ -113,7 +113,7 @@ export function cardContext(
   };
 }
 
-/** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar; `replyTo` is the forge id of the comment this one answers in a thread, such as a reply under a review note; `thread` is set on a reply in a thread whose first comment the feeder read: `startedByEdgar` when Edgar's own account wrote that first comment or it mentions that account, and `firstComment`, its text, so the engine also reads it for the feed's mention words; `addressesOthers` is set when the feeder can tell who a comment mentions, true when its words open with a mention of a person other than Edgar's own account and never name that account. A field left out means the feeder cannot tell, and the engine acts as it would without it. */
+/** One comment a feeder read on a card or on a pull request, with its text kept untrusted: `on` is the upstream id of what it was posted on and `onUrl` that item's web address, so a run's card or pull request can be matched; `createdAt` keeps a new feed from acting on old comments, `source` says whether it is on a card or a pull request, and `adopt` is set when it mentions Edgar's own account asking for work on a card not yet assigned to it, so the engine owes the card's assignee to Edgar; `replyTo` is the forge id of the comment this one answers in a thread, such as a reply under a review note; `thread` is set on a reply in a thread whose first comment the feeder read: `startedByEdgar` when Edgar's own account wrote that first comment or it mentions that account, and `firstComment`, its text, so the engine also reads it for the feed's mention words; `addressesOthers` is set when the feeder can tell who a comment mentions, true when its words open with a mention of a person other than Edgar's own account and never name that account; `holder` is who had the card the comment is on when the feeder read the comment, when it can tell. A field left out means the feeder cannot tell, and the engine acts as it would without it, except a left-out `holder`, which never picks a card Edgar filed back up, since Edgar works only on its own cards. */
 export interface FeedComment {
   readonly commentId: string;
   readonly on: UpstreamId;
@@ -127,6 +127,7 @@ export interface FeedComment {
   readonly replyTo?: string;
   readonly thread?: { readonly startedByEdgar: boolean; readonly firstComment?: UntrustedText };
   readonly addressesOthers?: boolean;
+  readonly holder?: Assignee;
 }
 
 /** A line that opens or closes a fenced code block. */

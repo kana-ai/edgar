@@ -23,7 +23,8 @@ const assigneesQuery = `query Assignees($ids: [ID!]!, $first: Int!) {
 /** The cards whose assignee one call reads. */
 const assigneesChunk = 50;
 
-const Person = z.object({
+/** A card's assignee as Linear reads it. */
+export const Person = z.object({
   id: z.string().min(1).max(100),
   email: z.string().max(320),
   name: z.string().max(200).optional(),
@@ -46,7 +47,7 @@ const call: Call = { operation: 'issues.assignees', target: undefined, read: tru
  * @param viewer The id of the API key's user.
  * @returns The assignee.
  */
-function assigneeOf(person: z.output<typeof Person> | null, viewer: string): Assignee {
+export function assigneeOf(person: z.output<typeof Person> | null, viewer: string): Assignee {
   if (person === null) return { kind: 'nobody' };
   if (person.id === viewer) return { kind: 'edgar' };
   const name = person.name?.trim() ?? '';

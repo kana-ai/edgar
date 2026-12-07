@@ -16,7 +16,7 @@ import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { graphql } from '../client/graphql';
 import { badAnswer, type Call } from '../client/mapping';
-import { assigneesOf } from './assignees';
+import { assigneeOf, assigneesOf, Person } from './assignees';
 import { readCard } from './card';
 import { itemsOf } from './items';
 import { issueFields, Issue, linearHost, Viewer, type LinearFeedContext } from './shapes';
@@ -46,7 +46,7 @@ const feedQuery = `query Feed($filter: IssueFilter!, $first: Int!, $after: Strin
       user { id email }
       botActor { id }
       parent { body user { id } }
-      issue { id url assignee { id } }
+      issue { id url assignee { id email name } }
     }
     pageInfo { hasNextPage endCursor }
   }
@@ -93,10 +93,7 @@ const Comment = z.object({
     .object({
       id: z.string().min(1).max(100),
       url: z.url().max(2048),
-      assignee: z
-        .object({ id: z.string().min(1).max(100) })
-        .nullable()
-        .optional(),
+      assignee: Person.nullable().optional(),
     })
     .nullable(),
 });
@@ -161,7 +158,7 @@ function threadOf(comment: Comment, viewer: Viewer): FeedComment['thread'] {
 }
 
 /**
- * Maps one Linear comment to a feed comment, with its text untrusted and its links rebuilt on linear.app, the thread it replies in, and whether it opens by addressing another person; a comment on no issue, or by the API key's own user, is left out. On a mount that takes only the cards assigned to the API key's user, a comment on another card is kept only when an EDGAR run still works on or waits on that card, or when it asks that user for work, flagged to adopt the card.
+ * Maps one Linear comment to a feed comment, with its text untrusted and its links rebuilt on linear.app, the thread it replies in, whether it opens by addressing another person, and who has its card; a comment on no issue, or by the API key's own user, is left out. On a mount that takes only the cards assigned to the API key's user, a comment on another card is kept only when an EDGAR run still works on or waits on that card, or when it asks that user for work, flagged to adopt the card.
  * @param comment The comment.
  * @param viewer The API key's user.
  * @param assigned Whether the mount takes only the cards assigned to that user.
@@ -184,6 +181,9 @@ function toComment(
     ...(adopt ? { adopt: true } : {}),
     ...(thread === undefined ? {} : { thread }),
     ...(others === undefined ? {} : { addressesOthers: others }),
+    ...(comment.issue.assignee === undefined
+      ? {}
+      : { holder: assigneeOf(comment.issue.assignee, viewer.id) }),
     commentId: comment.id,
     on: upstreamId.parse(comment.issue.id),
     onUrl: new URL(new URL(comment.issue.url).pathname, linearHost).href,

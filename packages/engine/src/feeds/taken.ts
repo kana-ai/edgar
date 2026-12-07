@@ -13,7 +13,13 @@ import {
   type RunId,
   type UpstreamId,
 } from '@edgar/core';
-import { read, transaction, type Database, type DatabaseFailure } from '@edgar/database';
+import {
+  read,
+  transaction,
+  type Database,
+  type DatabaseFailure,
+  type DatabaseTransaction,
+} from '@edgar/database';
 import { followThread } from '../delivery/notify';
 import type { OwedTarget } from '../delivery/owed';
 import { stopKey } from '../delivery/turn';
@@ -205,12 +211,46 @@ async function handedCards(
   if (!rows.ok) return rows;
   const handed = new Map<string, Handed>();
   for (const row of rows.value.rows) {
-    const assignee = handOverOf(row.desired);
-    if (assignee?.kind === 'nobody') handed.set(row.run, { kind: 'nobody' });
-    if (assignee?.kind === 'person' || assignee?.kind === 'back')
-      handed.set(row.run, { kind: 'person', email: assignee.email.toLowerCase() });
+    const to = handedOf(row.desired);
+    if (to !== undefined) handed.set(row.run, to);
   }
   return ok(handed);
+}
+
+/**
+ * Reads who an owed status hands its card to, as a run's hand-over counts: a member by their email, lowercased, also while a hand back to Edgar has not landed, or nobody.
+ * @param desired The owed status's desired value.
+ * @returns Who it hands the card to, or undefined when it hands it to nobody in particular.
+ */
+function handedOf(desired: unknown): Handed | undefined {
+  const assignee = handOverOf(desired);
+  if (assignee?.kind === 'nobody') return { kind: 'nobody' };
+  if (assignee?.kind === 'person' || assignee?.kind === 'back')
+    return { kind: 'person', email: assignee.email.toLowerCase() };
+  return undefined;
+}
+
+/**
+ * Tells whether a card Edgar filed is still Edgar's, as the tracker told who had it: assigned to Edgar, or held by the person, or nobody, that the card's owed status, which only the card's own runs write, last handed it to; a card held by anyone else is not.
+ * @param open The transaction.
+ * @param card The tracker mount and the filed card's id there.
+ * @param holder Who had the card.
+ * @returns True when the card is Edgar's.
+ */
+export async function filedEdgars(
+  open: DatabaseTransaction,
+  card: { readonly tracker: string; readonly id: string },
+  holder: Assignee,
+): Promise<boolean> {
+  if (holder.kind === 'edgar') return true;
+  const owed = await open
+    .selectFrom('owed_writes')
+    .select('desired')
+    .where('extension', '=', card.tracker)
+    .where('target', '=', card.id)
+    .where('slot', '=', 'status')
+    .executeTakeFirst();
+  return takenFrom(holder, handedOf(owed?.desired)) === undefined;
 }
 
 /**
