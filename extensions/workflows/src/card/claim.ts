@@ -198,10 +198,24 @@ function waitOf(
   return { since: waiting?.since ?? ports.now().toISOString(), near: [...near] };
 }
 
-/** How long a run spent in its overlap waits so far, and when the wait it is coming back from began. */
+/** How long a run spent in its overlap waits so far, when the wait it is coming back from began, and the wait for other runs before review or the claim, if any. */
 interface Waited {
   readonly overlapWaited?: number;
   readonly overlapFrom?: string;
+  readonly waiting?: Waiting;
+}
+
+/**
+ * When the overlap wait a run is coming back from began: its own mark, or, for a run already waiting before review or the claim when its count was not kept yet, when that wait began.
+ * @param state How long it waited so far.
+ * @returns The time, or undefined when it is not coming back from a wait.
+ */
+function backFrom(state: Waited): string | undefined {
+  if (state.overlapFrom !== undefined) return state.overlapFrom;
+  const counted = state.overlapWaited !== undefined;
+  return counted || state.waiting === undefined || state.waiting.near.length === 0
+    ? undefined
+    : state.waiting.since;
 }
 
 /**
@@ -215,9 +229,12 @@ export function overlapBudget(
   ports: CardPorts,
   state: Waited,
   held: boolean,
-): { readonly waits: boolean; readonly kept: { readonly overlapWaited?: number } & Waited } {
-  const back =
-    state.overlapFrom === undefined ? 0 : ports.now().getTime() - Date.parse(state.overlapFrom);
+): {
+  readonly waits: boolean;
+  readonly kept: { readonly overlapWaited?: number; readonly overlapFrom?: string };
+} {
+  const from = backFrom(state);
+  const back = from === undefined ? 0 : ports.now().getTime() - Date.parse(from);
   const overlapWaited = (state.overlapWaited ?? 0) + Math.max(0, Math.round(back / 1000));
   const total = overlapWaited === 0 ? {} : { overlapWaited };
   if (!held || overlapWaited >= overlapWaitSeconds) return { waits: false, kept: total };

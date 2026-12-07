@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ok, type OpenPull } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { cardToPr } from '../../src/card/workflow';
-import { ports, drive, run, world, type World } from '../shared/world';
+import { ports, drive, world, type World } from '../shared/world';
 
 /** The requirements file both runs change. */
 const requirements = 'worker/app/blocks/datacrafter/requirements.txt';
@@ -81,35 +81,40 @@ const named: Answer = {
 };
 
 describe('the check after the plan against earlier open runs', () => {
-  test('ends as covered, before any checkout or implementer, a plan an earlier run triage waited for by its own "run" already makes, once that run opened its pull request', async () => {
+  test('never ends a run as covered before its checkout, even for the run triage waited for whose plan holds every path and which opened its pull request, leaving every cover to the line checks', async () => {
     const state = world();
     const workflow = flow(state, named);
     state.others = [{ ...earlier, pull: earlierPull }];
     const driven = await drive(workflow, state, finding);
-    expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(driven.reached.slice(-4)).toEqual(['planned', 'plan-open', 'plan-overlap', 'ended']);
-    expect(driven.reached).not.toContain('implement');
-    const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`)?.desired;
-    expect(ended).toContain('ACME-3020');
+    expect(driven.reached).toContain('plan-overlap');
+    expect(driven.reached).not.toContain('plan-overlap-wait');
+    expect(driven.reached).toContain('slot');
   });
 
-  test('waits, never ends, while the run triage named has no pull request, and ends covered once it opened one', async () => {
+  test('waits for the run triage waited for until it opened its pull request, even when their plans share no path or target, then goes on', async () => {
     const state = world();
+    const elsewhere = {
+      ...earlier,
+      targets: ['octo/example|npm|left-pad'],
+      paths: ['web/package.json'],
+    };
     state.effects['plan-overlap-wait'] = [
       (now) => {
-        now.others = [{ ...earlier, pull: earlierPull }];
+        now.others = [{ ...elsewhere, pull: earlierPull }];
       },
     ];
-    const driven = await drive(flow(state, named), state, finding);
-    expect(driven.cancelled?.code).toBe('error_change_covered');
+    const workflow = flow(state, named);
+    state.others = [elsewhere];
+    const driven = await drive(workflow, state, finding);
+    expect(driven.cancelled).toBeUndefined();
     const wait = driven.reached.indexOf('plan-overlap-wait');
-    expect(driven.reached.slice(wait - 1)).toEqual([
+    expect(driven.reached.slice(wait - 1, wait + 5)).toEqual([
       'plan-overlap',
       'plan-overlap-wait',
       'plan-overlap-again',
       'plan-open',
       'plan-overlap',
-      'ended',
+      'slot',
     ]);
   });
 

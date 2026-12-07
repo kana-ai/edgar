@@ -605,7 +605,7 @@ export async function triaged(
 }
 
 /**
- * The earlier run triage named in its own "run" when it decided "wait" and Edgar worked the card instead, since that run had planned, ended or was waited for enough, which the check after the plan may hold against; none for any other decision, so a "nothing" Edgar refused, as unproven or unconfirmed, never comes back as a cover.
+ * The earlier run triage named in its own "run" when it decided "wait" and Edgar worked the card instead, since that run had planned, ended or was waited for enough, which the check after the plan waits for until it opens its pull request; none for any other decision, so a "nothing" Edgar refused, as unproven or unconfirmed, never comes back as a cover.
  * @param verdict Triage's decision.
  * @returns The named run, or nothing.
  */

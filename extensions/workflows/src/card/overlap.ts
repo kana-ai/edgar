@@ -2,25 +2,15 @@ import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
-import { coveredText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import {
-  openLimit,
-  type Halt,
-  type OpenChange,
-  type OtherCard,
-  type Planned,
-} from '../shared/state';
+import { openLimit, type OpenChange, type OtherCard, type Planned } from '../shared/state';
 import { namesCard } from '../verdicts/triage';
 import { overlapBudget } from './claim';
 import { names, staleDays } from './landed';
 import { listed, listerOf, ownLimit } from './open';
-import { halted } from './tracker';
 
-/** Where the check after the plan sends the run: the fresh read before its checkout, the wait, or the end as covered. */
-type PlanNext =
-  | Jump<'slot' | 'plan-overlap-wait', z.infer<typeof Planned>>
-  | Jump<'ended', z.infer<typeof Halt>>;
+/** Where the check after the plan sends the run: on to its checkout, or to the wait. */
+type PlanNext = Jump<'slot' | 'plan-overlap-wait', z.infer<typeof Planned>>;
 
 /**
  * The package names the run's cards fix, from their fix targets written as repository|ecosystem|package, lowercased, each once.
@@ -51,20 +41,15 @@ function overlaps(state: z.infer<typeof Planned>, other: OtherCard): boolean {
 }
 
 /**
- * Whether an earlier open run covers the plan: triage decided "nothing" or "wait" naming exactly that run in its own "run", the run opened its pull request, and its plan holds every path of this one; triage's prose never counts.
+ * Whether the plan waits for an earlier open run that has no pull request yet: its plan changes a path this plan changes, or its cards fix a target this card fixes, or it is the run triage waited for, named exactly in its own "run".
  * @param state The planned state.
  * @param other The earlier run's card.
- * @returns True when it covers the plan.
+ * @returns True when the run waits for it.
  */
-function covers(state: z.infer<typeof Planned>, other: OtherCard): boolean {
-  const theirs = new Set(other.paths ?? []);
-  return (
-    state.namedRun !== undefined &&
-    namesCard(other, state.namedRun) &&
-    other.pull !== undefined &&
-    theirs.size > 0 &&
-    state.plan.paths.every((path) => theirs.has(path))
-  );
+function holds(state: z.infer<typeof Planned>, other: OtherCard): boolean {
+  if (other.pull !== undefined) return false;
+  const named = state.namedRun !== undefined && namesCard(other, state.namedRun);
+  return named || overlaps(state, other);
 }
 
 /**
@@ -116,11 +101,11 @@ function pendingPulls(
 }
 
 /**
- * Before the checkout, so no implementer works in parallel on a change already under way, compares the plan with the earlier open card runs of the project and of any other project on the same repository, read afresh in the step's own transaction, and with the open pull requests of its repository as last read: an earlier run covers it only as `covers` says, and the run then ends covered, naming it; any other earlier run whose plan changes a path this plan changes, or whose cards fix a target this card fixes, and that has no pull request yet, and any open pull request that may make the change, as `mayMake` says, make the run wait silently, its deadline clock stopped, and check again every 30 minutes, the pull requests read afresh, until none is left, within the 3 days every overlap wait of the run shares, as `overlapBudget` counts them, then go on. An overlapping run that opened its pull request holds nothing, since the check before the first review round compares its lines with it. A replay is never held.
+ * Before the checkout, so no implementer works in parallel on a change already under way, compares the plan with the earlier open card runs of the project and of any other project on the same repository, read afresh in the step's own transaction, and with the open pull requests of its repository as last read; it never ends a run as covered, since only the checks of the change's lines before review and at the claim do. An earlier run that holds it, as `holds` says, the run triage waited for among them, and any open pull request that may make the change, as `mayMake` says, make the run wait silently, its deadline clock stopped, and check again every 30 minutes, the pull requests read afresh, until none is left, within the 3 days every overlap wait of the run shares, as `overlapBudget` counts them, then go on. An overlapping run that opened its pull request holds nothing, since the check before the first review round compares its lines with it. A replay is never held.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The planned state, with the open pull requests read afresh after a wait.
- * @returns The jump on to the checkout, to the wait, or to the end as covered.
+ * @returns The jump on to the checkout or to the wait.
  */
 export async function planOverlap(
   ports: CardPorts,
@@ -131,19 +116,8 @@ export async function planOverlap(
   if (!replay.ok) return replay;
   if (replay.value) return ok(new Jump('slot', state));
   const others = await ports.others(context);
-  const overlapping = others.filter((other) => overlaps(state, other));
-  const covering = overlapping.find((other) => covers(state, other));
-  if (covering !== undefined) {
-    const { pull, ...named } = covering;
-    const found = problem(errors, 'error_change_covered', {
-      title: covering.title,
-      pull: pull?.url ?? 'no pull request yet',
-    });
-    const text = coveredText({ ...named, ...(pull === undefined ? {} : { pull: pull.url }) });
-    return ok(await halted(ports, context, state, text, found));
-  }
   const held =
-    overlapping.some((other) => other.pull === undefined) ||
+    others.some((other) => holds(state, other)) ||
     pendingPulls(ports, context, state, others).length > 0;
   const { overlapWaited: _waited, overlapFrom: _from, ...rest } = state;
   const budget = overlapBudget(ports, state, held);
@@ -172,5 +146,6 @@ export async function planOpen(
   const read = await listed(ports, context, lister.value, repository, 'all');
   if (read === undefined) return ok(state);
   const others = state.open.filter((pull) => pull.repository !== repository);
-  return ok({ ...state, open: [...read.slice(0, ownLimit), ...others].slice(0, openLimit) });
+  const fresh = [...read.pulls.slice(0, ownLimit), ...others];
+  return ok({ ...state, open: fresh.slice(0, openLimit) });
 }

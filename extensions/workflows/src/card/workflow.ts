@@ -273,9 +273,9 @@ function planOverlapSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'plan-overlap',
       stage: 1,
       kind: 'local',
-      jumps: ['ended', 'plan-overlap-wait', 'slot'],
+      jumps: ['plan-overlap-wait', 'slot'],
       input: Planned,
-      output: z.union([Planned, Halt]),
+      output: Planned,
       run: (context, state) => planOverlap(ports, context, state),
     }),
     defineWaitStep({

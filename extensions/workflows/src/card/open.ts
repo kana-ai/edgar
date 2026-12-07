@@ -83,6 +83,12 @@ export async function listerOf(
   });
 }
 
+/** One repository's kept open pull requests, and whether the forge marks that repository private. */
+interface Listed {
+  readonly pulls: OpenChange[];
+  readonly private: boolean;
+}
+
 /** Which open pull requests of a repository a read keeps: all of them, for the run's own repository, or only those Edgar opened, for another, and then none when that one is private and the run's is public. */
 type Kept = 'all' | { readonly publicOnly: boolean };
 
@@ -93,7 +99,7 @@ type Kept = 'all' | { readonly publicOnly: boolean };
  * @param lister What the read lists from.
  * @param repository The repository.
  * @param kept Which of them to keep.
- * @returns The kept pull requests, oldest first, or undefined when the forge could not list them.
+ * @returns The kept pull requests, oldest first, with the repository's privacy, or undefined when the forge could not list them.
  */
 export async function listed(
   ports: CardPorts,
@@ -101,18 +107,20 @@ export async function listed(
   lister: Lister,
   repository: RepositoryName,
   kept: Kept,
-): Promise<OpenChange[] | undefined> {
+): Promise<Listed | undefined> {
   const read = await lister.listPulls(repository, lister.signal);
   if (!read.ok) return unread(ports, context, undefined, read.error);
-  if (kept !== 'all' && kept.publicOnly && read.value.private) return [];
+  const hidden = read.value.private;
+  if (kept !== 'all' && kept.publicOnly && hidden) return { pulls: [], private: hidden };
   if (!read.value.complete) {
     const what = `past ${repository}'s page limit`;
     ports.unchecked(context, problem(errors, 'error_open_unread', { what }));
   }
-  return read.value.pulls
+  const pulls = read.value.pulls
     .filter((pull) => !lister.family.has(pull.url))
     .map((pull) => openOf(repository, pull))
     .filter((pull) => kept === 'all' || pull.byEdgar);
+  return { pulls, private: hidden };
 }
 
 /**
@@ -138,11 +146,12 @@ function othersOf(
 }
 
 /**
- * Lists the pull requests Edgar opened in the repositories of the workspace's other projects, none of a private one for a run on a public repository, so text from a private repository never reaches a public one, by the privacy the forge sends with each list, at most `parallelLimit` repositories at once, in their order.
+ * Lists the pull requests Edgar opened in the repositories of the workspace's other projects, at most `parallelLimit` repositories at once, in their order, none of a private one unless the run's own repository is private on both the project's word and the forge's, so text from a private repository never reaches one that may be public.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The seen state.
  * @param lister What the read lists from.
+ * @param hidden Whether the forge marked the run's own repository private, undefined when its list could not be read.
  * @returns The pull requests, repository by repository, each oldest first.
  */
 async function elsewhere(
@@ -150,15 +159,16 @@ async function elsewhere(
   context: StepContext,
   state: z.infer<typeof Seen>,
   lister: Lister,
+  hidden: boolean | undefined,
 ): Promise<OpenChange[]> {
   const repositories = othersOf(ports, context, state);
-  const kept = { publicOnly: !state.project.private };
+  const kept = { publicOnly: !(state.project.private && hidden === true) };
   const found: OpenChange[] = [];
   for (let start = 0; start < repositories.length; start += parallelLimit) {
     const batch = repositories.slice(start, start + parallelLimit);
     const read = await Promise.all(
       batch.map(
-        async (repository) => (await listed(ports, context, lister, repository, kept)) ?? [],
+        async (repository) => (await listed(ports, context, lister, repository, kept))?.pulls ?? [],
       ),
     );
     found.push(...read.flat());
@@ -190,7 +200,7 @@ function capped(
 }
 
 /**
- * Before triage, reads through the project's forge every open pull request of its repository, whoever opened it, each with the branch it goes into, and those Edgar opened, by the branch prefix of a run in the same repository, in the repositories of the workspace's other projects, none of a private one for a run on a public repository, none of the card's own runs, oldest first: at most 15 of the run's repository and the rest of 30 from the others, so triage and the planner see a change already under way anywhere in the workspace, even one whose run ended. A replay reads none. Each read is background work and may take the list the forge kept from the last minute; a forge that cannot list them, a rate limit or any failure lists none for that repository, and a list cut short is noted on the run's log; none fails the run.
+ * Before triage, reads through the project's forge every open pull request of its repository, whoever opened it, each with the branch it goes into, and those Edgar opened, by the branch prefix of a run in the same repository, in the repositories of the workspace's other projects, none of a private one unless the run's repository is private on both the project's word and the forge's, none of the card's own runs, oldest first: at most 15 of the run's repository and the rest of 30 from the others, so triage and the planner see a change already under way anywhere in the workspace, even one whose run ended. A replay reads none. Each read is background work and may take the list the forge kept from the last minute; a forge that cannot list them, a rate limit or any failure lists none for that repository, and a list cut short is noted on the run's log; none fails the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The seen state.
@@ -206,8 +216,8 @@ export async function openRead(
   const lister = await listerOf(ports, context, state, signal);
   if (!lister.ok || lister.value === undefined) return lister.ok ? ok(state) : lister;
   const own = await listed(ports, context, lister.value, state.project.repository, 'all');
-  const kept = capped(ports, context, own ?? [], ownLimit, 'this repository');
-  const others = await elsewhere(ports, context, state, lister.value);
+  const kept = capped(ports, context, own?.pulls ?? [], ownLimit, 'this repository');
+  const others = await elsewhere(ports, context, state, lister.value, own?.private);
   const rest = capped(ports, context, others, openLimit - kept.length, 'the other repositories');
   return ok({ ...state, open: [...kept, ...rest] });
 }
