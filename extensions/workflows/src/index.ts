@@ -28,6 +28,7 @@ export { stageLabel } from './card/stages';
 export { commentSlot } from './card/tracker';
 export { Announcement } from './card/announce';
 export { changeHash, likeness, type RangeLines } from './card/claim';
+export { dependencyHosts } from './dependencies/registries';
 export { cardAgents, cardAnswers, cardWorkflow, triageCap } from './card/catalog';
 export { cardToPr } from './card/workflow';
 export { announceEnded } from './card/cycle';
