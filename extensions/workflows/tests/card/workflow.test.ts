@@ -877,13 +877,14 @@ describe('cardToPr', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(7, 15)).toEqual([
+    expect(driven.reached.slice(7, 16)).toEqual([
       'plan',
       'plan-confirmed',
       'planned',
       'plan',
       'plan-confirmed',
       'planned',
+      'plan-open',
       'plan-overlap',
       'slot',
     ]);
@@ -1694,6 +1695,7 @@ describe('who may push', () => {
     await drive(workflow, state, team);
     const remote = workflow.steps.filter((step) => step.kind === 'remote');
     expect(remote.map((step) => (step.kind === 'remote' ? step.delivery : undefined))).toEqual([
+      'idempotent',
       'idempotent',
       'idempotent',
       'idempotent',
@@ -2628,7 +2630,7 @@ describe('implementer retry', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(driven.reached.slice(14, 24)).toEqual([
+    expect(driven.reached.slice(15, 25)).toEqual([
       'implement',
       'implemented',
       'base',
@@ -5136,11 +5138,12 @@ describe('every obstacle in the review loop leads on', () => {
     expect(driven.cancelled).toBeUndefined();
     expect(state.asked).toEqual([]);
     const fixed = driven.reached.indexOf('fixed');
-    expect(driven.reached.slice(fixed, fixed + 6)).toEqual([
+    expect(driven.reached.slice(fixed, fixed + 7)).toEqual([
       'fixed',
       'plan',
       'plan-confirmed',
       'planned',
+      'plan-open',
       'plan-overlap',
       'slot',
     ]);

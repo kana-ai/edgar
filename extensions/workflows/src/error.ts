@@ -52,6 +52,12 @@ export const errors = {
       'Some open pull requests were not read (#{what}), so a change among them may not have been seen.',
     fix: 'Nothing to do; the run went on. Read the open pull requests if one may make the same change.',
   },
+  error_open_stale: {
+    kind: 'conflict',
+    description:
+      '"#{title}" may make the same change but has not been updated in #{days} days, so the run did not wait for it.',
+    fix: 'Nothing to do; the run went on. Close that pull request if it is abandoned.',
+  },
   error_flow_read_only: {
     kind: 'denied',
     description: "The card's author is outside the team, so the run answered without pushing.",

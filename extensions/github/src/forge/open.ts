@@ -17,23 +17,29 @@ const openQuery = `query ($owner: String!, $name: String!, $first: Int!, $files:
     pullRequests(states: [OPEN], first: $first, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
-        number url title headRefName headRefOid bodyText
-        files(first: $files) { nodes { path } }
+        number url title headRefName headRefOid baseRefName isCrossRepository updatedAt bodyText
+        files(first: $files) { totalCount nodes { path } }
       }
     }
   }
 }`;
 
-/** One open pull request as the GraphQL list sends it. */
+/** One open pull request as the GraphQL list sends it, with whether its head is in another repository. */
 const OpenNode = z.object({
   number: z.int().min(1),
   url: z.url().max(2000),
   title: z.string().max(1000),
   headRefName: z.string().max(1000),
   headRefOid: Sha,
+  baseRefName: z.string().max(1000),
+  isCrossRepository: z.boolean(),
+  updatedAt: z.iso.datetime(),
   bodyText: z.string().max(262_144),
   files: z
-    .object({ nodes: z.array(z.object({ path: z.string().max(1000) })).max(fileLimit) })
+    .object({
+      totalCount: z.int().min(0),
+      nodes: z.array(z.object({ path: z.string().max(1000) })).max(fileLimit),
+    })
     .nullable()
     .default(null),
 });
@@ -81,8 +87,13 @@ async function readPage(
       url: node.url,
       title: node.title,
       head: node.headRefName,
+      headSha: node.headRefOid,
+      base: node.baseRefName,
+      fork: node.isCrossRepository,
+      updatedAt: new Date(node.updatedAt),
       body: node.bodyText.slice(0, bodyLimit),
       paths: (node.files?.nodes ?? []).map((file) => file.path),
+      filesCut: (node.files?.totalCount ?? 0) > (node.files?.nodes.length ?? 0),
     };
   });
   return ok({ pulls, next: pageInfo.hasNextPage ? pageInfo.endCursor : null });

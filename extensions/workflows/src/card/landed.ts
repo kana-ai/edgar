@@ -342,8 +342,11 @@ function sinceOf(state: Checked, now: number): Date {
 /** What the open pull requests of the run's repository hold against its change. */
 type Pending = NonNullable<Checked['pending']>;
 
+/** How long an open pull request may go without an update and still hold or cover a run, in days. */
+export const staleDays = 14;
+
 /**
- * Picks the open pull requests a check compares: those that share a file with the change, none of its card's own runs, at most 10, oldest first, noting on the run's log when more share one.
+ * Picks the open pull requests a check compares: those into the project's default branch that share a file with the change, none of its card's own runs and none not updated in `staleDays`, at most 10, oldest first; on the run's log it notes a stale one that shares a file, one that changes more files than the forge listed and shares none of those listed, and more than 10 that share one.
  * @param ports The ports.
  * @param context The step's context.
  * @param search What the check reads against.
@@ -357,21 +360,49 @@ function sharing(
   pulls: readonly OpenPull[],
 ): readonly OpenPull[] {
   const paths = new Set(search.own.map((file) => file.path));
-  const shared = pulls.filter(
-    (pull) => !search.family.has(pull.url) && pull.paths.some((path) => paths.has(path)),
+  const into = pulls.filter(
+    (pull) => pull.base === search.state.project.defaultBranch && !search.family.has(pull.url),
   );
-  if (shared.length > candidateLimit)
-    ports.unchecked(
-      context,
-      problem(errors, 'error_open_unread', {
-        what: `${shared.length - candidateLimit} that share a file with this change`,
-      }),
-    );
-  return shared.slice(0, candidateLimit);
+  const shares = (pull: OpenPull) => pull.paths.some((path) => paths.has(path));
+  const note = (what: string) =>
+    ports.unchecked(context, problem(errors, 'error_open_unread', { what }));
+  const cut = into.filter((pull) => pull.filesCut && !shares(pull)).length;
+  if (cut > 0) note(`${cut} that change more files than the forge lists`);
+  const since = ports.now().getTime() - staleDays * day;
+  const shared = into.filter(shares);
+  for (const pull of shared.filter((each) => each.updatedAt.getTime() < since)) {
+    const found = problem(errors, 'error_open_stale', { title: pull.title, days: `${staleDays}` });
+    ports.unchecked(context, found);
+  }
+  const fresh = shared.filter((pull) => pull.updatedAt.getTime() >= since);
+  if (fresh.length > candidateLimit)
+    note(`${fresh.length - candidateLimit} that share a file with this change`);
+  return fresh.slice(0, candidateLimit);
 }
 
 /**
- * Compares the run's change with every open pull request of its repository, whoever opened it, by `likeness` on their patches: the first that provably makes the same change, and those that change some of the same lines differently; a shared file whose lines cannot be read is noted and counts as neither. A forge that cannot list them or read a patch, and a list the forge cut, are noted on the run's log, never covered and never failed.
+ * Tells whether an open pull request still has the head its list saw, read afresh, so a push since the list was kept never covers a run by the old change; a failure to read it is noted and counts as moved.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param forge The project's forge.
+ * @param search What the check reads against.
+ * @param pull The open pull request.
+ * @returns True when its head is still the one listed.
+ */
+async function unmoved(
+  ports: CardPorts,
+  context: StepContext,
+  forge: Forge,
+  search: Search,
+  pull: OpenPull,
+): Promise<boolean> {
+  const read = await forge.pull(search.state.project.repository, pull.number, search.signal);
+  if (read.ok) return read.value.headSha === pull.headSha && read.value.state === 'open';
+  return unread(ports, context, false, read.error);
+}
+
+/**
+ * Compares the run's change with every open pull request of its repository into its default branch, whoever opened it, as `sharing` picks them, by `likeness` on their patches: the first that provably makes the same change and whose head, read afresh, is the one compared, and those that change some of the same lines differently, a moved one among them; a shared file whose lines cannot be read is noted and counts as neither. A forge that cannot list them or read a patch, and a list the forge cut, are noted on the run's log, never covered and never failed.
  * @param ports The ports.
  * @param context The step's context.
  * @param forge The project's forge.
@@ -387,18 +418,19 @@ async function pendingOf(
   if (forge.openPulls === undefined) return { near: [] };
   const listed = await forge.openPulls(search.state.project.repository, search.signal);
   if (!listed.ok) return unread(ports, context, { near: [] }, listed.error);
-  if (!listed.value.complete)
-    ports.unchecked(
-      context,
-      problem(errors, 'error_open_unread', { what: "past the forge's page limit" }),
-    );
+  if (!listed.value.complete) {
+    const what = "past the forge's page limit";
+    ports.unchecked(context, problem(errors, 'error_open_unread', { what }));
+  }
   const near: Pending['near'] = [];
   for (const pull of sharing(ports, context, search, listed.value.pulls)) {
     const found = await standing(ports, context, forge, search, pull);
     if (!found.ok) return unread(ports, context, { near }, found.error);
     const change = { title: pull.title.slice(0, 1000), url: pull.url };
-    if (found.value === 'same') return { same: change, near };
-    if (found.value === 'different' && near.length < nearLimit) near.push(change);
+    const same = found.value === 'same' && (await unmoved(ports, context, forge, search, pull));
+    if (same) return { same: change, near };
+    if (found.value !== 'apart' && found.value !== 'unknown' && near.length < nearLimit)
+      near.push(change);
   }
   return { near };
 }
@@ -493,11 +525,11 @@ function packagesOf(state: z.infer<typeof Seen>): string[] {
 
 /**
  * Tells whether a pull request names a package, as a whole word of its title or of one of its paths.
- * @param pull The pull request.
+ * @param pull The pull request's title and paths.
  * @param name The package name, lowercased.
  * @returns True when it names it.
  */
-function names(pull: ClosedPull, name: string): boolean {
+export function names(pull: Pick<ClosedPull, 'title' | 'paths'>, name: string): boolean {
   const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const word = new RegExp(`(?:^|[^a-z0-9_-])${escaped}(?:$|[^a-z0-9_-])`, 'i');
   return word.test(pull.title) || pull.paths.some((path) => word.test(path));

@@ -227,12 +227,15 @@ export type LandedPull = z.infer<typeof LandedPull>;
 /** The most open pull requests triage reads. */
 export const openLimit = 30;
 
-/** An open pull request of a repository of the workspace: the repository, its title and the start of its description, both untrusted, its link, whether Edgar opened it, by the branch prefix of a run, and up to 20 of the files it changes. */
+/** An open pull request of a repository of the workspace: the repository, the branch it goes into, its title and the start of its description, both untrusted and the description empty for one from a fork, its link, whether its head branch is in another repository, such as a fork, whether Edgar opened it, by the branch prefix of a run in the same repository, when it was last updated, and up to 20 of the files it changes. */
 export const OpenChange = z.strictObject({
   repository: z.string().max(200),
+  base: z.string().max(1000),
   title: z.string().max(1000),
   url: z.string().max(2000),
+  fork: z.boolean(),
   byEdgar: z.boolean(),
+  updatedAt: z.iso.datetime(),
   body: z.string().max(500),
   paths: z.array(z.string().max(1000)).max(20),
 });
@@ -340,7 +343,7 @@ export const Finding = z.strictObject({
   personCheck: z.literal(true).exactOptional(),
 });
 
-/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any; `planWaits` how many times the run waited for a time its planner named, and `planWaitFrom` when its first such wait was decided, which the waits' days count from, both absent before the first. */
+/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any; `planWaits` how many times the run waited for a time its planner named, and `planWaitFrom` when its first such wait was decided, which the waits' days count from, both absent before the first; `namedRun` is the earlier run triage named in its own "run" when it decided "nothing" or "wait" and the card was worked instead, absent otherwise. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
@@ -354,6 +357,7 @@ export const Triaged = Seen.extend({
   personChecks: z.array(Finding).max(50).exactOptional(),
   planWaits: z.int().min(1).max(planWaitLimit).exactOptional(),
   planWaitFrom: z.iso.datetime({ offset: true }).exactOptional(),
+  namedRun: z.string().min(1).max(600).exactOptional(),
 });
 
 /** While the run waits for the time its planner named before planning again: that time, as an ISO time with its offset. */
@@ -379,7 +383,7 @@ export const Deciding = Triaged.extend({
   }),
 });
 
-/** After the plan was saved and the input and configuration frozen; `overlapSince` is when the run began to wait, before its checkout, for an earlier open run whose plan changes the same paths or fixes the same targets, absent once it goes on. */
+/** After the plan was saved and the input and configuration frozen; `overlapSince` is when the run first began to wait, before its checkout, for an earlier open run or an open pull request that may make the same change, kept from then on so every overlap wait of the run shares one 3-day limit. */
 export const Planned = Triaged.extend({
   plan: Plan,
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),

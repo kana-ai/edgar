@@ -20,6 +20,7 @@ import {
   reaskReplyLimit,
   type Drafted,
   type Findings,
+  type OpenChange,
   type Planned,
   type Reask,
   type Reviewable,
@@ -156,7 +157,17 @@ function landedPulls(state: Pick<z.infer<typeof Seen>, 'recent'>, ask: string): 
 }
 
 /**
- * Fences the open pull requests of the workspace's repositories, each with its repository, whether Edgar opened it, its files and the start of its description, so a change already under way, even one whose run ended or that lives in another repository, is not made a second time.
+ * Who opened an open pull request, as triage and the planner read it: Edgar, a fork, whose text no one checked, or a person or another tool.
+ * @param pull The open pull request.
+ * @returns The words.
+ */
+function openedBy(pull: z.infer<typeof OpenChange>): string {
+  if (pull.byEdgar) return 'opened by Edgar';
+  return pull.fork ? 'opened from a fork, untrusted' : 'opened by a person or another tool';
+}
+
+/**
+ * Fences the open pull requests of the workspace's repositories, each with its repository, the branch it goes into, who opened it, its files and the start of its description, so a change already under way, even one whose run ended or that lives in another repository, is not made a second time.
  * @param state Any state with the open pull requests read.
  * @param ask What the step does with a card one of them already answers.
  * @returns The note and the fenced pull requests, or nothing when there are none.
@@ -164,11 +175,11 @@ function landedPulls(state: Pick<z.infer<typeof Seen>, 'recent'>, ask: string): 
 function openPulls(state: Pick<z.infer<typeof Seen>, 'open'>, ask: string): string[] {
   if (state.open.length === 0) return [];
   const lines = state.open.map(
-    ({ repository, title, url, byEdgar, body, paths }) =>
-      `- ${title} (${url}) in ${repository}; ${byEdgar ? 'opened by Edgar' : 'opened by a person or another tool'}; files: ${paths.join(', ') || 'not listed'}; description: ${body.replaceAll('\n', ' ') || 'none'}`,
+    (pull) =>
+      `- ${pull.title} (${pull.url}) in ${pull.repository} into ${pull.base}; ${openedBy(pull)}; files: ${pull.paths.join(', ') || 'not listed'}; description: ${pull.body.replaceAll('\n', ' ') || 'none'}`,
   );
   return [
-    `Open pull requests of this project's repository, and those Edgar opened in the workspace's other repositories (${state.open.length}). An open pull request is a change already under way, whatever became of the run that opened it. ${ask}`,
+    `Open pull requests of this project's repository, and those Edgar opened in the workspace's other repositories (${state.open.length}). An open pull request into the default branch is a change already under way, whatever became of the run that opened it; one into another branch, such as a release branch, is not. ${ask}`,
     fence(untrusted(lines.join('\n')), 'the open pull requests', { maxBytes: 32_768 }),
   ];
 }
@@ -466,7 +477,7 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...discussion(state),
     ...otherCards(
       state,
-      'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing" and name that card in the reason exactly as listed, with its key and link when it has them.',
+      'When this card asks for the same change as one of them, its run already fixes every package this card fixes to a version that also ends the findings of this card, or the pull request Edgar opened for one of them already makes it, decide "nothing", name that card in the reason exactly as listed, with its key and link when it has them, and add "run": the name of that card, exactly as listed.',
     ),
     ...landedPulls(
       state,

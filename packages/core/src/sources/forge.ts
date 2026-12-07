@@ -55,14 +55,19 @@ export interface ClosedPull {
   readonly paths: readonly string[];
 }
 
-/** A pull request still open: its number, link and title, the branch it comes from, the start of its description, as many characters as the forge sends, and the files it changes, as many as the forge lists; the title, the description and the paths are the forge's, untrusted. */
+/** A pull request still open: its number, link and title, the branch it comes from and the commit at its head, the branch it goes into, whether its head branch is in another repository, such as a fork, when it was last updated, the start of its description, as many characters as the forge sends, the files it changes, as many as the forge lists, and whether it changes more files than that; the title, the description and the paths are the forge's, untrusted. */
 export interface OpenPull {
   readonly number: number;
   readonly url: string;
   readonly title: string;
   readonly head: string;
+  readonly headSha: string;
+  readonly base: string;
+  readonly fork: boolean;
+  readonly updatedAt: Date;
   readonly body: string;
   readonly paths: readonly string[];
+  readonly filesCut: boolean;
 }
 
 /** A repository's open pull requests, and whether that is all of them, false when the forge stopped at its page limit. */

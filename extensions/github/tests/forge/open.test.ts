@@ -40,8 +40,11 @@ function page(numbers: readonly number[], next: string | null, head = 'a'.repeat
             title: 'Upgrade a package to clear an advisory',
             headRefName: `edgar/run-${number}`,
             headRefOid: head,
+            baseRefName: 'main',
+            isCrossRepository: false,
+            updatedAt: '2026-01-01T00:00:00Z',
             bodyText: `Fixes the advisory. ${'x'.repeat(600)}`,
-            files: { nodes: [{ path: 'requirements.txt' }] },
+            files: { totalCount: 1, nodes: [{ path: 'requirements.txt' }] },
           })),
         },
       },
@@ -60,7 +63,11 @@ describe('openPulls', () => {
     expect(read.ok && read.value.pulls.map((pull) => pull.number)).toEqual([610, 624]);
     expect(read.ok && read.value.pulls[0]).toMatchObject({
       head: 'edgar/run-610',
+      headSha: 'a'.repeat(40),
+      base: 'main',
+      fork: false,
       paths: ['requirements.txt'],
+      filesCut: false,
     });
     expect(read.ok && read.value.pulls[0]?.body).toHaveLength(500);
     expect(sent[0]?.body).toMatchObject({ variables: { after: null } });
@@ -101,6 +108,39 @@ describe('openPulls', () => {
     await openPulls(later, cache, 'octo/example', signal);
     await patches(context, cache, 'octo/example', 610, signal);
     expect(sent.filter((request) => request.url.includes('/files'))).toHaveLength(2);
+  });
+
+  test('says when a pull request comes from another repository and changes more files than listed', async () => {
+    const answered = page([77], null);
+    const [node] = answered.data.repository.pullRequests.nodes;
+    const fork = {
+      ...answered,
+      data: {
+        repository: {
+          pullRequests: {
+            ...answered.data.repository.pullRequests,
+            nodes:
+              node === undefined
+                ? []
+                : [
+                    {
+                      ...node,
+                      isCrossRepository: true,
+                      baseRefName: 'release/2',
+                      files: { totalCount: 150, nodes: node.files.nodes },
+                    },
+                  ],
+          },
+        },
+      },
+    };
+    const { context, cache } = contextWith([answer(200, fork)]);
+    const read = await openPulls(context, cache, 'octo/example', signal);
+    expect(read.ok && read.value.pulls[0]).toMatchObject({
+      fork: true,
+      base: 'release/2',
+      filesCut: true,
+    });
   });
 
   test('refuses a bad repository name without a request', async () => {

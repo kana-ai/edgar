@@ -183,19 +183,20 @@ async function landedEnd(
 type Waiting = NonNullable<Checked['waiting']>;
 
 /**
- * The wait for the open runs that change some of the run's lines differently, counted from its first; none when no open run does.
+ * The wait for the open runs that change some of the run's lines differently, counted from the run's first overlap wait, the one before its checkout included; none when no open run does.
  * @param ports The ports.
- * @param waiting The wait so far, if any.
+ * @param state The wait so far and when the wait before the checkout began, if any.
  * @param near The open runs that change some of its lines differently.
  * @returns The wait, or undefined.
  */
 function waitOf(
   ports: CardPorts,
-  waiting: Waiting | undefined,
+  state: { readonly waiting?: Waiting; readonly overlapSince?: string },
   near: readonly z.infer<typeof NearChange>[],
 ): Waiting | undefined {
   if (near.length === 0) return undefined;
-  return { since: waiting?.since ?? ports.now().toISOString(), near: [...near] };
+  const since = state.waiting?.since ?? state.overlapSince ?? ports.now().toISOString();
+  return { since, near: [...near] };
 }
 
 /**
@@ -220,8 +221,8 @@ function onward(
   state: z.infer<typeof Vetted>,
   near: readonly z.infer<typeof NearChange>[],
 ): ClaimNext {
-  const { waiting, ...rest } = state;
-  const wait = waitOf(ports, waiting, near);
+  const { waiting: _waiting, ...rest } = state;
+  const wait = waitOf(ports, state, near);
   if (wait === undefined) return new Jump('branch', { ...rest, claimed: true as const });
   const kept = { ...rest, waiting: wait };
   if (stillWaits(ports, wait)) return new Jump('overlap-wait', kept);
@@ -293,7 +294,7 @@ export async function earlyClaimed(
   if (hunks === undefined || hunks.length === 0) return ok(new Jump('stage-review', rest));
   const found = await covering(ports, context, state, hunks);
   if (found instanceof Jump) return ok(found);
-  const wait = waitOf(ports, waiting, found);
+  const wait = waitOf(ports, state, found);
   if (wait !== undefined && stillWaits(ports, wait))
     return ok(new Jump('early-wait', { ...rest, waiting: wait }));
   const since = (wait ?? waiting)?.since;

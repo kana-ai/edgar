@@ -244,6 +244,10 @@ export interface World {
   readonly openLists: Map<string, Result<OpenPulls, ProviderError>>;
   /** Each repository whose open pull requests the forge was asked for, and whether it was background work. */
   readonly openReads: { readonly repository: string; readonly background: boolean }[];
+  /** Whether the forge says a repository is private, by repository; a repository not listed fails to tell. */
+  readonly repositoryPrivates: Map<string, boolean>;
+  /** What the forge answers when asked for one pull request by its number, before `pullRead`. */
+  readonly pullReads: Map<number, Result<PullRequest, ProviderError>>;
   /** What the forge answers when asked whether one commit holds another, when set, in place of the world's commits. */
   containsFailure: ProviderError | undefined;
   /** What the forge answers when asked for a pull request's patches, when set, in place of the files kept for it. */
@@ -448,6 +452,8 @@ export function world(): World {
     closedReads: [],
     openLists: new Map(),
     openReads: [],
+    repositoryPrivates: new Map(),
+    pullReads: new Map(),
     containsFailure: undefined,
     patchFailure: undefined,
     patches: new Map(),
@@ -558,7 +564,12 @@ function forge(state: World): Forge {
       if (answer.ok) state.heads.set(request.branch, answer.value.sha);
       return answer;
     },
-    pull: async () => state.pullRead ?? ok(livePull(state)),
+    pull: async (_repository, number) =>
+      state.pullReads.get(number) ?? state.pullRead ?? ok(livePull(state)),
+    repositoryPrivate: async (repository) => {
+      const told = state.repositoryPrivates.get(repository);
+      return told === undefined ? err(unexpected) : ok(told);
+    },
     closedPulls: async (request, signal) => {
       state.closedReads.push({ request, background: isBackground(signal) });
       return state.closedPulls;

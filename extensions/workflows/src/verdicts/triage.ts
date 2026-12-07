@@ -229,6 +229,19 @@ export function waitable(
 }
 
 /**
+ * Tells whether a name triage gave in its own "run" names exactly this other card, by its link, its key, or the name `otherName` lists it by, never by a part of one.
+ * @param other The other card.
+ * @param run The name triage gave.
+ * @returns True when it names that card.
+ */
+export function namesCard(other: Pick<OtherCard, 'title' | 'key' | 'url'>, run: string): boolean {
+  const named = linkKey(run);
+  return [other.url, other.key, otherName(other)].some(
+    (name) => name !== undefined && linkKey(name) === named,
+  );
+}
+
+/**
  * Reduces a card's name to what tells two cards apart, so a name triage echoes with another case, spaces or a trailing slash still names the same card.
  * @param link The name, most often a link.
  * @returns The name trimmed, in lower case, without trailing slashes.

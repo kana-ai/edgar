@@ -86,7 +86,7 @@ import { savedRound } from './history';
 import { Reply } from '../shared/reply';
 import { waitSeconds } from '../verdicts/triage';
 import { planWaitSeconds } from './plan';
-import { planOverlap } from './overlap';
+import { planOpen, planOverlap } from './overlap';
 import { overlapCheckSeconds, overlapRechecked } from './claim';
 
 /**
@@ -262,6 +262,13 @@ function planSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
  */
 function planOverlapSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
+    idempotent(
+      'plan-open',
+      1,
+      { input: Planned, output: Planned },
+      (state) => state.project.repository,
+      (context, state, signal) => planOpen(ports, context, state, signal),
+    ),
     defineLocalStep({
       name: 'plan-overlap',
       stage: 1,
@@ -285,11 +292,10 @@ function planOverlapSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'plan-overlap-again',
       stage: 1,
       kind: 'local',
-      jumps: ['plan-overlap'],
+      jumps: ['plan-open'],
       input: z.unknown(),
       output: Planned,
-      run: (context) =>
-        overlapRechecked(ports, context, 'plan-overlap-wait', Planned, 'plan-overlap'),
+      run: (context) => overlapRechecked(ports, context, 'plan-overlap-wait', Planned, 'plan-open'),
     }),
   ];
 }

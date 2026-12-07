@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { ok, type OpenPull } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { cardToPr } from '../../src/card/workflow';
 import { ports, drive, run, world, type World } from '../shared/world';
@@ -37,19 +38,31 @@ const earlier = {
   paths: [requirements],
 };
 
+/** The earlier run's pull request, once it opened one. */
+const earlierPull = { title: earlier.title, url: 'https://example.com/octo/example/pull/9' };
+
+/** What triage answers: "nothing", naming the earlier run in its own "run" when given. */
+interface Answer {
+  readonly reason: string;
+  readonly run?: string;
+  readonly decision?: 'nothing' | 'wait' | 'work';
+}
+
 /**
  * Builds the workflow over a world whose planner plans the same upgrade of the requirements file.
  * @param state The world.
- * @param reason Triage's reason for its "nothing".
+ * @param answer What triage answers.
+ * @param paths The paths the plan changes.
  * @returns The workflow.
  */
-function flow(state: World, reason: string): Workflow {
+function flow(state: World, answer: Answer, paths: readonly string[] = [requirements]): Workflow {
   state.others = [earlier];
-  state.replies.triage = JSON.stringify({ decision: 'nothing', reason, facts: [] });
+  const { decision = 'nothing', ...rest } = answer;
+  state.replies.triage = JSON.stringify({ decision, ...rest, facts: [] });
   state.replies.plan = JSON.stringify({
     title: 'Raise the docling and pypdf floors',
     type: 'security-fix',
-    paths: [requirements],
+    paths,
     tests: [],
     risk: 'low',
     riskReason: 'Only package floors change',
@@ -60,43 +73,90 @@ function flow(state: World, reason: string): Workflow {
   return built.value;
 }
 
+/** Triage's "nothing" naming the earlier run by its link. */
+const named: Answer = {
+  reason: 'My run for ACME-3020 already upgrades docling, docling-slim and pypdf in that file.',
+  run: earlier.url,
+};
+
 describe('the check after the plan against earlier open runs', () => {
-  test('ends as covered, before any checkout or implementer, a plan an earlier run triage named already makes', async () => {
+  test('ends as covered, before any checkout or implementer, a plan an earlier run triage named in its own "run" already makes, once that run opened its pull request', async () => {
     const state = world();
-    const driven = await drive(
-      flow(
-        state,
-        'My run for ACME-3020 already upgrades docling, docling-slim and pypdf in that file.',
-      ),
-      state,
-      finding,
-    );
+    const workflow = flow(state, named);
+    state.others = [{ ...earlier, pull: earlierPull }];
+    const driven = await drive(workflow, state, finding);
     expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(driven.reached.slice(-3)).toEqual(['planned', 'plan-overlap', 'ended']);
+    expect(driven.reached.slice(-4)).toEqual(['planned', 'plan-open', 'plan-overlap', 'ended']);
     expect(driven.reached).not.toContain('implement');
     const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`)?.desired;
     expect(ended).toContain('ACME-3020');
+  });
+
+  test('waits, never ends, while the run triage named has no pull request, and ends covered once it opened one', async () => {
+    const state = world();
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [{ ...earlier, pull: earlierPull }];
+      },
+    ];
+    const driven = await drive(flow(state, named), state, finding);
+    expect(driven.cancelled?.code).toBe('error_change_covered');
+    const wait = driven.reached.indexOf('plan-overlap-wait');
+    expect(driven.reached.slice(wait - 1)).toEqual([
+      'plan-overlap',
+      'plan-overlap-wait',
+      'plan-overlap-again',
+      'plan-open',
+      'plan-overlap',
+      'ended',
+    ]);
+  });
+
+  test('never ends as covered on what triage wrote in its reason, a key that only begins the earlier one, its short title, or a plan path outside its plan', async () => {
+    const answers: [Answer, readonly string[]][] = [
+      [
+        {
+          reason:
+            'This is new work, not a duplicate of ACME-3020 or https://example.com/tracker/ACME-3020.',
+        },
+        [requirements],
+      ],
+      [{ reason: 'Covered elsewhere.', run: 'ACME-302' }, [requirements]],
+      [{ reason: 'Covered elsewhere.', run: 'Upgrade' }, [requirements]],
+      [
+        { reason: 'Covered.', run: 'https://example.com/tracker/ACME-3020' },
+        [requirements, 'worker/app/main.py'],
+      ],
+      [
+        { reason: 'Covered.', run: 'https://example.com/tracker/ACME-3020', decision: 'work' },
+        [requirements],
+      ],
+    ];
+    for (const [answer, paths] of answers) {
+      const state = world();
+      const workflow = flow(state, answer, paths);
+      state.others = [{ ...earlier, title: 'Upgrade', pull: earlierPull }];
+      const driven = await drive(workflow, state, finding);
+      expect(driven.cancelled).toBeUndefined();
+      expect(driven.reached).toContain('slot');
+    }
   });
 
   test('waits silently for an earlier run that plans the same file and has no pull request yet, then goes on once it opened one', async () => {
     const state = world();
     state.effects['plan-overlap-wait'] = [
       (now) => {
-        now.others = [
-          {
-            ...earlier,
-            pull: { title: earlier.title, url: 'https://example.com/octo/example/pull/9' },
-          },
-        ];
+        now.others = [{ ...earlier, pull: earlierPull }];
       },
     ];
-    const driven = await drive(flow(state, 'Raise the floors.'), state, finding);
+    const driven = await drive(flow(state, { reason: 'Raise the floors.' }), state, finding);
     expect(driven.cancelled).toBeUndefined();
     const wait = driven.reached.indexOf('plan-overlap-wait');
-    expect(driven.reached.slice(wait - 1, wait + 4)).toEqual([
+    expect(driven.reached.slice(wait - 1, wait + 5)).toEqual([
       'plan-overlap',
       'plan-overlap-wait',
       'plan-overlap-again',
+      'plan-open',
       'plan-overlap',
       'slot',
     ]);
@@ -104,23 +164,112 @@ describe('the check after the plan against earlier open runs', () => {
 
   test('an earlier run triage did not name that already opened its pull request neither covers nor holds the plan', async () => {
     const state = world();
-    const workflow = flow(state, 'Raise the floors.');
-    const pull = { title: earlier.title, url: 'https://example.com/octo/example/pull/9' };
-    state.others = [{ ...earlier, pull }];
+    const workflow = flow(state, { reason: 'Raise the floors.' });
+    state.others = [{ ...earlier, pull: earlierPull }];
     const driven = await drive(workflow, state, finding);
     expect(driven.reached).not.toContain('plan-overlap-wait');
     expect(driven.reached).toContain('slot');
   });
 
-  test('after 3 days of waiting goes on to its checkout', async () => {
+  test('after 3 days of waiting goes on to its checkout, and a later overlap wait shares those days', async () => {
     const state = world();
     state.effects['plan-overlap-wait'] = [
       (now) => {
         now.now = new Date(now.now.getTime() + 4 * 24 * 3600 * 1000);
       },
     ];
-    const driven = await drive(flow(state, 'Raise the floors.'), state, finding);
+    const driven = await drive(flow(state, { reason: 'Raise the floors.' }), state, finding);
     expect(driven.reached.filter((step) => step === 'plan-overlap-wait')).toHaveLength(1);
     expect(driven.reached).toContain('slot');
+    expect(state.stored.get('slot')).toMatchObject({ overlapSince: '2026-01-02T03:04:05.000Z' });
+  });
+});
+
+describe('the check after the plan against the open pull requests of its repository', () => {
+  /**
+   * An open pull request of the run's repository, from a run that ended, as the forge lists it.
+   * @param fields Its fields, when they differ.
+   * @returns The pull request.
+   */
+  function stranded(fields: Partial<OpenPull> = {}): OpenPull {
+    return {
+      number: 610,
+      url: 'https://example.com/octo/example/pull/610',
+      title: 'Raise av past 19.0.2',
+      head: 'edgar/ended-run',
+      headSha: 'c'.repeat(40),
+      base: 'main',
+      fork: false,
+      updatedAt: new Date('2026-01-01T00:00:00Z'),
+      body: 'av==19.0.2 -> av>19.0.2',
+      paths: [requirements],
+      filesCut: false,
+      ...fields,
+    };
+  }
+
+  /**
+   * A world with no earlier open run, whose repository holds the given open pull request.
+   * @param pull The open pull request.
+   * @returns The world.
+   */
+  function holding(pull: OpenPull): World {
+    const state = world();
+    state.openLists.set('octo/example', ok({ pulls: [pull], complete: true }));
+    return state;
+  }
+
+  test('waits before its checkout for an open pull request of an ended run that changes every planned path, and goes on once it closed', async () => {
+    const state = holding(stranded());
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.openLists.set('octo/example', ok({ pulls: [], complete: true }));
+      },
+    ];
+    const workflow = flow(state, { reason: 'Raise the floors.' });
+    state.others = [];
+    const driven = await drive(workflow, state, finding);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'plan-overlap-wait')).toHaveLength(1);
+    expect(driven.reached.indexOf('plan-overlap-wait')).toBeLessThan(
+      driven.reached.indexOf('slot'),
+    );
+  });
+
+  test('waits for one that shares a planned path and names a package the card fixes', async () => {
+    const pull = stranded({ title: 'Bump docling', paths: [requirements, 'worker/app/other.txt'] });
+    const state = holding(pull);
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.openLists.set('octo/example', ok({ pulls: [], complete: true }));
+      },
+    ];
+    const workflow = flow(state, { reason: 'Raise the floors.' }, [
+      requirements,
+      'worker/app/main.py',
+    ]);
+    state.others = [];
+    const driven = await drive(workflow, state, finding);
+    expect(driven.reached).toContain('plan-overlap-wait');
+    expect(driven.reached).toContain('slot');
+  });
+
+  test('never waits for one into another branch, from a fork, not updated in 14 days, or that shares a path but names no package of the card', async () => {
+    const pulls = [
+      stranded({ title: 'Bump docling', base: 'release/2' }),
+      stranded({ title: 'Bump docling', fork: true, head: 'main' }),
+      stranded({ title: 'Bump docling', updatedAt: new Date('2025-12-01T00:00:00Z') }),
+      stranded({ title: 'Tidy comments', body: '', paths: [requirements, 'worker/app/other.txt'] }),
+    ];
+    for (const pull of pulls) {
+      const state = holding(pull);
+      const workflow = flow(state, { reason: 'Raise the floors.' }, [
+        requirements,
+        'worker/app/main.py',
+      ]);
+      state.others = [];
+      const driven = await drive(workflow, state, finding);
+      expect(driven.reached).not.toContain('plan-overlap-wait');
+    }
   });
 });

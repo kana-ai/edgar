@@ -1,26 +1,37 @@
 import { ok, problem, type CallFailure, type Result } from '@edgar/core';
-import { Jump, type LocalContext } from '@edgar/engine';
+import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import { coveredText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import type { Halt, OtherCard, Planned } from '../shared/state';
+import {
+  openLimit,
+  type Halt,
+  type OpenChange,
+  type OtherCard,
+  type Planned,
+} from '../shared/state';
+import { namesCard } from '../verdicts/triage';
 import { overlapWaitSeconds } from './claim';
+import { names, staleDays } from './landed';
+import { listed, listerOf, ownLimit } from './open';
 import { halted } from './tracker';
 
-/** Where the check after the plan sends the run: on to its checkout, the wait for an earlier run, or the end as covered. */
+/** Where the check after the plan sends the run: the fresh read before its checkout, the wait, or the end as covered. */
 type PlanNext =
   | Jump<'slot' | 'plan-overlap-wait', z.infer<typeof Planned>>
   | Jump<'ended', z.infer<typeof Halt>>;
 
 /**
- * The fix targets the run's cards name, each once.
+ * The package names the run's cards fix, from their fix targets written as repository|ecosystem|package, lowercased, each once.
  * @param state The planned state.
- * @returns The targets.
+ * @returns The names.
  */
-function targetsOf(state: z.infer<typeof Planned>): ReadonlySet<string> {
+function packagesOf(state: z.infer<typeof Planned>): readonly string[] {
   const { item, riders } = state.input;
-  return new Set([item, ...riders].flatMap((card) => card.targets ?? []));
+  const targets = [item, ...riders].flatMap((card) => card.targets ?? []);
+  const named = targets.map((target) => target.split('|').at(-1)?.trim().toLowerCase() ?? '');
+  return [...new Set(named)].filter((name) => name !== '');
 }
 
 /**
@@ -30,7 +41,8 @@ function targetsOf(state: z.infer<typeof Planned>): ReadonlySet<string> {
  * @returns True when they overlap.
  */
 function overlaps(state: z.infer<typeof Planned>, other: OtherCard): boolean {
-  const targets = targetsOf(state);
+  const { item, riders } = state.input;
+  const targets = new Set([item, ...riders].flatMap((card) => card.targets ?? []));
   const paths = new Set(state.plan.paths);
   return (
     (other.paths ?? []).some((path) => paths.has(path)) ||
@@ -39,24 +51,65 @@ function overlaps(state: z.infer<typeof Planned>, other: OtherCard): boolean {
 }
 
 /**
- * Whether triage named the earlier run's card as the one that covers this card, by its link, key or title in its reason, and the plan changes no path outside that run's plan.
+ * Whether an earlier open run covers the plan: triage decided "nothing" or "wait" naming exactly that run in its own "run", the run opened its pull request, and its plan holds every path of this one; triage's prose never counts.
  * @param state The planned state.
  * @param other The earlier run's card.
- * @returns True when the earlier run already covers the plan.
+ * @returns True when it covers the plan.
  */
 function covers(state: z.infer<typeof Planned>, other: OtherCard): boolean {
-  const reason = state.reason.toLowerCase();
-  const names = [other.url, other.key, other.title].filter((name) => name !== undefined);
-  const named = names.some((name) => reason.includes(name.toLowerCase()));
   const theirs = new Set(other.paths ?? []);
-  return named && theirs.size > 0 && state.plan.paths.every((path) => theirs.has(path));
+  return (
+    state.namedRun !== undefined &&
+    namesCard(other, state.namedRun) &&
+    other.pull !== undefined &&
+    theirs.size > 0 &&
+    state.plan.paths.every((path) => theirs.has(path))
+  );
 }
 
 /**
- * Before the checkout, so no implementer works in parallel on a change already under way, compares the plan with the earlier open card runs of the project and of any other project on the same repository, read afresh in the step's own transaction: one triage named as covering this card whose plan holds every path of this one ends the run as covered, naming it; one whose plan changes a path this plan changes, or whose cards fix a target this card fixes, and that has no pull request yet makes the run wait silently, its deadline clock stopped, and check again every 30 minutes, until that run opens its pull request or ends, for at most 3 days, then go on. A run whose overlapping runs all opened their pull requests goes on, since the check before the first review round compares its lines with theirs. A replay is never held.
+ * Whether an open pull request of the run's own repository into its default branch, not from a fork, may make the planned change: it changes every path of the plan, or a path of it and names a package the card fixes in its title, description or files.
+ * @param state The planned state.
+ * @param pull The open pull request as triage read it, or as read again.
+ * @returns True when the run waits for it.
+ */
+function mayMake(state: z.infer<typeof Planned>, pull: OpenChange): boolean {
+  const { repository, defaultBranch } = state.project;
+  if (pull.repository !== repository || pull.base !== defaultBranch || pull.fork) return false;
+  const theirs = new Set(pull.paths);
+  if (state.plan.paths.every((path) => theirs.has(path))) return true;
+  if (!state.plan.paths.some((path) => theirs.has(path))) return false;
+  const named = { title: `${pull.title}\n${pull.body}`, paths: pull.paths };
+  return packagesOf(state).some((name) => names(named, name));
+}
+
+/**
+ * The open pull requests of the run's repository the run waits for before its checkout, as `mayMake` says, leaving out, with a note on the run's log, one not updated in `staleDays`.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The planned state.
+ * @returns The pull requests.
+ */
+function pendingPulls(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Planned>,
+): readonly OpenChange[] {
+  const since = ports.now().getTime() - staleDays * 24 * 3600 * 1000;
+  const making = state.open.filter((pull) => mayMake(state, pull));
+  for (const pull of making.filter((each) => Date.parse(each.updatedAt) < since))
+    ports.unchecked(
+      context,
+      problem(errors, 'error_open_stale', { title: pull.title, days: String(staleDays) }),
+    );
+  return making.filter((pull) => Date.parse(pull.updatedAt) >= since);
+}
+
+/**
+ * Before the checkout, so no implementer works in parallel on a change already under way, compares the plan with the earlier open card runs of the project and of any other project on the same repository, read afresh in the step's own transaction, and with the open pull requests of its repository as last read: an earlier run covers it only as `covers` says, and the run then ends covered, naming it; any other earlier run whose plan changes a path this plan changes, or whose cards fix a target this card fixes, and that has no pull request yet, and any open pull request that may make the change, as `mayMake` says, make the run wait silently, its deadline clock stopped, and check again every 30 minutes, the pull requests read afresh, until none is left, within the 3 days every overlap wait of the run shares, then go on. An overlapping run that opened its pull request holds nothing, since the check before the first review round compares its lines with it. A replay is never held.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The planned state, with the open pull requests read afresh after a wait.
  * @returns The jump on to the checkout, to the wait, or to the end as covered.
  */
 export async function planOverlap(
@@ -64,10 +117,9 @@ export async function planOverlap(
   context: LocalContext,
   state: z.infer<typeof Planned>,
 ): Promise<Result<PlanNext, CallFailure>> {
-  const { overlapSince, ...rest } = state;
   const replay = await ports.replay(context);
   if (!replay.ok) return replay;
-  if (replay.value) return ok(new Jump('slot', rest));
+  if (replay.value) return ok(new Jump('slot', state));
   const overlapping = (await ports.others(context)).filter((other) => overlaps(state, other));
   const covering = overlapping.find((other) => covers(state, other));
   if (covering !== undefined) {
@@ -79,9 +131,35 @@ export async function planOverlap(
     const text = coveredText({ ...named, ...(pull === undefined ? {} : { pull: pull.url }) });
     return ok(await halted(ports, context, state, text, found));
   }
-  const since = overlapSince ?? ports.now().toISOString();
+  const held =
+    overlapping.some((other) => other.pull === undefined) ||
+    pendingPulls(ports, context, state).length > 0;
+  const since = state.overlapSince ?? ports.now().toISOString();
   const waits = ports.now().getTime() - Date.parse(since) < overlapWaitSeconds * 1000;
-  if (!overlapping.some((other) => other.pull === undefined) || !waits)
-    return ok(new Jump('slot', rest));
-  return ok(new Jump('plan-overlap-wait', { ...rest, overlapSince: since }));
+  if (!held || !waits) return ok(new Jump('slot', state));
+  return ok(new Jump('plan-overlap-wait', { ...state, overlapSince: since }));
+}
+
+/**
+ * After a wait before the checkout, reads afresh the open pull requests of the run's own repository, as triage read them, and keeps them in place of those triage read there, so `plan-overlap` sees one merged or closed since; a run that never waited reads nothing, and a failure keeps the list as it was, noted on the run's log.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The planned state.
+ * @param signal Stops the calls.
+ * @returns The state with the open pull requests read afresh.
+ */
+export async function planOpen(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Planned>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Planned>, CallFailure>> {
+  if (state.overlapSince === undefined) return ok(state);
+  const lister = await listerOf(ports, context, state, signal);
+  if (!lister.ok || lister.value === undefined) return lister.ok ? ok(state) : lister;
+  const { repository } = state.project;
+  const read = await listed(ports, context, lister.value, repository, true);
+  if (read === undefined) return ok(state);
+  const others = state.open.filter((pull) => pull.repository !== repository);
+  return ok({ ...state, open: [...read.slice(0, ownLimit), ...others].slice(0, openLimit) });
 }
