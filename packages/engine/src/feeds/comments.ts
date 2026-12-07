@@ -191,7 +191,8 @@ export async function storeEdits(
   for (const item of edits) {
     const newer = speakers.filter((each) => Date.parse(item.version) > each.created_at.getTime());
     let outcome: 'skipped' | 'started' = 'skipped';
-    const picks = item.state === 'open' && item.assignedToEdgar === true;
+    const card = { tracker: feed.mount ?? feed.extension, id: item.upstreamId };
+    const picks = item.state === 'open' && (await filedEdgars(open, card, holderOf(item)));
     for (const speaker of picks ? newer : []) {
       const ended = await endedRun(open, speaker, item.upstreamId, { ...options, triggered });
       if (ended === undefined) continue;
@@ -748,6 +749,17 @@ async function joinRun(
     slot: 0,
   };
   return gather(page.reopenings, ended.id, reopening, kept, page.slot);
+}
+
+/**
+ * Tells who holds a filed card as the feeder read it with the card's text: Edgar's own account, the person it is assigned to, or nobody.
+ * @param item The card as the feeder read it.
+ * @returns Who holds it.
+ */
+function holderOf(item: StoredItem): Assignee {
+  if (item.assignedToEdgar === true) return { kind: 'edgar' };
+  if (item.assigneeEmail === undefined) return { kind: 'nobody' };
+  return { kind: 'person', person: { name: item.assigneeEmail, email: item.assigneeEmail } };
 }
 
 /**

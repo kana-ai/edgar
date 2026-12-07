@@ -2165,11 +2165,28 @@ describe('a comment on a card Edgar filed for a run', () => {
       const project = await oneFeed();
       await record('edit-p');
       await cardRun(project, 'edit-p', 'failed');
-      const held = { ...filedCard('edit-p', 120, editedText), assignedToEdgar: false };
+      const held = {
+        ...filedCard('edit-p', 120, editedText),
+        assignedToEdgar: false,
+        assigneeEmail: 'someone@example.com',
+      };
       expect(await poll(project, [], workflows, [filedCard('edit-p', 60)])).toBe(0);
       expect(await poll(project, [], workflows, [held])).toBe(0);
       expect(await edited(project)).toEqual([]);
       expect(await kept('edit-p')).toMatchObject(editedText);
+    });
+
+    test('starts one retry when the person a failed run handed the card to edits it', async () => {
+      const project = await oneFeed();
+      await record('edit-h');
+      const ended = await cardRun(project, 'edit-h', 'failed');
+      await handed('edit-h', ended, 'person:lead@example.com');
+      const withLead = { assignedToEdgar: false, assigneeEmail: 'Lead@example.com' };
+      const first = { ...filedCard('edit-h', 60), ...withLead };
+      const edit = { ...filedCard('edit-h', 120, editedText), ...withLead };
+      expect(await poll(project, [], workflows, [first])).toBe(0);
+      expect(await poll(project, [], workflows, [edit])).toBe(1);
+      expect(await edited(project)).toMatchObject([{ retry_of: ended }]);
     });
 
     test('starts nothing after a run that succeeded', async () => {
