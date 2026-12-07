@@ -97,6 +97,21 @@ async function fetchedZips(
   return failed ? err('it exited 1: 410 Gone') : ok('');
 }
 
+/**
+ * Answers git for fake mirrors: a mirror listed with a text has that go.mod on HEAD, one listed with null is cloned with no go.mod, and any other is not cloned.
+ * @param texts The go.mod of each mirror, by its `--git-dir=` argument.
+ * @returns The read effect.
+ */
+function gitRead(texts: Readonly<Record<string, string | null>>): ToolchainContext['read'] {
+  return (argv) => {
+    const text = texts[argv[1] ?? ''];
+    if (text === undefined) return Promise.resolve(err('it exited 128: not a git repository'));
+    if (argv[2] === 'ls-tree')
+      return Promise.resolve(ok(text === null ? '' : '100644 blob 0a1b\tgo.mod\n'));
+    return Promise.resolve(text === null ? err('it exited 128') : ok(text));
+  };
+}
+
 /** The module path each mirror's own go.mod declares, by mirror folder; a mirror not here has no readable go.mod. */
 const declaredModules = new Map([
   [join(root, 'mirrors', 'octo', 'go-lancedb.git'), 'github.com/acme/go-lancedb'],
@@ -118,7 +133,10 @@ function hostWith(unfetched: readonly string[] = []) {
     const [, , folder = '', verb = '', spec = ''] = argv;
     if (argv[0] === 'git') {
       const declared = declaredModules.get(argv[1]?.replace('--git-dir=', '') ?? '');
-      return declared === undefined ? err('it exited 128') : ok(`module ${declared}\n\ngo 1.24\n`);
+      return gitRead(declared === undefined ? {} : { [argv[1] ?? '']: `module ${declared}\n` })(
+        argv,
+        environment,
+      );
     }
     if (verb === 'mod' && spec === 'graph') return ok('');
     calls.push(`${verb} ${verb === 'mod' ? folder : spec}`);
@@ -591,15 +609,15 @@ describe('mirroredModules', () => {
 describe('declaredMirrors', () => {
   test("reads the module path each mirror's go.mod declares on its default branch, and none from a mirror it cannot read or a line that is not a module path", async () => {
     const asked: string[] = [];
-    const read: ToolchainContext['read'] = (argv) => {
+    const git = gitRead({
+      '--git-dir=/m/quote.git': 'module "github.com/acme/quote" // old owner\n',
+      '--git-dir=/m/bad.git': 'module x,*,y/web\n',
+      '--git-dir=/m/host.git': 'module github.com\n',
+      '--git-dir=/m/web.git': null,
+    });
+    const read: ToolchainContext['read'] = (argv, environment) => {
       asked.push(argv.join(' '));
-      const texts: Readonly<Record<string, string>> = {
-        '--git-dir=/m/quote.git': 'module "github.com/acme/quote" // old owner\n',
-        '--git-dir=/m/bad.git': 'module x,*,y/web\n',
-        '--git-dir=/m/host.git': 'module github.com\n',
-      };
-      const text = texts[argv[1] ?? ''];
-      return Promise.resolve(text === undefined ? err('it exited 128') : ok(text));
+      return git(argv, environment);
     };
     const mirror = (name: string) => ({
       name: `octo/${name}`,
@@ -614,7 +632,7 @@ describe('declaredMirrors', () => {
     };
     expect(
       await declaredMirrors(
-        [mirror('quote'), mirror('bad'), mirror('host'), mirror('gone')],
+        [mirror('quote'), mirror('bad'), mirror('host'), mirror('web'), mirror('gone')],
         read,
         logger,
       ),
@@ -622,9 +640,13 @@ describe('declaredMirrors', () => {
       { ...mirror('quote'), module: 'github.com/acme/quote' },
       mirror('bad'),
       mirror('host'),
-      mirror('gone'),
+      mirror('web'),
+      { ...mirror('gone'), unread: true },
     ]);
-    expect(asked[0]).toBe('git --git-dir=/m/quote.git show HEAD:go.mod');
+    expect(asked.slice(0, 2)).toEqual([
+      'git --git-dir=/m/quote.git ls-tree --name-only HEAD go.mod',
+      'git --git-dir=/m/quote.git show HEAD:go.mod',
+    ]);
     expect(logged).toEqual([]);
   });
 
@@ -648,13 +670,17 @@ describe('declaredMirrors', () => {
 });
 
 describe('freshMirrors', () => {
-  test('reads the mirrors again after 30 seconds while one has no module path yet, and after 10 minutes once all have one', async () => {
+  /**
+   * Counts the reads of one mirror over a fake clock.
+   * @param texts What git finds for the mirror, as gitRead takes it.
+   * @returns The read count, and an ask at a given time that answers the mirror's module path.
+   */
+  const watched = (texts: () => Readonly<Record<string, string | null>>) => {
     let clock = 0;
-    let reads = 0;
-    let cloned = false;
-    const read: ToolchainContext['read'] = () => {
-      reads += 1;
-      return Promise.resolve(cloned ? ok('module github.com/acme/quote\n') : err('it exited 128'));
+    const seen = { reads: 0 };
+    const read: ToolchainContext['read'] = (argv, environment) => {
+      if (argv[2] === 'ls-tree') seen.reads += 1;
+      return gitRead(texts())(argv, environment);
     };
     const mirrors = freshMirrors(
       [{ name: 'octo/quote', path: '/m/quote.git', url: 'https://github.com/octo/quote' }],
@@ -664,14 +690,31 @@ describe('freshMirrors', () => {
       clock = time;
       return (await mirrors())[0]?.module;
     };
+    return { seen, at };
+  };
+
+  test('reads a mirror not cloned yet again after 30 seconds', async () => {
+    let cloned = false;
+    const { seen, at } = watched(() =>
+      cloned ? { '--git-dir=/m/quote.git': 'module github.com/acme/quote\n' } : {},
+    );
     expect(await at(0)).toBeUndefined();
     expect(await at(29_000)).toBeUndefined();
     cloned = true;
     expect(await at(31_000)).toBe('github.com/acme/quote');
     expect(await at(500_000)).toBe('github.com/acme/quote');
-    expect(reads).toBe(2);
+    expect(seen.reads).toBe(2);
     await at(700_000);
-    expect(reads).toBe(3);
+    expect(seen.reads).toBe(3);
+  });
+
+  test('keeps a cloned mirror with no go.mod for 10 minutes, as a definite answer', async () => {
+    const { seen, at } = watched(() => ({ '--git-dir=/m/quote.git': null }));
+    expect(await at(0)).toBeUndefined();
+    expect(await at(500_000)).toBeUndefined();
+    expect(seen.reads).toBe(1);
+    await at(700_000);
+    expect(seen.reads).toBe(2);
   });
 });
 

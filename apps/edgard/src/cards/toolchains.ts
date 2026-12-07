@@ -113,12 +113,14 @@ export function hostGoEnvironment(
   };
 }
 
-/** A repository the workspace mirrors on the host: its name, such as octo/web, its bare mirror, where the mirror is fetched from, and the module path its go.mod declares, when it was read. */
+/** A repository the workspace mirrors on the host: its name, such as octo/web, its bare mirror, where the mirror is fetched from, the module path its go.mod declares, when it was read, and whether that read failed. */
 export interface Mirror {
   readonly name: string;
   readonly path: string;
   readonly url: string;
   readonly module?: string;
+  /** Its go.mod could not be read, since it is not cloned yet or git failed, unlike a clone whose HEAD has no go.mod. */
+  readonly unread?: true;
 }
 
 /** A required module the workspace's own mirror stands in for. */
@@ -179,6 +181,25 @@ export function mirroredModules(
 }
 
 /**
+ * Reads the module path one mirror's go.mod declares on its default branch: git lists the go.mod of HEAD first, so a clone with none is told apart from a mirror git cannot read.
+ * @param mirror The mirror.
+ * @param read Runs a host command.
+ * @returns The mirror with its module path, with none, or marked unread.
+ */
+async function declaredMirror(mirror: Mirror, read: ToolchainContext['read']): Promise<Mirror> {
+  const git = (...args: string[]) =>
+    read(['git', `--git-dir=${mirror.path}`, ...args], { PATH: '/usr/bin:/bin' });
+  const listed = await git('ls-tree', '--name-only', 'HEAD', 'go.mod');
+  if (!listed.ok) return { ...mirror, unread: true };
+  if (listed.value.trim() === '') return mirror;
+  const text = await git('show', 'HEAD:go.mod');
+  if (!text.ok) return { ...mirror, unread: true };
+  const module = /^module\s+"?([^"\s]+)"?\s*(\/\/.*)?$/m.exec(text.value)?.[1];
+  const valid = module !== undefined && modulePath.test(module) && module.includes('/');
+  return valid ? { ...mirror, module } : mirror;
+}
+
+/**
  * Reads the module path each mirror's go.mod declares on its default branch; a mirror not cloned yet, with no go.mod, or whose module line is not a Go module path with at least one path element keeps none. Two mirrors that declare the same path are logged, since that path then comes from neither.
  * @param mirrors The workspace's mirrors.
  * @param read Runs a host command.
@@ -191,15 +212,7 @@ export async function declaredMirrors(
   logger: Logger,
 ): Promise<readonly Mirror[]> {
   const declared: Mirror[] = [];
-  for (const mirror of mirrors) {
-    const text = await read(['git', `--git-dir=${mirror.path}`, 'show', 'HEAD:go.mod'], {
-      PATH: '/usr/bin:/bin',
-    });
-    const line = text.ok ? /^module\s+"?([^"\s]+)"?\s*(\/\/.*)?$/m.exec(text.value) : null;
-    const module = line?.[1];
-    const valid = module !== undefined && modulePath.test(module) && module.includes('/');
-    declared.push(valid ? { ...mirror, module } : mirror);
-  }
+  for (const mirror of mirrors) declared.push(await declaredMirror(mirror, read));
   const modules = declared.flatMap(({ module }) => (module === undefined ? [] : [module]));
   for (const module of new Set(modules.filter((path, index) => modules.indexOf(path) !== index)))
     logger.log('warn', 'workspace mirrors declare the same go module', {
@@ -213,7 +226,7 @@ export async function declaredMirrors(
 }
 
 /**
- * Keeps the module paths the mirrors declare for the Go module server, so it does not run git on every request: read again after ten minutes, or after 30 seconds while a mirror has none, as before its first clone.
+ * Keeps the module paths the mirrors declare for the Go module server, so it does not run git on every request: read again after ten minutes, or after 30 seconds while git cannot read a mirror, as before its first clone; a clone with no go.mod is a definite answer.
  * @param mirrors The workspace mirrors.
  * @param host Runs a host command, logs, and tells the time.
  * @returns The mirrors with their module paths, as last read.
@@ -232,7 +245,7 @@ export function freshMirrors(
     const age = incomplete ? 30_000 : 600_000;
     if (last === undefined || host.now() - last.at > age) {
       const read = declaredMirrors(mirrors, host.read, host.logger).then((found) => {
-        incomplete = found.some(({ module }) => module === undefined);
+        incomplete = found.some(({ unread }) => unread === true);
         return found;
       });
       last = { at: host.now(), mirrors: read };
