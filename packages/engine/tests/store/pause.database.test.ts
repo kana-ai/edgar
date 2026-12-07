@@ -1,7 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { memberId, ok, type MemberId } from '@edgar/core';
 import { transaction } from '@edgar/database';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import {
   allowCard,
@@ -57,9 +57,11 @@ async function member(name: string): Promise<MemberId> {
  */
 async function lockWaiter(): Promise<void> {
   for (let attempt = 0; attempt < 500; attempt += 1) {
-    const waiting = await sql<{ n: number }>`
-      SELECT count(*)::int AS n FROM pg_stat_activity
-      WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(database());
+    const waiting = await asOwner(database(), (open) =>
+      sql<{ n: number }>`
+        SELECT count(*)::int AS n FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`.execute(open),
+    );
     if ((waiting.rows[0]?.n ?? 0) > 0) return;
     await Bun.sleep(10);
   }
@@ -68,7 +70,7 @@ async function lockWaiter(): Promise<void> {
 
 describe('pauses', () => {
   test('queues no notice for people on a pause or its resume, which the audit records', async () => {
-    await database().deleteFrom('outbox').execute();
+    await asOwner(database(), (open) => open.deleteFrom('outbox').execute());
     await transaction(database(), (open) => pauseWork(open, null, 'Draining for a deploy'));
     await transaction(database(), (open) => pauseWork(open, null, 'Again'));
     await transaction(database(), (open) => resumeWork(open, null));

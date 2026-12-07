@@ -6,7 +6,7 @@ import { transaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { notifyWake, openWaker, wakeDue } from '../../src/scheduler/wake';
 import { release, runningRun, seedCardThread, seedStep, toldOf } from '../seed';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 
 const fresh: { current?: FreshDatabase } = {};
 
@@ -153,8 +153,8 @@ describe('openWaker', () => {
     const opened = await openWaker(fresh.current?.url ?? fail(), 60_000);
     const waker = opened.ok ? opened.value : fail();
     const before = await listeners();
-    await sql`SELECT pg_terminate_backend(pid) FROM unnest(${before}::int[]) AS pid`.execute(
-      database(),
+    await asOwner(database(), (open) =>
+      sql`SELECT pg_terminate_backend(pid) FROM unnest(${before}::int[]) AS pid`.execute(open),
     );
     const deadline = Date.now() + 5_000;
     const after = { pids: await listeners() };
@@ -180,9 +180,11 @@ describe('openWaker', () => {
  * @returns Their process ids.
  */
 async function listeners(): Promise<number[]> {
-  const rows = await sql<{ pid: number }>`
-    SELECT pid FROM pg_stat_activity
-    WHERE datname = current_database() AND query = 'LISTEN edgar_wake'`.execute(database());
+  const rows = await asOwner(database(), (open) =>
+    sql<{ pid: number }>`
+      SELECT pid FROM pg_stat_activity
+      WHERE datname = current_database() AND query = 'LISTEN edgar_wake'`.execute(open),
+  );
   return rows.rows.map((row) => row.pid);
 }
 

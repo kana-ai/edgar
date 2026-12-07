@@ -19,7 +19,7 @@ import {
   transaction,
   type Database,
 } from '@edgar/database';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import {
   builtInDelivery,
   builtInOwedTarget,
@@ -549,7 +549,9 @@ describe('deliveryOf', () => {
       .select(['subscriber', 'payload'])
       .where('dedupe_key', '=', 'routed-1')
       .execute();
-    await current().database.deleteFrom('outbox').where('dedupe_key', '=', 'routed-1').execute();
+    await asOwner(current().database, (open) =>
+      open.deleteFrom('outbox').where('dedupe_key', '=', 'routed-1').execute(),
+    );
     const copy = { ...messageTo(extraNotifierSubscriber('mail')), payload };
     expect(await deliver(copy, signal)).toEqual(ok({ thread: 'mail' }));
     const gone = { ...messageTo(extraNotifierSubscriber('gone')), payload };
@@ -600,7 +602,7 @@ describe('deliveryOf', () => {
     const copy = { ...messageTo(extraNotifierSubscriber('mail')), payload: problem };
     expect(await deliver(copy, signal)).toEqual(ok({ thread: 'mail' }));
     expect(posted).toEqual(['chat', 'mail']);
-    await current().database.deleteFrom('outbox').execute();
+    await asOwner(current().database, (open) => open.deleteFrom('outbox').execute());
   });
 
   test('skips a notice when no notifier is mounted, and refuses a subscriber nobody serves', async () => {

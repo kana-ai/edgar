@@ -12,7 +12,7 @@ import {
   type RunId,
 } from '@edgar/core';
 import { jsonb, transaction, type JsonValue } from '@edgar/database';
-import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
+import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { settleKept, takeHeld } from '../../src/feeds/comments';
 import { claimWriter, releaseWriter } from '../../src/feeds/revisions';
@@ -870,16 +870,20 @@ describe('comments', () => {
     const settles = await readyRun(project, 'running', 'card:second');
     await poll(project, [comment('fine', { body: untrusted('@edgar and this one?') })]);
     await moveTo(settles, 'failed');
-    await sql`CREATE FUNCTION refuse_boom() RETURNS trigger LANGUAGE plpgsql AS $$
+    await asOwner(database(), async (open) => {
+      await sql`CREATE FUNCTION refuse_boom() RETURNS trigger LANGUAGE plpgsql AS $$
       BEGIN IF NEW.trigger_key = 'answer:boom' THEN RAISE EXCEPTION 'refused'; END IF; RETURN NEW; END $$`.execute(
-      database(),
-    );
-    await sql`CREATE TRIGGER refuse_boom BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_boom()`.execute(
-      database(),
-    );
+        open,
+      );
+      await sql`CREATE TRIGGER refuse_boom BEFORE INSERT ON runs FOR EACH ROW EXECUTE FUNCTION refuse_boom()`.execute(
+        open,
+      );
+    });
     const settled = await settleKept(database(), options([]));
-    await sql`DROP TRIGGER refuse_boom ON runs`.execute(database());
-    await sql`DROP FUNCTION refuse_boom()`.execute(database());
+    await asOwner(database(), async (open) => {
+      await sql`DROP TRIGGER refuse_boom ON runs`.execute(open);
+      await sql`DROP FUNCTION refuse_boom()`.execute(open);
+    });
     expect(settled.ok && settled.value.started).toBe(1);
     expect(settled.ok && settled.value.failures).toMatchObject([{ runId: failing, stage: 'kept' }]);
     expect(await keptStates(failing)).toEqual([{ dedupe_key: 'boom', status: 'kept' }]);
