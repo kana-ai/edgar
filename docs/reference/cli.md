@@ -878,21 +878,23 @@ On the local socket, the request comes from the local service account, not a per
 
 These routes serve the web console. They have no `edgar` command; call them over HTTP. `GET /v1/doctor` is also the `doctor` tool on `/mcp`.
 
-| Route                                     | Role     | What it does                                                                                                      |
-| ----------------------------------------- | -------- | ----------------------------------------------------------------------------------------------------------------- |
-| `GET /v1/runs/:runId/steps/:stepId`       | viewer   | One step of a run, with its latest model requests and its estimated cost.                                         |
-| `GET /v1/runs/:runId/screenshots`         | viewer   | The images a run kept as evidence, such as screenshots of its dev stack.                                          |
-| `GET /v1/doctor`                          | viewer   | The doctor's checks on the running workspace.                                                                     |
-| `GET /v1/chat/threads`                    | viewer   | A page of your chat threads, newest activity first.                                                               |
-| `GET /v1/chat/threads/:threadId/messages` | viewer   | The messages of one chat thread.                                                                                  |
-| `POST /v1/chat/messages`                  | operator | Sends a chat message.                                                                                             |
-| `GET /v1/tokens`                          | viewer   | Your own personal access tokens, newest first, never their text.                                                  |
-| `POST /v1/tokens`                         | viewer   | Makes a personal access token for `/mcp` and answers its text once. See [Claude Code over MCP](../guides/mcp.md). |
-| `POST /v1/tokens/:tokenId/revocations`    | viewer   | Revokes one of your own personal access tokens.                                                                   |
-| `GET /v1/audit`                           | admin    | A page of the audit log, newest first: who did what, and when.                                                    |
-| `GET /v1/feeders/:mountId`                | admin    | One feeder mount and the projects it feeds.                                                                       |
-| `GET /v1/feeders/:mountId/items`          | admin    | A page of the items one feeder mount brought in.                                                                  |
-| `GET /v1/errors`                          | admin    | A page of the kinds of error the log feeders brought in.                                                          |
+| Route                                     | Role     | What it does                                                                                                                                               |
+| ----------------------------------------- | -------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /v1/runs/:runId/steps/:stepId`       | viewer   | One step of a run, with its latest model requests and its estimated cost.                                                                                  |
+| `GET /v1/runs/:runId/screenshots`         | viewer   | The images a run kept as evidence, such as screenshots of its dev stack.                                                                                   |
+| `GET /v1/doctor`                          | viewer   | The doctor's checks on the running workspace.                                                                                                              |
+| `GET /v1/chat/threads`                    | viewer   | A page of your chat threads, newest activity first.                                                                                                        |
+| `GET /v1/chat/threads/:threadId/messages` | viewer   | The messages of one chat thread.                                                                                                                           |
+| `POST /v1/chat/messages`                  | operator | Sends a chat message.                                                                                                                                      |
+| `GET /v1/tokens`                          | viewer   | Your own personal access tokens, newest first, never their text.                                                                                           |
+| `POST /v1/tokens`                         | viewer   | Makes a personal access token for `/mcp` and answers its text once. See [Connect an MCP client](../guides/mcp.md).                                         |
+| `POST /v1/tokens/:tokenId/revocations`    | viewer   | Revokes one of your own personal access tokens.                                                                                                            |
+| `GET /v1/connections/requests`            | viewer   | Checks an MCP client's OAuth sign-in request for the consent page: the app's name and where it returns you. See [Connect an MCP client](../guides/mcp.md). |
+| `POST /v1/connections`                    | viewer   | Allows an MCP client to connect as you, and answers the address that returns it a one-time code.                                                           |
+| `GET /v1/audit`                           | admin    | A page of the audit log, newest first: who did what, and when.                                                                                             |
+| `GET /v1/feeders/:mountId`                | admin    | One feeder mount and the projects it feeds.                                                                                                                |
+| `GET /v1/feeders/:mountId/items`          | admin    | A page of the items one feeder mount brought in.                                                                                                           |
+| `GET /v1/errors`                          | admin    | A page of the kinds of error the log feeders brought in.                                                                                                   |
 
 ### Member credentials
 

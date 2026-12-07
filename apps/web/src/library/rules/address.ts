@@ -1,4 +1,4 @@
-import { ErrorsQuery, RunsQuery } from '@edgar/contracts';
+import { ErrorsQuery, RunsQuery, routes, type InputOf } from '@edgar/contracts';
 import type { FilterKey, HomeFilter, HomeMore, RunsTab } from '@edgar/ui/screens';
 import type { z } from 'zod';
 import { stageKeys, tabOf, windowKeys, type RunStage, type RunWindow } from './runs';
@@ -307,4 +307,34 @@ export function screenTitleOf(screenId: string): string {
   if (!/^[a-z][a-z0-9-]{0,62}$/.test(screenId)) return 'Edgar';
   const words = screenId.replaceAll('-', ' ');
   return `${words.charAt(0).toUpperCase()}${words.slice(1)}`;
+}
+
+/** The OAuth parameters of an MCP client's sign-in request, by the names the connection routes use. */
+const connectionFields = {
+  client_id: 'clientId',
+  redirect_uri: 'redirectUri',
+  response_type: 'responseType',
+  code_challenge: 'codeChallenge',
+  code_challenge_method: 'codeChallengeMethod',
+  state: 'state',
+} as const;
+
+/**
+ * Reads an MCP client's sign-in request from the consent page's address: each OAuth parameter it names, given once, under the route's names; any other parameter is left out.
+ * @param query The address's query.
+ * @returns The request, or undefined when a parameter is missing, repeated or not one EDGAR takes, such as a challenge that is not S256.
+ */
+export function connectionRequestOf(
+  query: Readonly<Record<string, string | readonly string[] | undefined>>,
+): InputOf<'connectionsCheck'> | undefined {
+  const entries = Object.entries(connectionFields);
+  if (entries.some(([name]) => Array.isArray(query[name]))) return undefined;
+  const raw = Object.fromEntries(
+    entries.flatMap(([name, key]) => {
+      const value = query[name];
+      return typeof value === 'string' ? [[key, value]] : [];
+    }),
+  );
+  const parsed = routes.connectionsCheck.input.safeParse(raw);
+  return parsed.success ? parsed.data : undefined;
 }

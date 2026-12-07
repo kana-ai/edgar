@@ -94,3 +94,17 @@ export async function revokeToken(tokenId: string): Promise<Outcome<OutputOf<'to
   if (outcome.ok) revalidatePath('/settings');
   return outcome;
 }
+
+/**
+ * Lets an MCP client connect to /mcp as you, then refreshes Settings, where it shows by its name; EDGAR keeps a one-time code and answers the address that returns it to the app.
+ * @param connection The app's request, as the consent page checked it, and what its tokens may do.
+ * @returns The address to send the browser to, or the server's refusal.
+ */
+export async function allowConnection(
+  connection: InputOf<'connectionsAllow'>,
+): Promise<Outcome<OutputOf<'connectionsAllow'>>> {
+  const client = await requestClient();
+  const outcome = await client.call('connectionsAllow', connection);
+  if (outcome.ok) revalidatePath('/settings');
+  return outcome;
+}

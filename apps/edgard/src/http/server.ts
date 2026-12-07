@@ -25,17 +25,18 @@ export interface ServerOptions {
   readonly api?: Endpoint;
   readonly mcp?: Endpoint;
   readonly pub?: Endpoint;
+  readonly oauth?: Endpoint;
   readonly fatal: (thrown: unknown) => void;
 }
 
 /**
- * Starts the HTTP server: `GET /health`, the API under `/v1/` and the tools on `/mcp` when given (`unavailable` when not), `GET /pub/<name>` with no sign-in when given, and a JSON 404 for anything else.
+ * Starts the HTTP server: `GET /health`, the API under `/v1/` and the tools on `/mcp` when given (`unavailable` when not), `GET /pub/<name>` with no sign-in when given, the OAuth metadata under `/.well-known/` and its endpoints under `/oauth/` when given, and a JSON 404 for anything else.
  * A request that throws is a bug: it answers a bare 500 and goes to `fatal`, which logs and exits, never a page with the stack.
  * @param options Where to listen, what to check and what to serve.
  * @returns The running server.
  */
 export function startServer(options: ServerOptions): ReturnType<typeof Bun.serve> {
-  const { api, mcp, pub } = options;
+  const { api, mcp, pub, oauth } = options;
   const missing = () => Response.json({ code: 'error_route_not_found' }, { status: 404 });
   const unserved = () =>
     respond(refusedAnswer('unavailable', 'This Edgar process does not serve this endpoint.'));
@@ -54,6 +55,10 @@ export function startServer(options: ServerOptions): ReturnType<typeof Bun.serve
         api === undefined ? unserved() : api(request, server.requestIP(request)?.address ?? ''),
       '/mcp': (request, server) =>
         mcp === undefined ? unserved() : mcp(request, server.requestIP(request)?.address ?? ''),
+      '/.well-known/*': (request, server) =>
+        oauth === undefined ? missing() : oauth(request, server.requestIP(request)?.address ?? ''),
+      '/oauth/*': (request, server) =>
+        oauth === undefined ? missing() : oauth(request, server.requestIP(request)?.address ?? ''),
       '/pub/*': {
         GET: (request, server) =>
           pub === undefined ? missing() : pub(request, server.requestIP(request)?.address ?? ''),

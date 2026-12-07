@@ -13,6 +13,7 @@ import {
   type StepsTable,
 } from '@edgar/database';
 import type { z } from 'zod';
+import type { AllowedCode, GrantStore } from '../../src/handlers/grants';
 import type { HandlerContext } from '../../src/http/pipeline';
 
 const anyone = memberId.parse('0195f0a0-0000-7000-8000-000000000001');
@@ -227,4 +228,72 @@ export function unreachableDatabase(): Database {
   const url = parseDatabaseURL('postgres://edgar:edgar@127.0.0.1:1/edgar', 'test URL');
   if (!url.ok) throw new Error('the unreachable test URL does not parse');
   return createDatabase({ ...defaultSessionLimits, url: url.value, poolSize: 1 });
+}
+
+/** A connection the memory store holds, by the hex SHA-256 of its tokens. */
+interface HeldConnection {
+  readonly memberId: string;
+  readonly clientId: string;
+  readonly access: 'read' | 'write';
+  accessHash: string;
+  refreshHash: string;
+  revoked: boolean;
+}
+
+/**
+ * Builds an OAuth store in memory, for tests that need no database: it keeps codes until they are taken once, and rotates a live connection's tokens by its refresh token.
+ * @returns The store, and the connections it holds.
+ */
+export function memoryGrantStore() {
+  const clients = new Map<string, { name: string; redirectUris: readonly string[] }>();
+  const codes = new Map<string, Omit<AllowedCode, 'clientName'>>();
+  const connections: HeldConnection[] = [];
+  const store: GrantStore = {
+    register: async (name, redirectUris) => {
+      const id = `0195f0a0-0000-7000-8000-${String(clients.size + 1).padStart(12, '0')}`;
+      clients.set(id, { name, redirectUris });
+      return ok(id);
+    },
+    client: async (id) => {
+      const found = clients.get(id);
+      return ok(found === undefined ? undefined : { id, ...found });
+    },
+    keep: async (hash, code) => {
+      codes.set(hash.toString('hex'), code);
+      return ok(undefined);
+    },
+    take: async (hash) => {
+      const code = codes.get(hash.toString('hex'));
+      codes.delete(hash.toString('hex'));
+      const name = clients.get(code?.clientId ?? '')?.name ?? '';
+      return ok(code === undefined ? undefined : { ...code, clientName: name });
+    },
+    connect: async (code, minted) => {
+      const { memberId: member, clientId, access } = code;
+      const accessHash = minted.accessHash.toString('hex');
+      const refreshHash = minted.refreshHash.toString('hex');
+      connections.push({
+        memberId: member,
+        clientId,
+        access,
+        accessHash,
+        refreshHash,
+        revoked: false,
+      });
+      return ok(undefined);
+    },
+    rotate: async (refreshHash, clientId, minted) => {
+      const held = connections.find(
+        (connection) =>
+          connection.refreshHash === refreshHash.toString('hex') &&
+          connection.clientId === clientId &&
+          !connection.revoked,
+      );
+      if (held === undefined) return ok(undefined);
+      held.accessHash = minted.accessHash.toString('hex');
+      held.refreshHash = minted.refreshHash.toString('hex');
+      return ok(held.access);
+    },
+  };
+  return { store, connections };
 }

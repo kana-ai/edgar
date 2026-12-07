@@ -160,9 +160,31 @@ export interface AccessTokensTable {
   readonly created_at: Generated<Date>;
   readonly last_used_at: Date | null;
   readonly revoked_at: Date | null;
+  readonly client_id: string | null;
+  readonly refresh_hash: Buffer | null;
+  readonly expires_at: Date | null;
 }
 
-/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047, the member grants of 0048, the invitations of 0049, the shares of 0054, the access tokens of 0063, the allowed card of 0064 and the allowed card families of 0068. */
+/** The `oauth_clients` table: each app that registered itself to connect to `/mcp` with OAuth, by its name and the addresses it may be sent back to. */
+export interface OauthClientsTable {
+  readonly id: Generated<string>;
+  readonly name: string;
+  readonly redirect_uris: string[];
+  readonly created_at: Generated<Date>;
+}
+
+/** The `oauth_codes` table: each code a member allowed an app, by its SHA-256, until it is exchanged or expires. */
+export interface OauthCodesTable {
+  readonly hash: Buffer;
+  readonly client_id: string;
+  readonly member_id: string;
+  readonly redirect_uri: string;
+  readonly challenge: string;
+  readonly access: 'read' | 'write';
+  readonly expires_at: Date;
+}
+
+/** The tables of migration 0003, the pauses of 0026, the mounts' state of 0034, the claim holds of 0038, the schedules of 0041, the people's notification choices of 0046, the audit log of 0047, the member grants of 0048, the invitations of 0049, the shares of 0054, the access tokens of 0063, the allowed card of 0064, the allowed card families of 0068 and the OAuth apps and codes of 0074. */
 export interface WorkspaceTables {
   readonly projects: ProjectsTable;
   readonly members: MembersTable;
@@ -179,4 +201,6 @@ export interface WorkspaceTables {
   readonly audit_log: AuditLogTable;
   readonly shares: SharesTable;
   readonly access_tokens: AccessTokensTable;
+  readonly oauth_clients: OauthClientsTable;
+  readonly oauth_codes: OauthCodesTable;
 }
