@@ -9,6 +9,7 @@ import {
   type EvidenceRequest,
   type Problem,
   type ProviderError,
+  type PullRequest,
   upstreamId,
 } from '@edgar/core';
 import {
@@ -7645,5 +7646,148 @@ describe('cardToPr dependency versions', () => {
     expect(state.registryCalls).toContain(avAddress);
     expect(state.prompts.some((prompt) => prompt.includes(failing.tail))).toBe(true);
     expect(state.log.slice(fixes[1])).toContain('forge:commit');
+  });
+});
+
+describe('a retry takes over the open pull request of an ended run of its card', () => {
+  /** The earlier run's pull request. */
+  const earlierUrl = 'https://example.com/octo/example/pull/41';
+
+  /** The head the earlier run left its branch at. */
+  const earlierHead = 'e'.repeat(40);
+
+  /**
+   * The earlier run's pull request as the forge reads it.
+   * @param fields Its fields, when they differ.
+   * @returns The pull request.
+   */
+  function earlierPull(fields: Partial<PullRequest> = {}): PullRequest {
+    return {
+      number: 41,
+      url: earlierUrl,
+      head: 'edgar/earlier-run',
+      headSha: earlierHead,
+      draft: true,
+      state: 'open',
+      ...fields,
+    };
+  }
+
+  /**
+   * A world whose card's earlier run, now ended, opened the given pull request.
+   * @param pull The pull request.
+   * @returns The world.
+   */
+  function retrying(pull: PullRequest): World {
+    const state = world();
+    state.family = [earlierUrl];
+    state.familyHeads.set(earlierUrl, earlierHead);
+    state.open = pull;
+    state.heads.set(pull.head, pull.headSha);
+    return state;
+  }
+
+  /**
+   * Builds card.to-pr over a world whose forge is changed for the test.
+   * @param state The world.
+   * @param change Changes the forge.
+   * @returns The workflow.
+   */
+  function withForge(state: World, change: (forge: Forge) => Forge): Workflow {
+    const faked = ports(state);
+    const github = faked.forges.get('github');
+    if (github === undefined) throw new Error('no forge');
+    const built = cardToPr({ ...faked, forges: new Map([['github', change(github)]]) });
+    if (!built.ok) throw new Error(built.error.code);
+    return built.value;
+  }
+
+  /**
+   * Says the run opened its own pull request from its own branch, as before takeovers.
+   * @param state The world after the run.
+   */
+  function openedItsOwn(state: World): void {
+    expect(state.log).toContain('forge:branch');
+    expect(state.commits[0]?.branch).toBe(`edgar/${run}`);
+    expect(state.commits[0]?.expectedHead).toBe(base);
+    expect(state.drafts).toHaveLength(1);
+  }
+
+  test('pushes the change onto its branch, fast-forward from its head, sets its description, and opens none', async () => {
+    const state = retrying(earlierPull());
+    const contents = new TextEncoder().encode('export const once = true;\n');
+    state.history = [
+      { message: 'Submit the form once', files: [{ path: 'src/button.ts', contents }] },
+      { message: 'Code review fixes (pass 1)', files: [{ path: 'src/button.ts', contents }] },
+    ];
+    const workflow = flow(state);
+    const driven = await drive(workflow, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('forge:branch');
+    expect(state.drafts).toHaveLength(0);
+    const [first] = state.commits;
+    expect(first?.branch).toBe('edgar/earlier-run');
+    expect(first?.expectedHead).toBe(earlierHead);
+    expect(first?.merge).toBe(base);
+    expect(first?.history).toBeUndefined();
+    const edit = state.edits.find(
+      (entry) => entry.operationId === operationId(`${run}:takeover`, 0),
+    );
+    expect(edit?.pull).toBe(41);
+    const step = workflow.steps.find((entry) => entry.name === 'commit');
+    if (step?.kind !== 'remote' || step.delivery !== 'lookup') throw new Error('no lookup');
+    const key = callKey.parse('d'.repeat(64));
+    const signal = new AbortController().signal;
+    state.heads.set('edgar/earlier-run', earlierHead);
+    expect(await step.lookup({ runId: run, step: 'commit' }, key, signal)).toEqual(ok('absent'));
+  });
+
+  test('a card that came back takes over the pull request of its earlier run too', async () => {
+    const state = retrying(earlierPull());
+    const recurrence = { ...team, recurrenceOf: '01900000-0000-7000-8000-000000000009' };
+    const driven = await drive(flow(state), state, recurrence);
+    expect(driven.failure).toBeUndefined();
+    expect(state.commits[0]?.branch).toBe('edgar/earlier-run');
+    expect(state.drafts).toHaveLength(0);
+  });
+
+  test('leaves a pull request a live run of the card still holds', async () => {
+    const state = retrying(earlierPull());
+    state.liveFamily.add(earlierUrl);
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    openedItsOwn(state);
+  });
+
+  test("opens its own when a person pushed to the earlier pull request after Edgar's last push, or Edgar's last push is not known", async () => {
+    const moved = retrying(earlierPull({ headSha: 'f'.repeat(40) }));
+    expect((await drive(flow(moved), moved, team)).failure).toBeUndefined();
+    openedItsOwn(moved);
+    const unknown = retrying(earlierPull());
+    unknown.familyHeads.clear();
+    expect((await drive(flow(unknown), unknown, team)).failure).toBeUndefined();
+    openedItsOwn(unknown);
+  });
+
+  test('leaves exactly as it is an earlier pull request marked ready, at the head Edgar last pushed, and opens its own', async () => {
+    const state = retrying(earlierPull({ draft: false }));
+    expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+    openedItsOwn(state);
+    expect(state.edits.filter((entry) => entry.pull === 41)).toEqual([]);
+    expect(state.log).not.toContain('forge:toDraft');
+  });
+
+  test('opens its own when the earlier pull request closed or merged', async () => {
+    for (const ended of ['closed', 'merged'] as const) {
+      const state = retrying(earlierPull({ state: ended }));
+      expect((await drive(flow(state), state, team)).failure).toBeUndefined();
+      openedItsOwn(state);
+    }
+  });
+
+  test('opens its own when the forge cannot set a pull request description', async () => {
+    const state = retrying(earlierPull());
+    const workflow = withForge(state, ({ editBody: _dropped, ...kept }) => kept);
+    expect((await drive(workflow, state, team)).failure).toBeUndefined();
+    openedItsOwn(state);
   });
 });

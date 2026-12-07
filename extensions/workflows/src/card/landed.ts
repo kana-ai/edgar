@@ -453,7 +453,12 @@ async function landedRead<S extends Checked>(
   const family = await ports.family(context);
   if (!family.ok) return family;
   const background = inBackground(signal);
-  const search = { state, own, family: new Set(family.value), signal: background };
+  const search = {
+    state,
+    own,
+    family: new Set(family.value.map((pull) => pull.url)),
+    signal: background,
+  };
   const checked = { ...state, pending: await pendingOf(ports, context, forge, search) };
   if (forge.closedPulls === undefined) return ok(checked);
   const { repository, defaultBranch } = state.project;

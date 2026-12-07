@@ -692,8 +692,13 @@ export const Vetted = Reviewed.extend({
   claimed: z.literal(true).exactOptional(),
 });
 
-/** After the run's branch was created at the base commit. */
-export const Branched = Vetted.extend({ branch: z.string().min(1) });
+/** After the run's branch was created at the base commit, or, for a retry that takes over an open pull request an ended run of its card opened, chosen as that pull request's head branch, with the pull request and the head the branch was at, which the run's first push starts from. */
+export const Branched = Vetted.extend({
+  branch: z.string().min(1),
+  takeover: z
+    .strictObject({ number: z.int().min(1), url: z.string().min(1), head: commitId })
+    .exactOptional(),
+});
 
 /** After the recorded paths were committed on the branch: its head, and the paths it changes against the checkout's commit, which a later push sends too, none for a state stored before they were kept. */
 export const Committed = Branched.extend({

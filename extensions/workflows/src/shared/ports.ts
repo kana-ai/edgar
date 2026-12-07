@@ -47,6 +47,14 @@ export interface TreeFacts {
   readonly hunks: readonly ChangedLines[];
 }
 
+/** A pull request a run of the card opened: its number, its link, whether every run of the card that holds it has ended, and the head Edgar last pushed to it, absent when no run stored one. */
+interface FamilyPull {
+  readonly number: number;
+  readonly url: string;
+  readonly ended: boolean;
+  readonly head?: string | undefined;
+}
+
 /** The change of another open run of the project that claimed its branch, or pushed one: its card's title, its card's key and link as the engine's `namedCard` names it, each when it may be shown, its pull request's address once it has one, and the lines its latest round changes. */
 export interface ClaimedChange {
   readonly title: string;
@@ -177,8 +185,8 @@ export interface CardPorts {
   readonly others: (context: LocalContext) => Promise<readonly OtherCard[]>;
   /** Takes the project's branch claim lock until the step's transaction ends, then lists the changes of the project's other open runs that claimed their branch or pushed one, whatever their start, never a replay's. */
   readonly claims: (context: LocalContext) => Promise<readonly ClaimedChange[]>;
-  /** Lists the links of the pull requests the runs of this run's card opened in its project, its retries and earlier runs included, so a change its own runs closed is never read as someone else's. */
-  readonly family: (context: StepContext) => Promise<Result<readonly string[], CallFailure>>;
+  /** Lists the pull requests the runs of this run's card opened in its project, its retries and earlier runs included, newest first, so a change its own runs closed is never read as someone else's and a retry can take over one whose runs all ended. */
+  readonly family: (context: StepContext) => Promise<Result<readonly FamilyPull[], CallFailure>>;
   /** Hears why another change could not be compared with the run's, such as a forge that could not be read or lines that could not be, so the run went on without counting it; it never stops the run. */
   readonly unchecked: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
   /** Hears a registry answer that said nothing of a package's releases, such as a CDN's refusal or a body that does not read, so the dependency check left the package unjudged; it never stops the run. */

@@ -1992,28 +1992,63 @@ describe('the others port', () => {
     );
   });
 
-  test("lists the pull requests the runs of the asking run's own card opened in its project, and no other card's", async () => {
+  test("lists the pull requests the runs of the asking run's own card opened in its project, newest first, each ended only once no live run holds it, with the head Edgar last pushed to it, and no other card's", async () => {
     const project = await seedProject(fresh.database, 'family');
     const elsewhere = await seedProject(fresh.database, 'family-elsewhere');
     const asking = await carded(project, 'f-own');
-    const earlier = await carded(project, 'f-own', { status: 'cancelled', minutes: 30 });
+    const earlier = await carded(project, 'f-own', { status: 'cancelled', minutes: 40 });
+    const recurrence = {
+      item: { url: 'https://tracker.example.com/f-own' },
+      recurrenceOf: earlier,
+    };
+    const cameBack = await carded(project, 'f-own', {
+      status: 'succeeded',
+      minutes: 30,
+      input: recurrence,
+    });
+    const live = await carded(project, 'f-own', { minutes: 20 });
     const other = await carded(project, 'f-other');
     const away = await carded(elsewhere, 'f-own');
-    for (const [run, number] of [
-      [earlier, 21],
-      [other, 22],
-      [away, 23],
+    const pushed = { live: 'd'.repeat(40), cameBack: 'c'.repeat(40) };
+    for (const [run, number, head] of [
+      [earlier, 21, undefined],
+      [other, 22, undefined],
+      [away, 23, undefined],
+      [cameBack, 24, undefined],
+      [live, 25, pushed.live],
+      [earlier, 26, undefined],
+      [live, 26, undefined],
+      [cameBack, 30, pushed.cameBack],
     ] as const) {
-      const step = await seedStep(fresh.database, run, { name: 'draft', seq: 0, stage: 6 });
-      const output = { pull: { number, url: `https://example.com/octo/web/pull/${number}` } };
+      const step = await seedStep(fresh.database, run, {
+        name: `draft-${number}`,
+        seq: number,
+        stage: 6,
+      });
+      const url = `https://example.com/octo/web/pull/${number}`;
+      const output = {
+        ...(number === 30 ? {} : { pull: { number, url } }),
+        ...(head === undefined ? {} : { head }),
+      };
       await fresh.database
         .updateTable('steps')
         .set({ output: jsonb(output) })
         .where('id', '=', step)
         .execute();
     }
+    const pull = (number: number, ended: boolean, head?: string) => ({
+      number,
+      url: `https://example.com/octo/web/pull/${number}`,
+      ended,
+      head,
+    });
     expect(await familyOf(fresh.database)({ runId: asking, step: 'landed' })).toEqual(
-      ok(['https://example.com/octo/web/pull/21']),
+      ok([
+        pull(25, false, pushed.live),
+        pull(26, false, pushed.live),
+        pull(24, true, pushed.cameBack),
+        pull(21, true),
+      ]),
     );
   });
 
