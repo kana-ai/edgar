@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import { createConnectionsAllow } from '../../src/handlers/grants';
+import { hashOf } from '../../src/handlers/tokens';
 import { createOauth } from '../../src/http/oauth';
 import { createLimiter } from '../../src/http/rate';
 import { contextOf, memoryGrantStore } from '../handlers/seed';
@@ -135,15 +135,6 @@ function exchangeOf(clientId: string, code: string): Record<string, string> {
   };
 }
 
-/**
- * Hashes a token as the store keeps it.
- * @param text The token.
- * @returns Its hex SHA-256.
- */
-function hexOf(text: string): string {
-  return createHash('sha256').update(text).digest('hex');
-}
-
 describe('the OAuth metadata', () => {
   test('names /mcp, this server as its authorization server, the console sign-in, and S256 public clients only', async () => {
     const { oauth } = setup();
@@ -233,8 +224,8 @@ describe('the code exchange', () => {
           memberId: '0195f0a0-0000-7000-8000-000000000001',
           clientId,
           access: 'write',
-          accessHash: hexOf(tokens.access_token),
-          refreshHash: hexOf(tokens.refresh_token),
+          accessHash: hashOf(tokens.access_token).toString('hex'),
+          refreshHash: hashOf(tokens.refresh_token).toString('hex'),
           revoked: false,
         },
       ],
@@ -332,7 +323,7 @@ describe('the refresh', () => {
     ]).toEqual([
       false,
       false,
-      [[hexOf(second.access_token), hexOf(second.refresh_token)]],
+      [[hashOf(second.access_token).toString('hex'), hashOf(second.refresh_token).toString('hex')]],
       'invalid_grant',
     ]);
   });
