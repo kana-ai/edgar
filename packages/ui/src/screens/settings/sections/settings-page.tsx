@@ -150,6 +150,7 @@ export const SettingsPageView = ({
             setDialog({ kind: 'revokeToken', tokenId });
           }}
           onRetry={props.onRetry}
+          onCopy={props.onCopy}
         />
       );
     case 'reminders':

@@ -1,14 +1,54 @@
 # Google Cloud Logging
 
-The `google-cloud-logging` extension reads the log entries of one Google Cloud project with a service account key. It fills two slots: `logs`, to read log entries as evidence, and a `feeder` that turns error storms into incidents, as work items.
+The `google-cloud-logging` extension reads the log entries of one Google Cloud project with a service account key. It fills two slots: `logs`, to read log entries as evidence, and a `feeder` that turns error storms into incidents, as work items. It also offers agents a read-only tool, `search`, that searches the project's logs for a text.
 
 ## What it does
 
 - An agent can read recent log entries of the project while it works on a task.
+- **Log search.** An agent can search the project's logs for a text within a time window of up to 7 days back, with the tool `search`. See [Log search for agents](#log-search-for-agents).
 - Serious entries become incidents. Entries of one kind collapse into one incident: fifteen alerts make one work item.
 - Each work item links to the project's logs in the Google Cloud console with an "Open in Cloud Logging" link.
 - An Admin sees every kind of error the log feeders brought in on the console's Errors page: how many times and in how many incidents it was seen, when first and last, and what EDGAR did about its newest incident. They can keep the page to one log feeder or project. The API is `GET /v1/errors`.
 - Log text is always untrusted. It is fenced before an agent sees it, so it never becomes an instruction.
+
+### Log search for agents
+
+Each mount offers the tool `search`, which an agent calls as `<mountId>__search`, such as `google-cloud-logging__search`. A session holds it when its `AGENT.md` lists that name under `tools`, its run's mode lists it in [`[modes]`](../reference/configuration.md#modes), and its runtime can offer extension tools. Claude Code and the Claude Agent SDK can; Codex cannot yet. `feeder_outside` may not list it. A session uses it to answer a question such as "what caused this error this morning?", since the log lines a session gets when it starts cover only the last few minutes.
+
+| Input          | Required | What it is                                                                              |
+| -------------- | -------- | --------------------------------------------------------------------------------------- |
+| `text`         | yes      | The text to find anywhere in an entry, 1 to 500 characters, with no control characters. |
+| `start`        | no       | The start of the window, an ISO time. Default: 24 hours before the end.                 |
+| `end`          | no       | The end of the window, an ISO time. Default: now.                                       |
+| `resourceType` | no       | Only entries of this resource type, such as `cloud_run_revision` or `k8s_container`.    |
+| `logName`      | no       | Only entries of this log, by its id, such as `run.googleapis.com/stderr` or `stdout`.   |
+| `limit`        | no       | The most entries to answer. Default 50, at most 200.                                    |
+
+- It searches only the mount's `projectId`, and adds the mount's `filter` to every search, so it sees no more than the mount reads.
+- The text is matched as one quoted string, with its quotes and backslashes escaped, so it can never add a filter of its own.
+- The window reaches at most 7 days back and never past now. A start further back, an end in the future, or a limit above 200 is moved into bounds, and the answer says so in its `notes`. A start that is not before the end answers `invalid`.
+- It answers entries newest first. Each has its time, its Google severity, its resource type, its service, its log id and at most 1000 characters of its text. The text is untrusted and fenced like every log line.
+- It reads at most 3 pages and keeps the answer under 24 KB. When it leaves entries out, `complete` is `false` and a note says why and how to narrow the search. An answer with no entries says that no entries is not proof nothing was logged.
+- When Google refuses the service account, it answers `unavailable`; when Google rate limits it, `rate_limited`; when Google refuses the search, `invalid`. None of these fails the session. Any other failure is returned with its code from [Errors](#errors).
+
+To let a team run search the logs, list the tool in its mode and in the agent that answers, such as:
+
+```toml
+[modes]
+feeder_team = [
+  "fs.edit",
+  "fs.read",
+  "fs.search",
+  "logs.read",
+  "memory.recall",
+  "shell",
+  "shell.readonly",
+  "shell.scratch",
+  "google-cloud-logging__search",
+]
+```
+
+and add `google-cloud-logging__search` under `tools` in that agent's `AGENT.md`.
 
 ## Before you start
 
@@ -163,4 +203,5 @@ Every code is in [Error codes](../reference/errors.md#google-cloud-logging-exten
 - **It worked, then stopped with `error_google_logging_unauthenticated`.** The key was revoked or the account disabled. Make a new key.
 - **Incidents stop late in the day.** The day's `dailyCap` was reached. Raise it, or fix the noisiest error first.
 - **Incidents start read-only runs.** Set `trust = "team"` on the feeder, as [above](#let-incidents-open-pull-requests).
+- **An agent says it cannot search the logs.** Check that its run's mode lists `google-cloud-logging__search` in `[modes]`, that its `AGENT.md` lists it under `tools`, and that its runtime can offer extension tools.
 - **Incidents carry no environment or commit.** Add the `commit-sha` label to your log entries or pods, and check that the resource has a namespace or a location.

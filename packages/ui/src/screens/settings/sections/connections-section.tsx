@@ -2,6 +2,7 @@ import { Button } from '#ui/button/index';
 import { StatePage } from '#ui/feedback/index';
 import { Add01Icon, Icon } from '#ui/icon/index';
 import { usePaged } from '#ui/navigation/index';
+import { CommandWell } from '#ui/screens/config-edit/index';
 import { Figure } from '#ui/screens/figures/index';
 import { type Editing, PageTitle, Row, Section } from '#ui/screens/settings/sections/settings-rows';
 import type { AccessToken, ConnectionsData } from '#ui/screens/settings/types';
@@ -58,33 +59,56 @@ const TokenList = ({
 };
 
 export type ConnectionsSectionProps = {
-  /** Your tokens; left out when they did not load. */
+  /** Your tokens and connected apps; left out when they did not load. */
   data: ConnectionsData | undefined;
   editing: Editing;
   onMake: () => void;
   onRevoke: (tokenId: string) => void;
   onRetry: () => void;
+  onCopy: (text: string) => void;
 };
 
-/** Your personal access tokens, for every member: each lets your own Claude Code call EDGAR's tools on /mcp as you, read only or with your roles. */
+/** The server address MCP clients connect to, and your personal access tokens and connected apps, for every member: each calls EDGAR's tools on /mcp as you, read only or with your roles. */
 export const ConnectionsSection = ({
   data,
   editing,
   onMake,
   onRevoke,
   onRetry,
+  onCopy,
 }: ConnectionsSectionProps) => {
   const tokens = data?.tokens;
   const some = tokens !== undefined && tokens.length > 0;
   return (
     <>
       <PageTitle title="Connections" editing={{ ...editing, readOnly: false }}>
-        Connect your own Claude Code to EDGAR’s tools with a personal access token. A token works
-        only on /mcp, as you, and never does more than your role allows.
+        Connect any MCP client to EDGAR’s tools with the server address alone: a client that
+        supports OAuth signs you in here and asks you to allow it. For a client without OAuth, make
+        a personal access token. Either works only on /mcp, as you, and never does more than your
+        role allows.
       </PageTitle>
+      {data === undefined ? null : (
+        <Section title="Server address">
+          {data.address === null ? (
+            <p className="m-0 text-body text-muted">
+              Use the address people reach EDGAR at, followed by /mcp.
+            </p>
+          ) : (
+            <CommandWell
+              heading="Server address"
+              lines={[{ text: data.address }]}
+              onCopy={onCopy}
+            />
+          )}
+        </Section>
+      )}
       <Section
-        title="Your tokens"
-        description={some ? 'EDGAR shows a token once, when you make it.' : undefined}
+        title="Your tokens and apps"
+        description={
+          some
+            ? 'EDGAR shows a token once, when you make it. An app you connected shows by its name.'
+            : undefined
+        }
         action={some ? <MakeButton onMake={onMake} /> : undefined}
       >
         {tokens === undefined ? (
@@ -106,7 +130,7 @@ export const ConnectionsSection = ({
             title="No tokens yet"
             action={<MakeButton onMake={onMake} />}
           >
-            Make a read-only token to let Claude Code read your runs, or one that acts with your
+            Make a read-only token to let an MCP client read your runs, or one that acts with your
             roles to also retry and stop them. Answers and approvals stay yours to give.
           </StatePage>
         ) : null}

@@ -26,6 +26,11 @@ import { createFindName } from '../handlers/access';
 import { variableNames } from '../handlers/extensions';
 import { workspaceKeysOf } from '../handlers/keys';
 import { createFindShare, createShare, createUnshare, shareSecrets } from '../handlers/shares';
+import {
+  createConnectionsAllow,
+  createConnectionsCheck,
+  createGrantStore,
+} from '../handlers/grants';
 import { createFindToken, createTokenAuthentication } from '../handlers/tokens';
 import { createWrite, createWriting } from '../handlers/writings';
 import type { Logger } from '../process/logger';
@@ -34,7 +39,8 @@ import { providerEnvironment } from '../sessions/proxy';
 import { findOf, publicImages } from './evidence';
 import { extensionEntries, serveExtensions, type ExtensionServing } from './extension';
 import { createMcp } from './mcp';
-import { createPipeline, type PipelineOptions } from './pipeline';
+import { createOauth, resourceMetadataOf } from './oauth';
+import { createPipeline, type Handlers, type PipelineOptions } from './pipeline';
 import { createLimiter } from './rate';
 import { publicShares } from './shares';
 
@@ -44,9 +50,12 @@ interface Endpoints {
   readonly mcp: (request: Request, address: string) => Promise<Response>;
 }
 
-/** The API of a running edgard: the endpoints behind sign-in with the public images, the same endpoints for the local socket, and how to close what they hold. */
+/** The API of a running edgard: the endpoints behind sign-in with the public images and, when on, the OAuth endpoints, the same endpoints for the local socket, and how to close what they hold. */
 export interface Api {
-  readonly endpoints: Endpoints & { readonly pub: Endpoints['api'] };
+  readonly endpoints: Endpoints & {
+    readonly pub: Endpoints['api'];
+    readonly oauth?: Endpoints['api'];
+  };
   readonly local: Endpoints;
   readonly stop: () => Promise<void>;
 }
@@ -212,9 +221,14 @@ function membersOf(
  * Builds the API and tool endpoints of one listener; only `/mcp` also takes personal access tokens, after the extensions' sign-in, so `/v1` never does and a request with no token is refused as before. `/mcp` counts failed sign-ins in a limiter of its own, and only after a sign-in fails, since every caller behind the proxy shares one address: junk tokens on `/mcp` never block `/v1` or a valid token.
  * @param options The pipeline's options.
  * @param tokens The sign-in of personal access tokens.
+ * @param resourceMetadata The protected resource metadata a refused `/mcp` sign-in names, when OAuth is on.
  * @returns The endpoints.
  */
-export function endpointsOf(options: PipelineOptions, tokens: Authentication): Endpoints {
+export function endpointsOf(
+  options: PipelineOptions,
+  tokens: Authentication,
+  resourceMetadata?: string,
+): Endpoints {
   const authentications = [...options.access.authentications, tokens];
   const failures = createLimiter({ limit: 60, windowMs: 60_000 });
   return {
@@ -225,6 +239,7 @@ export function endpointsOf(options: PipelineOptions, tokens: Authentication): E
       limits: { ...options.limits, failures },
       blockedSignIn: tokens,
       version: '2',
+      resourceMetadata,
     }),
   };
 }
@@ -269,7 +284,11 @@ interface Held {
   readonly context: MountContext;
   readonly database: Database;
   readonly logger: Logger;
-  readonly configuration: { readonly release: string; readonly publicAddress: string | undefined };
+  readonly configuration: {
+    readonly release: string;
+    readonly publicAddress: string | undefined;
+    readonly web: string | undefined;
+  };
 }
 
 /**
@@ -326,14 +345,51 @@ function servingOf(
  * @param options The pipeline's options.
  * @param serving The extension routes and their ports.
  * @param tokens The sign-in of personal access tokens, for `/mcp`.
+ * @param oauth OAuth, when it is on, whose metadata a refused `/mcp` sign-in names.
  * @returns The endpoints.
  */
 function servedOf(
   options: PipelineOptions,
   serving: ExtensionServing,
   tokens: Authentication,
+  oauth?: Oauth,
 ): Endpoints {
-  return endpointsOf({ ...options, fallback: serveExtensions(serving, options) }, tokens);
+  const fallback = serveExtensions(serving, options);
+  return endpointsOf({ ...options, fallback }, tokens, oauth?.resourceMetadata);
+}
+
+/** OAuth for MCP clients: the public endpoints, the console's two connection routes, and the metadata a refused `/mcp` sign-in names. */
+interface Oauth {
+  readonly endpoints: { readonly oauth: Endpoints['api'] };
+  readonly handlers: Pick<Handlers, 'connectionsCheck' | 'connectionsAllow'>;
+  readonly resourceMetadata: string;
+}
+
+/**
+ * Builds OAuth for MCP clients when edgard knows where both it and the console are reached; registering is limited to 30 a minute and the token endpoint to 300 a minute per client address.
+ * @param api What the API holds.
+ * @param maxBodyBytes The largest body accepted.
+ * @returns OAuth, or undefined when EDGAR_PUBLIC_URL or EDGAR_WEB_URL is not set.
+ */
+function oauthOf(api: Held, maxBodyBytes: number): Oauth | undefined {
+  const { publicAddress, web } = api.configuration;
+  if (publicAddress === undefined || web === undefined) return undefined;
+  const store = createGrantStore(api.database);
+  const connections = { store, issuer: publicAddress };
+  const limits = {
+    register: createLimiter({ limit: 30, windowMs: 60_000 }),
+    token: createLimiter({ limit: 300, windowMs: 60_000 }),
+  };
+  return {
+    endpoints: {
+      oauth: createOauth({ publicAddress, web, store, limits, log: api.logger, maxBodyBytes }),
+    },
+    handlers: {
+      connectionsCheck: createConnectionsCheck(connections),
+      connectionsAllow: createConnectionsAllow(connections),
+    },
+    resourceMetadata: resourceMetadataOf(publicAddress),
+  };
 }
 
 /**
@@ -374,13 +430,14 @@ export async function startApi(
     logger,
     configuration: configuration.value,
   };
+  const oauth = oauthOf(held, 64 * 1024);
   const options = {
     access: {
       authentications: signIn.value.authentications,
       members: membersOf(database, workspace.file.access, signIn.value.gate, logger),
       refused: (refusal: Problem) => logger.log('warn', 'refused', { code: refusal.code }),
     },
-    handlers: createHandlers(handlerDependencies(held, runsRoot)),
+    handlers: { ...createHandlers(handlerDependencies(held, runsRoot)), ...oauth?.handlers },
     limits: {
       failures: createLimiter({ limit: 60, windowMs: 60_000 }),
       member: createLimiter({ limit: 600, windowMs: 60_000 }),
@@ -391,7 +448,7 @@ export async function startApi(
   const { serving, pub } = servingOf(held, runsRoot);
   const tokens = createTokenAuthentication(createFindToken(database, logger));
   return ok({
-    endpoints: { ...servedOf(options, serving, tokens), pub },
+    endpoints: { ...servedOf(options, serving, tokens, oauth), pub, ...oauth?.endpoints },
     local: servedOf({ ...options, local: true }, serving, tokens),
     stop: () => database.destroy(),
   });

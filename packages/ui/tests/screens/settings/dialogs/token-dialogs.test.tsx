@@ -6,7 +6,7 @@ import type { MadeToken, NewToken } from '#ui/screens/settings/types';
 const token = `edgar_pat_${'Q'.repeat(43)}`;
 
 describe('MakeTokenDialog', () => {
-  test('asks for a name, makes the token, then shows it once with the command that connects Claude Code', async () => {
+  test('asks for a name, makes the token, then shows it once with the server address', async () => {
     const asked: NewToken[] = [];
     const copied: string[] = [];
     render(
@@ -28,13 +28,14 @@ describe('MakeTokenDialog', () => {
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: ' laptop ' } });
     fireEvent.click(screen.getByRole('button', { name: 'Make token' }));
     await screen.findByText('Copy your token now');
-    const command = `claude mcp add --transport http edgar https://edgar.example.com/mcp --header "Authorization: Bearer ${token}"`;
-    fireEvent.click(screen.getByRole('button', { name: 'Copy: Connect Claude Code' }));
-    expect([refusal.textContent, asked, screen.getByText(command).textContent, copied]).toEqual([
+    const address = 'https://edgar.example.com/mcp';
+    fireEvent.click(screen.getByRole('button', { name: 'Copy: Token' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Copy: Server address' }));
+    expect([refusal.textContent, asked, screen.getByText(address).textContent, copied]).toEqual([
       'Give the token a name, like laptop.',
       [{ name: 'laptop', access: 'read' }],
-      command,
-      [command],
+      address,
+      [token, address],
     ]);
   });
 

@@ -20,22 +20,13 @@ const ACCESS_CHOICES = [
 const isAccess = (value: string): value is TokenAccess =>
   ACCESS_CHOICES.some((choice) => choice.value === value);
 
-/**
- * Builds the line that adds EDGAR to Claude Code with a token.
- * @param address The address of /mcp, or null when the deployment sets none.
- * @param token The token's text.
- * @returns The command.
- */
-const claudeCommandOf = (address: string | null, token: string): string =>
-  `claude mcp add --transport http edgar ${address ?? '<EDGAR address>/mcp'} --header "Authorization: Bearer ${token}"`;
-
 export type MakeTokenDialogProps = Open & {
   address: string | null;
   onMake: (token: NewToken) => Promise<MadeToken>;
   onCopy: (text: string) => void;
 };
 
-/** A name and Read or Write, then the token shown once with the command that connects Claude Code; the token lives only in this dialog and is gone once it closes. */
+/** A name and Read or Write, then the token shown once with the server address an MCP client connects to; the token lives only in this dialog and is gone once it closes. */
 export const MakeTokenDialog = ({
   open,
   onOpenChange,
@@ -55,15 +46,15 @@ export const MakeTokenDialog = ({
         onOpenChange={onOpenChange}
         className="w-140"
         title="Copy your token now"
-        description="EDGAR keeps only its hash, so you won’t see it again. Run the command in a terminal to connect Claude Code."
+        description="EDGAR keeps only its hash, so you won’t see it again. Give your MCP client the server address, and the token as the header Authorization: Bearer."
         confirmLabel="Done"
         cancelLabel="Close"
         onConfirm={() => ({ ok: true })}
       >
         <CommandWell heading="Token" lines={[{ text: token }]} onCopy={onCopy} />
         <CommandWell
-          heading="Connect Claude Code"
-          lines={[{ text: claudeCommandOf(address, token) }]}
+          heading="Server address"
+          lines={[{ text: address ?? '<EDGAR address>/mcp' }]}
           onCopy={onCopy}
         />
         {address === null ? (
@@ -83,7 +74,7 @@ export const MakeTokenDialog = ({
       }}
       className="w-110"
       title="Make a token"
-      description="The token lets your own Claude Code call EDGAR’s tools on /mcp as you."
+      description="The token lets an MCP client without OAuth call EDGAR’s tools on /mcp as you."
       confirmLabel="Make token"
       onConfirm={() => {
         const typed = name.trim();
