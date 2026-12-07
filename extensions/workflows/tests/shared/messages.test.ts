@@ -313,7 +313,7 @@ describe('revisedText', () => {
 });
 
 describe('reviewDoneSummary', () => {
-  test('names each point not done and why the push is held, in the words of where each hold came from', () => {
+  test('says the changes asked for in review were applied, never that EDGAR performed a requested review, and names each point not done and why the push is held', () => {
     const held = {
       upheld: ['Double submit (a.ts)'],
       untested: ['The new constant'],
@@ -323,10 +323,10 @@ describe('reviewDoneSummary', () => {
       'Applied part of the changes asked for in review. Not done: Rename the module: it breaks callers. It is held for a person to check before the merge, since my review still upholds: Double submit (a.ts). My verifier also held it, since nothing proved this: The new constant.',
     );
     expect(reviewDoneSummary([], { upheld: [], untested: [], stopped: false })).toBe(
-      'Performed the requested review and fixes.',
+      'Applied the changes asked for in review.',
     );
     expect(reviewDoneSummary([], { upheld: [], untested: [], stopped: true })).toBe(
-      'Performed the requested review and fixes. It is held for a person to check before the merge, since my review stopped short of clean.',
+      'Applied the changes asked for in review. It is held for a person to check before the merge, since my review stopped short of clean.',
     );
   });
 });

@@ -1012,11 +1012,11 @@ export function pullsReady(
   };
 }
 
-/** What a review done says when every point of the review was done, as earlier versions said. */
+/** What a requested review's done notice says when it applied every finding, as earlier versions said. */
 export const performedText = 'Performed the requested review and fixes.';
 
 /**
- * The review notice's summary: that the requested review and fixes were performed, or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied; then why the push is held for a person, in the words of where the hold came from.
+ * A revision's review notice summary: that the changes asked for in review were applied, never that Edgar performed a review someone requested, since a revision acts on a person's review; or, when any point was not done, that only part was, with each point not done and its reason, so a point left undone is never folded into the changes applied; then why the push is held for a person, in the words of where the hold came from.
  * @param notDone Each point not done, with its reason.
  * @param held What the review still upholds and what the verifier held; empty lists when nothing holds the push.
  * @returns The summary.
@@ -1024,7 +1024,7 @@ export const performedText = 'Performed the requested review and fixes.';
 export function reviewDoneSummary(notDone: readonly string[], held: HeldFor): string {
   const done =
     notDone.length === 0
-      ? performedText
+      ? 'Applied the changes asked for in review.'
       : `Applied part of the changes asked for in review. Not done: ${notDone.map(sentence).join(' ')}`;
   return [done, ...heldSentences(held)].join(' ');
 }
