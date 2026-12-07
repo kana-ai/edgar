@@ -189,7 +189,8 @@ export async function storeEdits(
   for (const item of edits) {
     const newer = speakers.filter((each) => Date.parse(item.version) > each.created_at.getTime());
     let outcome: 'skipped' | 'started' = 'skipped';
-    for (const speaker of item.state === 'open' ? newer : []) {
+    const picks = item.state === 'open' && item.assignedToEdgar === true;
+    for (const speaker of picks ? newer : []) {
       const ended = await endedRun(open, speaker, item.upstreamId, { ...options, triggered });
       if (ended === undefined) continue;
       const run = editRun(ended, homed(speaker, ended.project_id), item.upstreamId, options);

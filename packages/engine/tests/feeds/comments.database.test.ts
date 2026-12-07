@@ -2026,6 +2026,17 @@ describe('a comment on a card Edgar filed for a run', () => {
       ]);
     });
 
+    test('starts nothing on a card a person took, and keeps its text for a later run', async () => {
+      const project = await oneFeed();
+      await record('edit-p');
+      await cardRun(project, 'edit-p', 'failed');
+      const held = { ...filedCard('edit-p', 120, editedText), assignedToEdgar: false };
+      expect(await poll(project, [], workflows, [filedCard('edit-p', 60)])).toBe(0);
+      expect(await poll(project, [], workflows, [held])).toBe(0);
+      expect(await edited(project)).toEqual([]);
+      expect(await kept('edit-p')).toMatchObject(editedText);
+    });
+
     test('starts nothing after a run that succeeded', async () => {
       const project = await oneFeed();
       await record('edit-s');
