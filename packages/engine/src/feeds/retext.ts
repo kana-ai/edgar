@@ -1,5 +1,6 @@
 import {
   cardRequestOf,
+  err,
   ok,
   problem,
   upstreamId,
@@ -19,16 +20,16 @@ import {
   type DatabaseTransaction,
   type JsonValue,
 } from '@edgar/database';
-import type { Redact } from '@edgar/runtime';
 import { sql } from 'kysely';
 import { z } from 'zod';
+import { outwardRedactor } from '../delivery/owe';
 import { errors } from '../error';
 import { recordAudit } from '../store/audit';
 import { cardBody } from './mirror';
 import { feedHome } from './moves';
-import { cleanedText, sameText, type ItemText } from './text';
+import { cleanedText, sameText, sameWords, type ItemText } from './text';
 
-/** What came of one filed card: its text written, or would be on a dry run; or why it was left as it is: an earlier refresh wrote it, it already says the new text, it is closed, the tracker has no such card, no run of Edgar's holds it, a person edited it, or a call failed. */
+/** What came of one filed card: its text written, or would be on a dry run; or why it was left as it is: an earlier refresh wrote it, it already says the new text, it is closed, the tracker has no such card, no run of Edgar's holds it, a person edited it, or a call failed or went unconfirmed. */
 export type RetextOutcome =
   | 'refreshed'
   | 'planned'
@@ -51,26 +52,26 @@ export interface RetextedCard {
   readonly code: string | null;
 }
 
-/** What a refresh did, card by card; whether it stopped early, at a tracker's rate limit or once its time was up; and the card a next refresh goes on after, null once every card was looked at. */
+/** What a refresh did, card by card; whether it stopped early, at a tracker's rate limit or once its time was up; and the card a next refresh goes on after, null to start from the first card or once every card was looked at. */
 export interface RetextReport {
   readonly cards: readonly RetextedCard[];
   readonly stopped: 'rate_limited' | 'time' | null;
   readonly after: string | null;
 }
 
-/** How a refresh runs: the capability of each tracker mount, the short keys of the cards it looks at, every filed card when undefined, the card it goes on after, whether it only lists, who asked, the redactor every text sent outward passes, how long it may look at cards before it stops, and what stops it before the next card. */
+/** How a refresh runs: the capability of each tracker mount, the short keys of the cards it looks at, every filed card when undefined, the card it goes on after, whether it only lists, who asked, the credential values every text sent outward is redacted of, as the filing lane redacts them, how long it may take, and what stops it before the next card. */
 export interface RetextOptions {
   readonly trackers: ReadonlyMap<string, { readonly retext?: CardRetext | undefined }>;
   readonly keys: readonly string[] | undefined;
   readonly after: string | undefined;
   readonly dryRun: boolean;
   readonly actor: MemberId | null;
-  readonly redact: Redact;
+  readonly outwardSecrets: readonly string[];
   readonly budgetMilliseconds: number;
   readonly signal: AbortSignal;
 }
 
-/** The longest one tracker call may take; the write and its read-back stay under the ten seconds a transaction may wait idle. */
+/** The longest one tracker call may take; the read, the write and the read-back of one card stay under the ten seconds a transaction may wait idle. */
 const callMilliseconds = 3_000;
 
 /** The text and link a refreshed card's text is built from, as its run's item carries them. */
@@ -85,7 +86,7 @@ interface CardRecord {
   readonly filing: JsonValue | null;
 }
 
-/** One filed card a refresh looks at: its record, whether an earlier refresh wrote its text, and the item and source mount of its newest run with an item. */
+/** One filed card a refresh looks at: its record, whether an earlier refresh confirmed its text, and the item and source mount of its newest run with an item. */
 interface Candidate extends CardRecord {
   readonly tracker: string;
   readonly card: string;
@@ -95,14 +96,19 @@ interface Candidate extends CardRecord {
   readonly mount: string | null;
 }
 
-/** A card the refresh writes: its candidate, its id, the text it gets, its text as read, cleaned as a poll stores it, and the tracker's capability. */
+/** A card the refresh may write: its candidate, its id, the text it gets and the tracker's capability. */
 interface Target {
   readonly candidate: Candidate;
   readonly card: UpstreamId;
   readonly body: string;
-  readonly live: StoredCard;
-  readonly text: ItemText;
   readonly retext: CardRetext;
+}
+
+/** What came of one card as its transaction or its dry run decided: the outcome, its text's length when read, and the code of an unconfirmed write. */
+interface Decided {
+  readonly outcome: RetextOutcome;
+  readonly currentLength: number | null;
+  readonly code: string | null;
 }
 
 /**
@@ -114,7 +120,7 @@ function timed(): AbortSignal {
 }
 
 /**
- * Reads the filed cards a refresh looks at, oldest filed first, after the card it goes on after: each with whether an earlier refresh wrote it, the item and source mount of the newest run of Edgar's that holds it with an item, and the filing Edgar owed for it.
+ * Reads the filed cards a refresh looks at, oldest filed first, after the card it goes on after: each with whether an earlier refresh confirmed it, the item and source mount of the newest run of Edgar's that holds it with an item, and the filing Edgar owed for it.
  * @param database The typed database.
  * @param options The short keys to look at, or undefined for every filed card, and the card to go on after.
  * @returns The candidates, or the database failure.
@@ -125,7 +131,7 @@ function candidatesOf(
 ): Promise<Result<readonly Candidate[], DatabaseFailure>> {
   const { keys, after } = options;
   const later = sql<boolean>`((c.filed_at, c.tracker, c.card) > (SELECT a.filed_at, a.tracker, a.card FROM filed_cards a WHERE a.card = ${after ?? ''} ORDER BY a.tracker LIMIT 1))`;
-  const refreshed = sql<boolean>`EXISTS (SELECT 1 FROM audit_log l WHERE l.action = 'card.text_refreshed' AND l.target = c.card)`;
+  const refreshed = sql<boolean>`EXISTS (SELECT 1 FROM audit_log l WHERE l.action = 'card.text_refreshed' AND l.target = c.card AND l.detail->>'confirmed' = 'true')`;
   const holds = sql<boolean>`(runs.settings->>'tracker' = c.tracker AND runs.settings->>'card' = c.card AND NOT (runs.settings ? 'named'))`;
   const item = sql<JsonValue | null>`coalesce(runs.input->'item', runs.input->'input'->'item')`;
   const mount = sql<
@@ -165,7 +171,26 @@ function candidatesOf(
 }
 
 /**
- * Tells whether a person changed a filed card's words since Edgar filed it: its text read now, or the text a poll last kept, differs from the baseline the first read after filing kept; for a card no poll read since, its text read now differs from the filing Edgar owed, and with no filing on record it counts as edited, since nothing tells.
+ * Tells whether a filed card with the given id exists, so a refresh never takes a card it does not know as one to go on after and answers as if every card was done.
+ * @param database The typed database.
+ * @param card The card's id.
+ * @returns Nothing when it exists, `error_card_after_unknown`, or the database failure.
+ */
+async function knownAfter(
+  database: Database,
+  card: string,
+): Promise<Result<undefined, Problem | DatabaseFailure>> {
+  const found = await read(database, (reader) =>
+    reader.selectFrom('filed_cards').select('card').where('card', '=', card).executeTakeFirst(),
+  );
+  if (!found.ok) return found;
+  return found.value === undefined
+    ? err(problem(errors, 'error_card_after_unknown', { card }))
+    : ok(undefined);
+}
+
+/**
+ * Tells whether a person changed a filed card's words since Edgar filed it: its text read now, or the text a poll last kept, differs from the baseline the first read after filing kept, both as the tracker stores them; for a card no poll read since, its text read now says other words than the filing Edgar owed, which the tracker may have rewritten in its own markdown, and with no filing on record it counts as edited, since nothing tells.
  * @param row The record's kept text and baseline, and the filing.
  * @param card The card's id, the key of a filing that names none.
  * @param live The card's text read now, cleaned as a poll stores it.
@@ -175,7 +200,7 @@ function edited(row: CardRecord, card: string, live: ItemText): boolean {
   const { baseline_title: title, baseline_body: body } = row;
   if (title === null || body === null) {
     const filed = typeof row.filing === 'string' ? cardRequestOf(row.filing, card) : undefined;
-    return filed === undefined || !sameText(filed, live);
+    return filed === undefined || !sameWords(filed, live);
   }
   const baseline = { title, body };
   const kept =
@@ -184,40 +209,58 @@ function edited(row: CardRecord, card: string, live: ItemText): boolean {
 }
 
 /**
- * Writes the card's new text, and when the answer was lost after the request may have reached the tracker, reads the card back: a text that changed since the read before the write is taken as the one the write stored.
- * @param target The card, its new text, its text before and the capability.
- * @returns The card as the tracker stores it after the write, or the write's failure.
+ * Decides from a card read now whether it gets the new text: a closed card, one that already says its words, and one a person edited are left as they are.
+ * @param row The card's record.
+ * @param target The card and its new text.
+ * @param live The card as the tracker holds it.
+ * @returns Why it is left, or undefined when it gets the text.
  */
-async function written(target: Target): Promise<Result<StoredCard, ProviderError>> {
-  const sent = await target.retext.write(target.card, target.body, timed());
-  if (sent.ok || sent.error.progress === 'not_sent' || sent.error.progress === 'refused')
-    return sent;
-  const back = await target.retext.read(target.card, timed());
-  if (!back.ok || back.value === undefined || back.value.body === target.live.body) return sent;
-  return ok(back.value);
+function leftOf(row: CardRecord, target: Target, live: StoredCard): RetextOutcome | undefined {
+  const text = cleanedText(live.title, live.body);
+  if (!live.open) return 'closed';
+  if (sameWords({ title: live.title, body: target.body }, text)) return 'same_text';
+  return edited(row, target.candidate.card, text) ? 'edited' : undefined;
 }
 
 /**
- * Keeps the card as the tracker stored it after the write on its record, as its newest text and as the baseline, so a poll that reads that version sees no edit.
- * @param open The refresh's transaction.
+ * Confirms what the tracker holds after a write from a read-back: after an answered write, the read-back unless its version is older than the write's; after a lost answer, the read-back when its text changed since the read before the write, which is taken as Edgar's write.
+ * @param written The write's answer.
+ * @param back The read-back.
+ * @param before The card as read before the write.
+ * @returns The card as the tracker holds it, or undefined when the write is unconfirmed.
+ */
+function confirmed(
+  written: Result<StoredCard, ProviderError>,
+  back: Result<StoredCard | undefined, ProviderError>,
+  before: StoredCard,
+): StoredCard | undefined {
+  if (!back.ok || back.value === undefined) return undefined;
+  if (!written.ok) return back.value.body === before.body ? undefined : back.value;
+  const older = Date.parse(back.value.version) < Date.parse(written.value.version);
+  return older ? undefined : back.value;
+}
+
+/**
+ * Keeps a card's text on its record as its newest text and its baseline, so a poll that reads that version sees no edit; with no card, keeps no text, no version and no baseline, so the next read of the card becomes its baseline and no edit is counted.
+ * @param open The transaction.
  * @param candidate The card's record.
- * @param card The card as the tracker stores it.
+ * @param card The card as the tracker holds it, or undefined for a write that went unconfirmed.
  * @returns Once kept.
  */
 async function keepRetext(
   open: DatabaseTransaction,
-  candidate: Candidate,
-  card: StoredCard,
+  candidate: Pick<Candidate, 'tracker' | 'card'>,
+  card: StoredCard | undefined,
 ): Promise<void> {
-  const text = cleanedText(card.title, card.body);
+  const text = card === undefined ? undefined : cleanedText(card.title, card.body);
   await open
     .updateTable('filed_cards')
     .set({
-      title: text.title,
-      body: text.body,
-      upstream_version: card.version,
-      baseline_title: text.title,
-      baseline_body: text.body,
+      title: text?.title ?? null,
+      body: text?.body ?? null,
+      upstream_version: card?.version ?? null,
+      baseline_title: text?.title ?? null,
+      baseline_body: text?.body ?? null,
     })
     .where('tracker', '=', candidate.tracker)
     .where('card', '=', candidate.card)
@@ -225,42 +268,134 @@ async function keepRetext(
 }
 
 /**
- * Writes one card's new text in one transaction that holds its record's row from before the write until its new text and baseline are kept, so a poll's write of the same row waits and then finds its text the baseline; the record is checked again under the lock, so an edit a poll kept meanwhile still counts, and the audit entry is written before the write, so only the one update of the record follows it.
+ * Writes the audit entry of a card whose text was written, confirmed or not.
+ * @param open The transaction.
+ * @param target The card and its new text.
+ * @param entry Who asked, the length of the card's text before, and whether the write was confirmed.
+ * @returns Once written.
+ */
+async function auditRetext(
+  open: DatabaseTransaction,
+  target: Target,
+  entry: {
+    readonly actor: MemberId | null;
+    readonly oldLength: number | null;
+    readonly confirmed: boolean;
+  },
+): Promise<void> {
+  const { candidate } = target;
+  await recordAudit(open, {
+    actor: entry.actor,
+    action: 'card.text_refreshed',
+    target: candidate.card,
+    detail: {
+      key: candidate.key,
+      tracker: candidate.tracker,
+      oldLength: entry.oldLength,
+      newLength: target.body.length,
+      confirmed: entry.confirmed,
+    },
+  });
+}
+
+/** What a write that may have reached the tracker leaves behind for the code after its transaction. */
+interface Sent {
+  wrote: boolean;
+  oldLength: number | null;
+}
+
+/**
+ * Writes one card's new text in one transaction that holds its record's row from before the read until its text and baseline are kept, so a poll's write of the same row waits and then finds its text the baseline. The card is read under the lock right before the write, so a person's edit since the record was read still counts. The text kept is what a read-back after the write answers; a write that may have landed and is not confirmed is kept with no text and no baseline, and reported failed, so the next poll takes what it reads as the baseline and starts nothing.
+ * shortcut: a tracker that cannot update a card on a condition leaves the time between the read and the write for a person's edit to be overwritten; send the version read with the write once a tracker takes one.
+ * shortcut: the row stays held for up to three calls while a poll waits at most two seconds for a lock, so that poll's page fails and is read again on its next tick; skip held rows in the poll if that ever happens often.
  * @param database The typed database.
- * @param target The card, its new text, its text before and the capability.
+ * @param target The card, its new text and the capability.
+ * @param sent Where the transaction says whether the write may have reached the tracker.
  * @param actor Who asked.
- * @returns refreshed, edited, or missing for a record that is gone; or the failure, which writes nothing.
+ * @returns What came of the card, or the failure, which writes nothing.
  */
 function refresh(
   database: Database,
   target: Target,
+  sent: Sent,
   actor: MemberId | null,
-): Promise<Result<'refreshed' | 'edited' | 'missing', ProviderError | DatabaseFailure>> {
+): Promise<Result<Decided, ProviderError | DatabaseFailure>> {
   const { candidate } = target;
-  return transaction(database, async (open) => {
-    const row = await open
-      .selectFrom('filed_cards')
-      .select(['title', 'body', 'baseline_title', 'baseline_body'])
-      .where('tracker', '=', candidate.tracker)
-      .where('card', '=', candidate.card)
-      .forUpdate()
-      .executeTakeFirst();
-    if (row === undefined) return ok('missing');
-    if (edited({ ...row, filing: candidate.filing }, candidate.card, target.text))
-      return ok('edited');
-    const detail = {
-      key: candidate.key,
-      tracker: candidate.tracker,
-      oldLength: target.text.body.length,
-      newLength: target.body.length,
-    };
-    const entry = { actor, action: 'card.text_refreshed', target: candidate.card };
-    await recordAudit(open, { ...entry, detail });
-    const stored = await written(target);
-    if (!stored.ok) return stored;
-    await keepRetext(open, candidate, stored.value);
-    return ok('refreshed');
+  return transaction(
+    database,
+    async (open): Promise<Result<Decided, ProviderError>> => {
+      const row = await open
+        .selectFrom('filed_cards')
+        .select(['title', 'body', 'baseline_title', 'baseline_body'])
+        .where('tracker', '=', candidate.tracker)
+        .where('card', '=', candidate.card)
+        .forUpdate()
+        .executeTakeFirst();
+      if (row === undefined) return ok({ outcome: 'missing', currentLength: null, code: null });
+      const live = await target.retext.read(target.card, timed());
+      if (!live.ok) return err(live.error);
+      if (live.value === undefined)
+        return ok({ outcome: 'missing', currentLength: null, code: null });
+      sent.oldLength = cleanedText(live.value.title, live.value.body).body.length;
+      const left = leftOf({ ...row, filing: candidate.filing }, target, live.value);
+      if (left !== undefined)
+        return ok({ outcome: left, currentLength: sent.oldLength, code: null });
+      const written = await target.retext.write(target.card, target.body, timed());
+      if (!written.ok && ['not_sent', 'refused'].includes(written.error.progress))
+        return err(written.error);
+      sent.wrote = true;
+      const stored = confirmed(written, await target.retext.read(target.card, timed()), live.value);
+      await keepRetext(open, candidate, stored);
+      await auditRetext(open, target, { actor, ...sent, confirmed: stored !== undefined });
+      return ok(stored === undefined ? unconfirmed(sent) : refreshedOf(sent));
+    },
+    { attempts: 1 },
+  );
+}
+
+/**
+ * The outcome of a confirmed write.
+ * @param sent The length of the card's text before.
+ * @returns The outcome.
+ */
+function refreshedOf(sent: Sent): Decided {
+  return { outcome: 'refreshed', currentLength: sent.oldLength, code: null };
+}
+
+/**
+ * The outcome of a write that may have landed and was not confirmed.
+ * @param sent The length of the card's text before.
+ * @returns The outcome.
+ */
+function unconfirmed(sent: Sent): Decided {
+  return {
+    outcome: 'failed',
+    currentLength: sent.oldLength,
+    code: 'error_card_retext_unconfirmed',
+  };
+}
+
+/**
+ * Writes a card's new text, and when its transaction failed after a write that may have reached the tracker, keeps the card with no text and no baseline in a transaction of its own, so the next poll takes what it reads as the baseline and starts nothing.
+ * @param database The typed database.
+ * @param target The card, its new text and the capability.
+ * @param actor Who asked.
+ * @returns What came of the card, or the failure.
+ */
+async function refreshed(
+  database: Database,
+  target: Target,
+  actor: MemberId | null,
+): Promise<Result<Decided, ProviderError | DatabaseFailure>> {
+  const sent: Sent = { wrote: false, oldLength: null };
+  const done = await refresh(database, target, sent, actor);
+  if (done.ok || !sent.wrote) return done;
+  const forgotten = await transaction(database, async (open) => {
+    await keepRetext(open, target.candidate, undefined);
+    await auditRetext(open, target, { actor, ...sent, confirmed: false });
+    return ok(unconfirmed(sent));
   });
+  return forgotten;
 }
 
 /** What came of one card, and whether the refresh stops there. */
@@ -283,33 +418,17 @@ function failed(entry: RetextedCard, failure: Problem): Done {
 }
 
 /**
- * Reads one card live and decides whether it gets the new text: a closed card, one that already says it, and one a person edited are left as they are.
- * @param candidate The card's record.
- * @param retext The tracker's capability.
- * @param body The new text.
- * @returns The card to write, or what came of it.
+ * Lists what a refresh would do to one card, reading it with no lock and writing nothing.
+ * @param target The card, its new text and the capability.
+ * @returns What would come of it, or the read's failure.
  */
-async function targetOf(
-  candidate: Candidate,
-  retext: CardRetext,
-  body: string,
-): Promise<Target | Done> {
-  const base = { ...entryOf(candidate), newLength: body.length };
-  const card = upstreamId.parse(candidate.card);
-  const live = await retext.read(card, timed());
-  if (!live.ok) return failed(base, live.error);
-  if (live.value === undefined) return { entry: { ...base, outcome: 'missing' }, stop: false };
-  const text = cleanedText(live.value.title, live.value.body);
-  const sized = { ...base, currentLength: text.body.length };
-  const left: RetextOutcome | undefined = !live.value.open
-    ? 'closed'
-    : sameText({ title: live.value.title, body }, text)
-      ? 'same_text'
-      : edited(candidate, candidate.card, text)
-        ? 'edited'
-        : undefined;
-  if (left !== undefined) return { entry: { ...sized, outcome: left }, stop: false };
-  return { candidate, card, body, live: live.value, text, retext };
+async function planned(target: Target): Promise<Result<Decided, ProviderError>> {
+  const live = await target.retext.read(target.card, timed());
+  if (!live.ok) return live;
+  if (live.value === undefined) return ok({ outcome: 'missing', currentLength: null, code: null });
+  const currentLength = cleanedText(live.value.title, live.value.body).body.length;
+  const left = leftOf(target.candidate, target, live.value);
+  return ok({ outcome: left ?? 'planned', currentLength, code: null });
 }
 
 /**
@@ -324,76 +443,76 @@ function entryOf(candidate: Candidate): RetextedCard {
 }
 
 /**
- * Looks at one filed card: a card no run of Edgar's holds with an item, one an earlier refresh wrote, and one on a tracker that cannot replace a text, are left before any call; otherwise its text is read and written as `targetOf` and `refresh` decide.
- * @param database The typed database.
+ * Finds the card a refresh may write, or why it is left before any call: no run of Edgar's holds it with an item, an earlier refresh confirmed its text, or its tracker cannot replace a text.
  * @param candidate The card's record.
- * @param options The trackers, the redactor, whether it only lists and who asked.
+ * @param options The trackers and the credential values to redact.
+ * @returns The card to write, or what came of it.
+ */
+function targetOf(candidate: Candidate, options: RetextOptions): Target | Done {
+  const entry = entryOf(candidate);
+  const item = RunItem.safeParse(candidate.item).data;
+  if (item === undefined || candidate.mount === null) return { entry, stop: false };
+  if (candidate.refreshed) return { entry: { ...entry, outcome: 'refreshed_before' }, stop: false };
+  const retext = options.trackers.get(candidate.tracker)?.retext;
+  if (retext === undefined) {
+    const mount = { mount: candidate.tracker };
+    return failed(entry, problem(errors, 'error_card_retext_unsupported', mount));
+  }
+  const redact = outwardRedactor(options.outwardSecrets);
+  const body = z.string().parse(redact(cardBody(candidate.mount, item)));
+  return { candidate, card: upstreamId.parse(candidate.card), body, retext };
+}
+
+/**
+ * Looks at one card: lists it on a dry run, else writes it as `refresh` decides.
+ * @param database The typed database.
+ * @param target The card, its new text and the capability.
+ * @param options Whether it only lists, and who asked.
  * @returns What came of it.
  */
 async function retextOne(
   database: Database,
-  candidate: Candidate,
+  target: Target,
   options: RetextOptions,
 ): Promise<Done> {
-  const base = entryOf(candidate);
-  const item = RunItem.safeParse(candidate.item).data;
-  if (item === undefined || candidate.mount === null) return { entry: base, stop: false };
-  if (candidate.refreshed) return { entry: { ...base, outcome: 'refreshed_before' }, stop: false };
-  const retext = options.trackers.get(candidate.tracker)?.retext;
-  if (retext === undefined) {
-    const mount = { mount: candidate.tracker };
-    return failed(base, problem(errors, 'error_card_retext_unsupported', mount));
-  }
-  const body = z.string().parse(options.redact(cardBody(candidate.mount, item)));
-  const target = await targetOf(candidate, retext, body);
-  if ('entry' in target) return target;
-  const sized = { ...base, currentLength: target.text.body.length, newLength: body.length };
-  if (options.dryRun) return { entry: { ...sized, outcome: 'planned' }, stop: false };
-  const done = await refresh(database, target, options.actor);
-  return done.ok
-    ? { entry: { ...sized, outcome: done.value }, stop: false }
-    : failed(sized, done.error);
+  const base = { ...entryOf(target.candidate), newLength: target.body.length };
+  const done = options.dryRun
+    ? await planned(target)
+    : await refreshed(database, target, options.actor);
+  if (!done.ok) return failed(base, done.error);
+  return { entry: { ...base, ...done.value }, stop: false };
 }
 
 /**
- * Gives each open card Edgar filed the full text a new filing carries, built from the item of its newest run, one card at a time: the tracker stores the new text, and the card's record keeps what the tracker stored as its newest text and its baseline, so the next poll counts no edit and starts no run. A closed card, one no run of Edgar's holds, one an earlier refresh wrote, one that already says the new text and one a person edited are left as they are. Nothing else changes: no run starts, no comment is owed and no message is sent; each card written gets one audit entry. A dry run reads the cards and writes nothing. It stops at a tracker's rate limit, and once its time is up or its caller went away, after the card under way, naming the card a next refresh goes on after.
+ * Gives each open card Edgar filed the full text a new filing carries, built from the item of its newest run and redacted as the filing lane redacts it, one card at a time: the tracker stores the new text, and the card's record keeps what a read-back answers as its newest text and its baseline, so the next poll counts no edit and starts no run. A closed card, one no run of Edgar's holds, one an earlier refresh confirmed, one that already says the new words and one a person edited are left as they are. Nothing else changes: no run starts, no comment is owed and no message is sent; each card written gets one audit entry. A dry run reads the cards and writes nothing. It stops at a tracker's rate limit, before a card whose calls could pass its time, and once its caller went away, naming the card a next refresh goes on after; it always looks at one card that needs calls.
  * @param database The typed database.
- * @param options The trackers, the cards' keys, the card to go on after, whether it only lists, who asked, the redactor, the time it may take and what stops it.
- * @returns What came of each card it looked at and where to go on, or the database failure of the first read.
+ * @param options The trackers, the cards' keys, the card to go on after, whether it only lists, who asked, the credential values to redact, the time it may take and what stops it.
+ * @returns What came of each card it looked at and where to go on, `error_card_after_unknown` for a card to go on after that does not exist, or the database failure of the first read.
  */
 export async function retextCards(
   database: Database,
   options: RetextOptions,
-): Promise<Result<RetextReport, DatabaseFailure>> {
+): Promise<Result<RetextReport, Problem | DatabaseFailure>> {
+  if (options.after !== undefined) {
+    const known = await knownAfter(database, options.after);
+    if (!known.ok) return known;
+  }
   const candidates = await candidatesOf(database, options);
   if (!candidates.ok) return candidates;
   const started = Date.now();
+  const worst = (options.dryRun ? 1 : 3) * callMilliseconds;
   const cards: RetextedCard[] = [];
-  for (const [index, candidate] of candidates.value.entries()) {
-    const done = await retextOne(database, candidate, options);
-    if (done.stop)
-      return ok({
-        cards: [...cards, done.entry],
-        stopped: 'rate_limited',
-        after: lastOf(cards, options),
-      });
+  let called = false;
+  for (const candidate of candidates.value) {
+    const after = cards.at(-1)?.card ?? options.after ?? null;
+    const target = targetOf(candidate, options);
+    const late = Date.now() - started + worst > options.budgetMilliseconds;
+    if (!('entry' in target) && called && (late || options.signal.aborted))
+      return ok({ cards, stopped: 'time', after });
+    const done = 'entry' in target ? target : await retextOne(database, target, options);
+    called = called || !('entry' in target);
+    if (done.stop) return ok({ cards: [...cards, done.entry], stopped: 'rate_limited', after });
     cards.push(done.entry);
-    const late = Date.now() - started >= options.budgetMilliseconds || options.signal.aborted;
-    if (late && index < candidates.value.length - 1)
-      return ok({ cards, stopped: 'time', after: candidate.card });
   }
   return ok({ cards, stopped: null, after: null });
-}
-
-/**
- * Names the card a refresh that stopped at a failure goes on after: the last card it finished, else the card it went on after itself.
- * @param cards The cards it finished.
- * @param options The card it went on after.
- * @returns The card's id, or null to start from the first.
- */
-function lastOf(
-  cards: readonly RetextedCard[],
-  options: Pick<RetextOptions, 'after'>,
-): string | null {
-  return cards.at(-1)?.card ?? options.after ?? null;
 }

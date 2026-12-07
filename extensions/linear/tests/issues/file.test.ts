@@ -289,7 +289,15 @@ describe('linearTracker.retext', () => {
     'EDGAR is working on this item from logs: https://logs.example.com/a1\n\n* The log line.';
 
   test('replaces only the description and answers the card as Linear stores it after the write', async () => {
-    const { tracker, sent } = trackerWith([await fixture('retext')]);
+    const issue = {
+      title: 'Checkout fails',
+      description:
+        'EDGAR is working on this item from logs: https://logs.example.com/a1\n\n- The log line.',
+      updatedAt: '2026-12-07T10:00:00.000Z',
+      state: { type: 'started' },
+    };
+    const updated = answer(200, { data: { issueUpdate: { success: true, issue } } });
+    const { tracker, sent } = trackerWith([updated]);
     expect(await tracker.retext?.write(card, sentText, signal)).toEqual({
       ok: true,
       value: {

@@ -132,3 +132,41 @@ export function sameText(
   const today = cleanedText(title, body);
   return today.title === item.title && today.body === item.body;
 }
+
+/** A link whose text is its own target, with the target in angle brackets or bare. */
+const selfLinks = [/\[([^\]\n]*)\]\(<([^>\n]*)>\)/g, /\[([^\]\n]*)\]\(([^)\s]*)\)/g];
+
+/**
+ * Writes a text in a form that keeps every word and drops only the markdown a tracker may add or change when it stores the text: backslash escapes, a link whose text is its own target, star and plus bullets, trailing spaces and runs of blank lines. Words a person added still differ.
+ * @param text The text.
+ * @returns The text in that form.
+ */
+export function markdownNeutral(text: string): string {
+  const unescaped = text.replace(/\\([\\`*_{}[\]()#+\-.!|<>~])/g, '$1');
+  const linked = selfLinks.reduce(
+    (current, pattern) =>
+      current.replace(pattern, (whole: string, label: string, target: string) =>
+        label === target ? target : whole,
+      ),
+    unescaped,
+  );
+  return linked
+    .replace(/^(\s*)[*+] /gm, '$1- ')
+    .replace(/[ \t]+$/gm, '')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+/**
+ * Tells whether two texts say the same words once both are cleaned as items are stored and written as `markdownNeutral` writes them, so a tracker's own rewriting of a text Edgar wrote never reads as a person's edit; a poll's edit check stays exact with `sameText`.
+ * @param stored The text Edgar wrote or means to write.
+ * @param item The text a tracker holds, cleaned as an item is stored.
+ * @returns True when the words are the same.
+ */
+export function sameWords(stored: ItemText, item: ItemText): boolean {
+  const cleaned = cleanedText(stored.title, stored.body);
+  return (
+    markdownNeutral(cleaned.title) === markdownNeutral(item.title) &&
+    markdownNeutral(cleaned.body) === markdownNeutral(item.body)
+  );
+}

@@ -76,7 +76,7 @@ const soon = (seconds: number) => new Date(Date.now() + seconds * 1000).toISOStr
 const runItem = (card: string) => ({
   upstreamId: `ALERT-${card}`,
   title: 'Checkout fails',
-  body: 'The log line.\n\n* at checkout',
+  body: 'The log_line.\n\n* at checkout',
   labels: ['bug'],
   url: `https://logs.example.com/${card}`,
 });
@@ -89,11 +89,15 @@ const runItem = (card: string) => ({
 const newBody = (card: string) => cardBody('cards', runItem(card));
 
 /**
- * Rewrites a text as the tracker stores it, which turns star bullets into dashes.
+ * Rewrites a text as the tracker stores it: a bare link becomes a link whose text is its address, star bullets become dashes, and an underscore is escaped.
  * @param text The text sent.
  * @returns The text stored.
  */
-const normalised = (text: string) => text.replaceAll('* ', '- ');
+const trackerForm = (text: string) =>
+  text
+    .replace(/https:\/\/\S+/g, (link) => `[${link}](<${link}>)`)
+    .replaceAll('* ', '- ')
+    .replaceAll('_', '\\_');
 
 /**
  * Builds a card as the tracker stores it.
@@ -219,29 +223,58 @@ async function filedRun(
   return run;
 }
 
+/** A tracker that holds cards: reads answer what it holds, and a write stores the text in its own form while it answers the text as sent. */
+interface FakeTracker {
+  readonly retext: CardRetext;
+  readonly writes: string[];
+  readonly reads: string[];
+}
+
 /**
- * A tracker whose card reads as given and whose writes the tracker stores rewritten.
- * @param live The card as the tracker stores it before the write.
- * @param version The version the write answers.
- * @param during What happens while the write is under way, before it answers.
- * @returns The capability and the texts written.
+ * Builds a tracker that holds the given cards.
+ * @param cards The cards it holds, by id.
+ * @param version The version a write stores.
+ * @param during What happens while a write is under way, before it lands.
+ * @returns The tracker, the texts written and the cards read.
  */
 function trackerOf(
-  live: StoredCard | undefined,
+  cards: ReadonlyMap<string, StoredCard>,
   version: string,
   during?: () => Promise<void>,
-): { readonly retext: CardRetext; readonly writes: string[] } {
+): FakeTracker {
+  const held = new Map(cards);
   const writes: string[] = [];
+  const reads: string[] = [];
   const retext: CardRetext = {
-    read: async () => ok(live),
-    write: async (_card, body) => {
+    read: async (card) => {
+      reads.push(card);
+      return ok(held.get(card));
+    },
+    write: async (card, body) => {
       writes.push(body);
       await during?.();
-      return ok(stored({ title: live?.title ?? '', body: normalised(body) }, version));
+      const title = held.get(card)?.title ?? '';
+      held.set(card, stored({ title, body: trackerForm(body) }, version));
+      return ok(stored({ title, body }, version));
     },
   };
-  return { retext, writes };
+  return { retext, writes, reads };
 }
+
+/**
+ * Builds a tracker that holds one card.
+ * @param card The card's id.
+ * @param live The card as the tracker holds it.
+ * @param version The version a write stores.
+ * @param during What happens while the write is under way.
+ * @returns The tracker.
+ */
+const oneCard = (
+  card: string,
+  live: StoredCard,
+  version: string,
+  during?: () => Promise<void>,
+): FakeTracker => trackerOf(new Map([[card, live]]), version, during);
 
 /**
  * The options of one refresh over the mount cards.
@@ -257,7 +290,7 @@ function retextOptions(retext: CardRetext, overrides: Partial<RetextOptions> = {
     dryRun: false,
     budgetMilliseconds: 60_000,
     actor: admin,
-    redact: (value) => value,
+    outwardSecrets: [],
     signal: new AbortController().signal,
     ...overrides,
   };
@@ -337,16 +370,16 @@ async function lockWaited(): Promise<void> {
 }
 
 describe('refreshing the text of a filed card', () => {
-  test('writes the full text to a card whose run was cancelled, keeps what the tracker stored as its baseline, and the next poll of that version starts nothing', async () => {
+  test('writes the full text to a card whose run was cancelled, keeps the card as read back after the write as its baseline, and the next poll of that version starts nothing', async () => {
     const project = await oneFeed();
     await filedRun(project, 'r-a');
     const first = soon(60);
     expect(await poll(project, [filedCard('r-a', first, filedText('r-a'))])).toBe(0);
     const version = soon(120);
-    const { retext, writes } = trackerOf(stored(filedText('r-a'), first), version);
-    const report = await refresh(retext, ['EDG-r-a']);
-    const answered = { title: 'Checkout fails', body: normalised(newBody('r-a')) };
-    expect(writes).toEqual([newBody('r-a')]);
+    const tracker = oneCard('r-a', stored(filedText('r-a'), first), version);
+    const report = await refresh(tracker.retext, ['EDG-r-a']);
+    const answered = { title: 'Checkout fails', body: trackerForm(newBody('r-a')) };
+    expect(tracker.writes).toEqual([newBody('r-a')]);
     expect(report).toEqual({
       stopped: null,
       after: null,
@@ -377,6 +410,7 @@ describe('refreshing the text of a filed card', () => {
           tracker: 'cards',
           oldLength: filedText('r-a').body.length,
           newLength: newBody('r-a').length,
+          confirmed: true,
         },
       },
     ]);
@@ -389,8 +423,7 @@ describe('refreshing the text of a filed card', () => {
     await filedRun(project, 'r-b');
     const first = soon(60);
     expect(await poll(project, [filedCard('r-b', first, filedText('r-b'))])).toBe(0);
-    const version = soon(120);
-    await refresh(trackerOf(stored(filedText('r-b'), first), version).retext, ['EDG-r-b']);
+    await refresh(oneCard('r-b', stored(filedText('r-b'), first), soon(120)).retext, ['EDG-r-b']);
     const edit = filedCard('r-b', soon(180), editedText);
     expect(await poll(project, [edit])).toBe(1);
     expect(await edits(project)).toEqual([`retry:edit:r-b:${edit.version}`]);
@@ -402,31 +435,34 @@ describe('refreshing the text of a filed card', () => {
     const first = soon(60);
     expect(await poll(project, [filedCard('r-c', first, filedText('r-c'))])).toBe(0);
     const version = soon(120);
-    const answered = { title: 'Checkout fails', body: normalised(newBody('r-c')) };
+    const answered = { title: 'Checkout fails', body: trackerForm(newBody('r-c')) };
     const racing: Promise<number>[] = [];
     const during = async () => {
       racing.push(poll(project, [filedCard('r-c', version, answered)]));
       await lockWaited();
     };
-    await refresh(trackerOf(stored(filedText('r-c'), first), version, during).retext, ['EDG-r-c']);
+    const tracker = oneCard('r-c', stored(filedText('r-c'), first), version, during);
+    await refresh(tracker.retext, ['EDG-r-c']);
     expect(await Promise.all(racing)).toEqual([0]);
     expect(await edits(project)).toEqual([]);
     expect(await kept('r-c')).toMatchObject({ ...answered, baseline_body: answered.body });
   });
 
-  test('keeps the refreshed text when a poll that read the card before the write stores it after, so it starts nothing', async () => {
+  test('keeps the refreshed text when a poll that read the card before the write stores it after, and keeps a read of the same version', async () => {
     const project = await oneFeed();
     await filedRun(project, 'r-d');
     const first = soon(60);
     expect(await poll(project, [filedCard('r-d', first, filedText('r-d'))])).toBe(0);
     const version = soon(120);
-    await refresh(trackerOf(stored(filedText('r-d'), first), version).retext, ['EDG-r-d']);
+    await refresh(oneCard('r-d', stored(filedText('r-d'), first), version).retext, ['EDG-r-d']);
     expect(await poll(project, [filedCard('r-d', first, filedText('r-d'))])).toBe(0);
     expect(await edits(project)).toEqual([]);
     expect(await kept('r-d')).toMatchObject({ upstream_version: version });
+    expect(await poll(project, [filedCard('r-d', version, editedText)])).toBe(1);
+    expect(await kept('r-d')).toMatchObject({ ...editedText, upstream_version: version });
   });
 
-  test('skips a card that already says the new text, a closed card, a card a person edited and a card no run holds, writing nothing', async () => {
+  test('skips a card that already says the new text in the tracker form, a closed card, a card a person edited and a card no run holds, writing nothing', async () => {
     const project = await oneFeed();
     for (const card of ['s-same', 's-closed', 's-edited']) await filedRun(project, card);
     await database()
@@ -438,33 +474,31 @@ describe('refreshing the text of a filed card', () => {
       filedCard(card, first, filedText(card)),
     );
     expect(await poll(project, reads)).toBe(0);
-    const lives = new Map([
-      ['s-same', stored({ title: 'Checkout fails', body: newBody('s-same') }, first)],
-      ['s-closed', stored(filedText('s-closed'), first, false)],
-      ['s-edited', stored(editedText, first)],
-      ['s-none', stored(filedText('s-none'), first)],
-    ]);
-    const writes: string[] = [];
-    const retext: CardRetext = {
-      read: async (card) => ok(lives.get(card)),
-      write: async (_card, body) => {
-        writes.push(body);
-        return ok(stored(editedText, first));
-      },
-    };
+    const tracker = trackerOf(
+      new Map([
+        [
+          's-same',
+          stored({ title: 'Checkout fails', body: trackerForm(newBody('s-same')) }, first),
+        ],
+        ['s-closed', stored(filedText('s-closed'), first, false)],
+        ['s-edited', stored(editedText, first)],
+        ['s-none', stored(filedText('s-none'), first)],
+      ]),
+      soon(120),
+    );
     const keys = ['EDG-s-same', 'EDG-s-closed', 'EDG-s-edited', 'EDG-s-none'];
-    const report = await refresh(retext, keys);
+    const report = await refresh(tracker.retext, keys);
     expect(report.cards.map((card) => [card.card, card.outcome])).toEqual([
       ['s-same', 'same_text'],
       ['s-closed', 'closed'],
       ['s-edited', 'edited'],
       ['s-none', 'no_run'],
     ]);
-    expect(writes).toEqual([]);
+    expect(tracker.writes).toEqual([]);
     expect(await audited('s-edited')).toEqual([]);
   });
 
-  test('refreshes a card no poll read since filing only while it says what Edgar filed', async () => {
+  test('refreshes a card no poll read since filing while it says what Edgar filed in the tracker form, and skips one a person added words to', async () => {
     const project = await oneFeed();
     const runs = new Map<string, RunId>();
     for (const card of ['n-filed', 'n-edited']) runs.set(card, await filedRun(project, card));
@@ -480,21 +514,71 @@ describe('refreshing the text of a filed card', () => {
           }),
         ),
       );
-    const lives = new Map([
-      ['n-filed', stored(filedText('n-filed'), soon(60))],
-      ['n-edited', stored(editedText, soon(60))],
-    ]);
-    const retext: CardRetext = {
-      read: async (card) => ok(lives.get(card)),
-      write: async (_card, body) => ok(stored({ title: 'Checkout fails', body }, soon(120))),
-    };
-    const report = await refresh(retext, ['EDG-n-filed', 'EDG-n-edited']);
+    const added = `${filedText('n-edited').body}\n\nIt fails on Safari only.`;
+    const tracker = trackerOf(
+      new Map([
+        [
+          'n-filed',
+          stored(
+            { title: 'Checkout fails', body: trackerForm(filedText('n-filed').body) },
+            soon(60),
+          ),
+        ],
+        ['n-edited', stored({ title: 'Checkout fails', body: trackerForm(added) }, soon(60))],
+      ]),
+      soon(120),
+    );
+    const report = await refresh(tracker.retext, ['EDG-n-filed', 'EDG-n-edited']);
     expect(report.cards.map((card) => [card.card, card.outcome])).toEqual([
       ['n-filed', 'refreshed'],
       ['n-edited', 'edited'],
     ]);
-    expect(await kept('n-filed')).toMatchObject({ baseline_body: newBody('n-filed') });
+    expect(await kept('n-filed')).toMatchObject({ baseline_body: trackerForm(newBody('n-filed')) });
     expect(await kept('n-edited')).toMatchObject({ baseline_body: null });
+  });
+
+  test('keeps a write it cannot confirm with no text and no baseline, so the next read becomes the baseline and starts nothing', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'u-a');
+    const first = soon(60);
+    expect(await poll(project, [filedCard('u-a', first, filedText('u-a'))])).toBe(0);
+    const lost: ProviderError = {
+      code: 'error_tracker_unavailable',
+      kind: 'unavailable',
+      message: 'm',
+      fix: 'f',
+      retry: 'permanent',
+      progress: 'sent_without_answer',
+      provider: 'cards',
+      operation: 'issue.retext',
+      vendorCode: undefined,
+      target: undefined,
+      cause: undefined,
+    };
+    const reads: string[] = [];
+    const retext: CardRetext = {
+      read: async (card) => {
+        reads.push(card);
+        return reads.length === 1 ? ok(stored(filedText('u-a'), first)) : err(lost);
+      },
+      write: async () => err(lost),
+    };
+    const report = await refresh(retext, ['EDG-u-a']);
+    expect(report.cards).toMatchObject([
+      { card: 'u-a', outcome: 'failed', code: 'error_card_retext_unconfirmed' },
+    ]);
+    expect(await kept('u-a')).toEqual({
+      title: null,
+      body: null,
+      upstream_version: null,
+      baseline_title: null,
+      baseline_body: null,
+    });
+    expect(await audited('u-a')).toHaveLength(1);
+    const landed = { title: 'Checkout fails', body: trackerForm(newBody('u-a')) };
+    expect(await poll(project, [filedCard('u-a', soon(120), landed)])).toBe(0);
+    expect(await edits(project)).toEqual([]);
+    expect(await kept('u-a')).toMatchObject({ baseline_body: landed.body });
   });
 
   test('a dry run lists what it would write and writes nothing', async () => {
@@ -503,8 +587,8 @@ describe('refreshing the text of a filed card', () => {
     const first = soon(60);
     expect(await poll(project, [filedCard('d-a', first, filedText('d-a'))])).toBe(0);
     const before = await kept('d-a');
-    const { retext, writes } = trackerOf(stored(filedText('d-a'), first), soon(120));
-    const report = await refresh(retext, ['EDG-d-a'], { dryRun: true });
+    const tracker = oneCard('d-a', stored(filedText('d-a'), first), soon(120));
+    const report = await refresh(tracker.retext, ['EDG-d-a'], { dryRun: true });
     expect(report.cards).toEqual([
       {
         card: 'd-a',
@@ -516,7 +600,7 @@ describe('refreshing the text of a filed card', () => {
         code: null,
       },
     ]);
-    expect(writes).toEqual([]);
+    expect(tracker.writes).toEqual([]);
     expect(await kept('d-a')).toEqual(before);
     expect(await audited('d-a')).toEqual([]);
   });
@@ -556,28 +640,29 @@ describe('refreshing the text of a filed card', () => {
     });
   });
 
-  test('leaves a card an earlier refresh wrote without reading it, and goes on after the card it stopped at once its time is up', async () => {
+  test('leaves a card an earlier refresh wrote without reading it, goes on after the card it stopped at once its time is up, and refuses a card to go on after that does not exist', async () => {
     const project = await oneFeed();
-    for (const card of ['t-a', 't-b', 't-c']) await filedRun(project, card);
+    const cards = ['t-a', 't-b', 't-c'];
+    for (const card of cards) await filedRun(project, card);
     const first = soon(60);
-    const reads = ['t-a', 't-b', 't-c'].map((card) => filedCard(card, first, filedText(card)));
-    expect(await poll(project, reads)).toBe(0);
-    const reading: string[] = [];
-    const retext: CardRetext = {
-      read: async (card) => {
-        reading.push(card);
-        return ok(stored(filedText(card), first));
-      },
-      write: async (card, body) => ok(stored({ title: 'Checkout fails', body }, soon(120))),
-    };
-    const keys = ['EDG-t-a', 'EDG-t-b', 'EDG-t-c'];
-    const once = await refresh(retext, keys, { budgetMilliseconds: 0 });
+    expect(
+      await poll(
+        project,
+        cards.map((card) => filedCard(card, first, filedText(card))),
+      ),
+    ).toBe(0);
+    const tracker = trackerOf(
+      new Map(cards.map((card) => [card, stored(filedText(card), first)])),
+      soon(120),
+    );
+    const keys = cards.map((card) => `EDG-${card}`);
+    const once = await refresh(tracker.retext, keys, { budgetMilliseconds: 0 });
     expect(once).toMatchObject({
       stopped: 'time',
       after: 't-a',
       cards: [{ card: 't-a', outcome: 'refreshed' }],
     });
-    const rest = await refresh(retext, keys, { after: 't-a' });
+    const rest = await refresh(tracker.retext, keys, { after: 't-a' });
     expect(rest).toMatchObject({
       stopped: null,
       after: null,
@@ -586,12 +671,17 @@ describe('refreshing the text of a filed card', () => {
         { card: 't-c', outcome: 'refreshed' },
       ],
     });
-    const again = await refresh(retext, keys);
+    const again = await refresh(tracker.retext, keys);
     expect(again.cards.map((card) => card.outcome)).toEqual([
       'refreshed_before',
       'refreshed_before',
       'refreshed_before',
     ]);
-    expect(reading).toEqual(['t-a', 't-b', 't-c']);
+    expect(tracker.reads).toEqual(['t-a', 't-a', 't-b', 't-b', 't-c', 't-c']);
+    const unknown = await retextCards(
+      database(),
+      retextOptions(tracker.retext, { keys, after: 'no-such-card' }),
+    );
+    expect(unknown).toMatchObject({ ok: false, error: { code: 'error_card_after_unknown' } });
   });
 });

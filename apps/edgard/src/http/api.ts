@@ -36,6 +36,7 @@ import {
 } from '../handlers/grants';
 import { createFindToken, createTokenAuthentication } from '../handlers/tokens';
 import { createWrite, createWriting } from '../handlers/writings';
+import { secretsOf } from '../cards/ports';
 import type { Logger } from '../process/logger';
 import { mountHost, withSecrets } from '../process/mounts';
 import { providerEnvironment } from '../sessions/proxy';
@@ -365,6 +366,7 @@ function handlerDependencies(api: Held, runsRoot: string | undefined): HandlerDe
     redact: redactor(shareSecrets(environment, declared.variables)),
     feeders: feedersOf(mounts, api.context, database, logger),
     trackers: trackersOf(mounts, api.context, database, logger),
+    outwardSecrets: secretsOf(environment),
     ...(runsRoot === undefined ? {} : { runsRoot }),
     ...declared,
   };

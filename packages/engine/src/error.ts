@@ -52,6 +52,16 @@ export const errors = {
     description: 'The #{mount} tracker cannot replace the text of a card Edgar filed there.',
     fix: 'Nothing to do for its cards; their text stays as it was filed.',
   },
+  error_card_retext_unconfirmed: {
+    kind: 'unavailable',
+    description: 'The #{mount} tracker did not confirm the new text of card #{card}.',
+    fix: 'Nothing to do: the next poll that reads the card keeps its text as it stands, and no run starts from it.',
+  },
+  error_card_after_unknown: {
+    kind: 'not_found',
+    description: 'No card Edgar filed has the id #{card} to go on after.',
+    fix: 'Pass the after value an earlier answer named, or leave it out to start from the first card.',
+  },
   error_failure_cursor_invalid: {
     kind: 'invalid',
     description: 'The saved position of the #{mount} failure feed cannot be read.',
