@@ -11,6 +11,8 @@ import {
   type FoundCard,
   type ProviderError,
   type Result,
+  type StoredCard,
+  type UpstreamId,
 } from '@edgar/core';
 import { z } from 'zod';
 import { graphql } from '../client/graphql';
@@ -18,6 +20,7 @@ import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
 import { cardFilterOf } from './card';
 import type { LinearTrackerContext } from './find';
+import { closedTypes } from './shapes';
 
 const filingQuery = `query Filing($id: ID!, $team: String!, $names: [String!]!, $assignee: String!) {
   viewer { id }
@@ -93,6 +96,30 @@ const Incidents = z.object({
       .max(50),
     pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().max(500).nullable() }),
   }),
+});
+
+const storedFields = 'title description updatedAt state { type }';
+
+const textQuery = `query CardText($id: ID!) {
+  issues(first: 1, filter: { id: { eq: $id } }) { nodes { ${storedFields} } }
+}`;
+
+const retextMutation = `mutation Retext($id: String!, $input: IssueUpdateInput!) {
+  issueUpdate(id: $id, input: $input) { success issue { ${storedFields} } }
+}`;
+
+/** A card's text, version and state as Linear stores them. */
+const Stored = z.object({
+  title: z.string().max(4096),
+  description: z.string().max(1_048_576).nullable(),
+  updatedAt: z.iso.datetime(),
+  state: z.object({ type: z.string().max(50) }),
+});
+
+const StoredRead = z.object({ issues: z.object({ nodes: z.array(Stored).max(1) }) });
+
+const Retexted = z.object({
+  issueUpdate: z.object({ success: z.literal(true), issue: Stored }),
 });
 
 const teamKeysQuery = `query TeamKeys($first: Int!) {
@@ -311,4 +338,57 @@ export async function findCard(
       ? undefined
       : { id: upstreamId.parse(found.id), key: found.identifier, url: found.url },
   );
+}
+
+/**
+ * Maps a card as Linear stores it to the card a retext reads and answers.
+ * @param issue The card's title, description, version and state.
+ * @returns The stored card.
+ */
+function storedOf(issue: z.output<typeof Stored>): StoredCard {
+  return {
+    title: issue.title,
+    body: issue.description ?? '',
+    version: issue.updatedAt,
+    open: !closedTypes.has(issue.state.type),
+  };
+}
+
+/**
+ * Reads a card's title, description, version and state as Linear stores them, by its id.
+ * @param context The key and the fetcher.
+ * @param card The card's id.
+ * @param signal Cancels the call.
+ * @returns The card, undefined when Linear has no such card, or the classified failure.
+ */
+export async function readText(
+  context: LinearTrackerContext,
+  card: UpstreamId,
+  signal: AbortSignal,
+): Promise<Result<StoredCard | undefined, ProviderError>> {
+  const read = { query: textQuery, variables: { id: card }, operation: 'issue.text', target: card };
+  const answer = await sendFiling(context, { ...read, read: true, schema: StoredRead }, signal);
+  if (!answer.ok) return answer;
+  const found = answer.value.issues.nodes[0];
+  return ok(found === undefined ? undefined : storedOf(found));
+}
+
+/**
+ * Replaces a card's description, once, leaving its title and everything else alone, and answers the card as Linear stores it after the write, which Linear may have rewritten.
+ * @param context The key and the fetcher.
+ * @param card The card's id.
+ * @param body The new description.
+ * @param signal Cancels the call.
+ * @returns The card as stored, or the classified failure; a card Linear does not have is `error_linear_invalid`.
+ */
+export async function retextCard(
+  context: LinearTrackerContext,
+  card: UpstreamId,
+  body: string,
+  signal: AbortSignal,
+): Promise<Result<StoredCard, ProviderError>> {
+  const variables = { id: card, input: { description: body } };
+  const write = { query: retextMutation, variables, operation: 'issue.retext', target: card };
+  const answer = await sendFiling(context, { ...write, read: false, schema: Retexted }, signal);
+  return answer.ok ? ok(storedOf(answer.value.issueUpdate.issue)) : answer;
 }

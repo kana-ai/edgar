@@ -820,6 +820,18 @@ Role: admin.
 
 Starts a run for one card now, without waiting for the next poll. `<card>` is the card's id, key (such as `ENG-412` or `acme/web#12`) or link. The project's feeder for that mount reads the card and starts its run as a poll would, so a later poll starts no second run, and a card that has a run already answers with that run's id. `--mount` is needed when the project has feeders on several mounts. The answer waits a few seconds for a worker; when none has read the card yet, it names the request, and the run starts on the worker's next pass. A missing, closed or paused card is refused with its code. The linear, github and vanta feeders can read one card; others cannot yet. A vanta card is a failing test's id or link, with `:<project>` after it when the test fails in several projects. API: `POST /v1/projects/<project>/cards/<card>/runs`.
 
+### cards
+
+#### edgar cards retext
+
+```text
+edgar cards retext [--key <key>] [--after <card>] [--dry-run <boolean>]
+```
+
+Role: admin.
+
+Gives the open cards EDGAR filed for items that are no cards themselves, such as scanner findings and log incidents, the full text a new filing carries: a line naming where the item came from, then the item's whole text, built from the item of the card's newest run. It reads each card from its tracker, writes the new description, and keeps the text the tracker stores as the card's newest text and first read, so the next poll counts no edit and starts no run. A card the poll reads while the write is under way waits for it. It leaves a card as it is when the card is closed, no run of EDGAR's holds it, an earlier refresh wrote it, it already has the text, or a person edited its title or description; it never changes a title. It starts no run, posts no comment and sends no message, and writes one `card.text_refreshed` entry to the audit log per card. `--key` names cards by short key, such as `--key ENG-12,ENG-14`; without it every filed card is looked at. `--dry-run true` lists each card with the length of its text now and of the new text, and what would happen, and writes nothing. One call answers within a few seconds: when cards are left, the answer names the card to pass as `--after` to go on. It stops at a tracker's rate limit, and names the card to go on after. The linear tracker can refresh a text; a card on another tracker answers `error_card_retext_unsupported`. API: `POST /v1/cards/retexts`.
+
 ### credentials
 
 #### edgar credentials add

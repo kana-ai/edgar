@@ -1,0 +1,21 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json; charset=utf-8",
+    "x-ratelimit-requests-remaining": "2495",
+    "x-ratelimit-requests-reset": "1795840840448"
+  },
+  "body": {
+    "data": {
+      "issueUpdate": {
+        "success": true,
+        "issue": {
+          "title": "Checkout fails",
+          "description": "EDGAR is working on this item from logs: https://logs.example.com/a1\n\n- The log line.",
+          "updatedAt": "2026-12-07T10:00:00.000Z",
+          "state": { "type": "started" }
+        }
+      }
+    }
+  }
+}

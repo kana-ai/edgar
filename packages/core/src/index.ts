@@ -224,6 +224,7 @@ export {
   uuidOf,
   CardRequest,
   operationId,
+  type CardRetext,
   type FiledCard,
   type FoundCard,
   type FoundComment,
@@ -233,6 +234,7 @@ export {
   type AssigneeWrite,
   type OwedWrite,
   type Slot,
+  type StoredCard,
   type Tracker,
 } from './sources/tracker';
 export {

@@ -12,7 +12,7 @@ import {
 import { z } from 'zod';
 import { badAnswer, notSent } from '../client/mapping';
 import { errors } from '../error';
-import { fileCard, findCard, listIncidents, teamKeys } from './file';
+import { fileCard, findCard, listIncidents, readText, retextCard, teamKeys } from './file';
 import { findGroup, setGroup } from './group';
 import {
   ask,
@@ -501,5 +501,9 @@ export function linearTracker(context: LinearTrackerContext): Tracker {
     incidents: (query, signal) => listIncidents(context, query, signal),
     keyPrefixes: (signal) => teamKeys(context, signal),
     cardOf: (key, signal) => findCard(context, key, signal),
+    retext: {
+      read: (card, signal) => readText(context, card, signal),
+      write: (card, body, signal) => retextCard(context, card, body, signal),
+    },
   };
 }

@@ -229,6 +229,13 @@ export { pollFeed } from './feeds/poll';
 export { commitChecksOf, commitGaps } from './feeds/commits';
 export { retrust, type LiveAccess, type Retrusted } from './feeds/retrust';
 export { cardText, type CardText } from './feeds/filed';
+export {
+  retextCards,
+  type RetextedCard,
+  type RetextOptions,
+  type RetextOutcome,
+  type RetextReport,
+} from './feeds/retext';
 export { answerWords, replyAnswer } from './feeds/questions';
 export { type PollOptions, type PollTally } from './feeds/types';
 export { type RunItem } from './feeds/items';

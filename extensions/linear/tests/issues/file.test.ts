@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { cardIdOf, Secret, upstreamId } from '@edgar/core';
 import { recordId } from '../../src/issues/find';
 import { linearTracker } from '../../src/issues/write';
-import { answer, replay } from '../fixtures/replay';
+import { z } from 'zod';
+import { answer, fixture, replay } from '../fixtures/replay';
 
 const signal = new AbortController().signal;
 
@@ -278,5 +279,60 @@ describe('linearTracker.cardOf', () => {
   test('answers a failed read as a failure, never as no card', async () => {
     const { tracker } = trackerWith([answer(500, { errors: [{ message: 'down' }] })]);
     expect(await tracker.cardOf?.('ENG-12', signal)).toMatchObject({ ok: false });
+  });
+});
+
+describe('linearTracker.retext', () => {
+  const card = upstreamId.parse('5b1f7c2e-8d3a-4f6b-9c21-0a7e4d9b1c01');
+
+  const sentText =
+    'EDGAR is working on this item from logs: https://logs.example.com/a1\n\n* The log line.';
+
+  test('replaces only the description and answers the card as Linear stores it after the write', async () => {
+    const { tracker, sent } = trackerWith([await fixture('retext')]);
+    expect(await tracker.retext?.write(card, sentText, signal)).toEqual({
+      ok: true,
+      value: {
+        title: 'Checkout fails',
+        body: 'EDGAR is working on this item from logs: https://logs.example.com/a1\n\n- The log line.',
+        version: '2026-12-07T10:00:00.000Z',
+        open: true,
+      },
+    });
+    expect(sent[0]?.body).toMatchObject({
+      variables: { id: card, input: { description: sentText } },
+    });
+    const Input = z.object({ variables: z.object({ input: z.record(z.string(), z.unknown()) }) });
+    expect(Object.keys(Input.parse(sent[0]?.body).variables.input)).toEqual(['description']);
+  });
+
+  test('answers a card Linear does not have as a permanent invalid write, and a rate limit as temporary and refused', async () => {
+    const missing = trackerWith([await fixture('errors/missing')]);
+    expect(await missing.tracker.retext?.write(card, sentText, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_invalid', retry: 'permanent', progress: 'refused' },
+    });
+    const limited = trackerWith([await fixture('errors/limited')]);
+    expect(await limited.tracker.retext?.write(card, sentText, signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_linear_rate_limited', retry: 'temporary', progress: 'refused' },
+    });
+  });
+
+  test('reads the card as Linear stores it, closed for a completed state, and none when Linear has no such card', async () => {
+    const issue = {
+      title: 'Checkout fails',
+      description: null,
+      updatedAt: '2026-12-07T09:00:00.000Z',
+      state: { type: 'completed' },
+    };
+    const read = (nodes: readonly object[]) => answer(200, { data: { issues: { nodes } } });
+    const { tracker, sent } = trackerWith([read([issue]), read([])]);
+    expect(await tracker.retext?.read(card, signal)).toEqual({
+      ok: true,
+      value: { title: 'Checkout fails', body: '', version: issue.updatedAt, open: false },
+    });
+    expect(await tracker.retext?.read(card, signal)).toEqual({ ok: true, value: undefined });
+    expect(sent[0]?.body).toMatchObject({ variables: { id: card } });
   });
 });

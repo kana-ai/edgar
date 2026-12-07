@@ -47,6 +47,11 @@ export const errors = {
     description: 'The #{mount} feeder cannot read one card on its own.',
     fix: 'Wait for the next poll to read the card, or use a mount whose feeder can, such as linear or github.',
   },
+  error_card_retext_unsupported: {
+    kind: 'rejected',
+    description: 'The #{mount} tracker cannot replace the text of a card Edgar filed there.',
+    fix: 'Nothing to do for its cards; their text stays as it was filed.',
+  },
   error_failure_cursor_invalid: {
     kind: 'invalid',
     description: 'The saved position of the #{mount} failure feed cannot be read.',

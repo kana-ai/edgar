@@ -8,12 +8,14 @@ import {
   type Problem,
   type ProjectId,
   type Result,
+  type Tracker,
 } from '@edgar/core';
 import { read, transaction, type Database } from '@edgar/database';
-import { cardOutcome, requestCard, switchFeeds } from '@edgar/engine';
+import { cardOutcome, requestCard, retextCards, switchFeeds } from '@edgar/engine';
+import type { Redact } from '@edgar/runtime';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { errors } from '../error';
-import type { Handler, HandlerContext } from '../http/pipeline';
+import type { Handler, HandlerContext, Handlers } from '../http/pipeline';
 import { memberOf } from './pause';
 import { canSee } from './projects';
 
@@ -21,6 +23,16 @@ import { canSee } from './projects';
 export interface FeedsDependencies {
   readonly database: Database;
 }
+
+/** What refreshing filed cards' text needs: the database, the trackers built by mount id, and the redactor of the workspace's secrets, which every text sent to a tracker passes. */
+export interface RetextDependencies {
+  readonly database: Database;
+  readonly trackers: ReadonlyMap<string, Pick<Tracker, 'retext'>>;
+  readonly redact: Redact;
+}
+
+/** How long one refresh of filed cards' text looks at cards before it answers, under the server's idle timeout. */
+const retextBudgetMilliseconds = 6_000;
 
 /** How long a card ask waits for a worker to read the card, under the server's idle timeout. */
 const cardWaitMilliseconds = 8_000;
@@ -146,5 +158,43 @@ export function createCardsRun(dependencies: FeedsDependencies): Handler<'cardsR
       }),
     );
     return asked.ok ? outcomeOf(database, asked.value, context.signal) : asked;
+  };
+}
+
+/**
+ * Builds the handler that gives the open cards Edgar filed the full text a new filing carries, or on a dry run lists what would change; it starts no run and sends no message, and answers within a few seconds, naming the card the next call goes on after when cards are left.
+ * @param dependencies The database, the trackers and the redactor.
+ * @returns The handler.
+ */
+function createCardsRetext(dependencies: RetextDependencies): Handler<'cardsRetext'> {
+  return async (input, context) => {
+    const dryRun = input.dryRun ?? false;
+    const done = await retextCards(dependencies.database, {
+      trackers: dependencies.trackers,
+      keys: input.key,
+      after: input.after,
+      dryRun,
+      actor: memberOf(context.scope),
+      redact: dependencies.redact,
+      budgetMilliseconds: retextBudgetMilliseconds,
+      signal: context.signal,
+    });
+    return done.ok ? ok({ dryRun, ...done.value, cards: [...done.value.cards] }) : done;
+  };
+}
+
+/**
+ * Builds the handlers that pause and resume feeders, start a run for one card, and refresh filed cards' text.
+ * @param dependencies The database, the trackers and the redactor.
+ * @returns Those handlers, by route.
+ */
+export function cardHandlers(
+  dependencies: RetextDependencies,
+): Pick<Handlers, 'feedsPause' | 'feedsResume' | 'cardsRun' | 'cardsRetext'> {
+  return {
+    feedsPause: createFeedsPause(dependencies),
+    feedsResume: createFeedsResume(dependencies),
+    cardsRun: createCardsRun(dependencies),
+    cardsRetext: createCardsRetext(dependencies),
   };
 }
