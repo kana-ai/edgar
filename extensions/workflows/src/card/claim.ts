@@ -18,6 +18,7 @@ import {
   type NearChange,
 } from '../shared/state';
 import { carried } from '../shared/reply';
+import { plannedFields } from './implement';
 import { halted } from './tracker';
 
 /** One changed range of a file: its first base line and how many base lines it replaces. */
@@ -340,9 +341,6 @@ export async function earlyClaimed(
     ),
   );
 }
-
-/** The planned state's fields alone: parsing a later stage's state with it drops what the later stages added. */
-const plannedFields = z.object(Planned.shape);
 
 /**
  * Compares the run's change with the other open runs, as `claimed` says, and then with the open pull requests of its repository the read before found, whoever opened them, leaving out those an open run's claim already stands for: one that provably makes the same change ends the run as covered, naming it, and those that change some of the same lines differently are waited for as an open run is.

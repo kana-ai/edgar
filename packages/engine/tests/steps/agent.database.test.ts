@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ok, type ProviderError, type StepId } from '@edgar/core';
-import { transaction } from '@edgar/database';
+import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import {
   redactor,
@@ -21,10 +21,10 @@ import { budgetSignal } from '../../src/steps/budget';
 import type { AgentPort, AgentRequest, Answered } from '../../src/steps/port';
 import { outcomeUnknownText } from '../../src/steps/resume';
 import { replyAgainText } from '../../src/steps/turn';
-import { shutdownReason } from '../../src/machine/decide';
+import { outageTriesInRow, shutdownReason } from '../../src/machine/decide';
 import { defineAgentStep } from '../../src/steps/define';
 import { executeStep, insertStep } from '../../src/steps/execute';
-import type { StepOutcome, StepRow } from '../../src/steps/settle';
+import { requeuesOf, type StepOutcome, type StepRow } from '../../src/steps/settle';
 import type { Fence } from '../../src/store/leases';
 import { sendSignal } from '../../src/store/signals';
 import {
@@ -231,6 +231,109 @@ async function state(fence: Fence, step: StepId) {
     .orderBy('n')
     .execute();
   return { run, step: stepRow, sessions, journal };
+}
+
+/**
+ * Journals an event of the step at once, as the outcome commit writes it, with the step named in its data.
+ * @param fence The holder's fence.
+ * @param step The step.
+ * @param type A requeue or a retry.
+ * @param data The rest of the event's data.
+ * @returns Once journaled.
+ */
+async function journaled(
+  fence: Fence,
+  step: StepId,
+  type: 'run_requeued' | 'step_retry',
+  data: Readonly<Record<string, unknown>>,
+): Promise<void> {
+  await transaction(database, async (open) => {
+    const run = await open
+      .updateTable('runs')
+      .set((builder) => ({ event_count: builder('event_count', '+', 1) }))
+      .where('id', '=', fence.runId)
+      .returning(['epoch', 'event_count'])
+      .executeTakeFirstOrThrow();
+    await open
+      .insertInto('step_events')
+      .values({
+        run_id: fence.runId,
+        n: run.event_count,
+        step_id: type === 'step_retry' ? step : null,
+        epoch: run.epoch,
+        type,
+        actor_kind: 'engine',
+        actor_id: 'scheduler',
+        release,
+        data: jsonb({ ...data, step }),
+      })
+      .execute();
+    return ok(undefined);
+  });
+}
+
+/**
+ * A turn that fails at once with an overloaded model, paying for nothing.
+ * @returns The script.
+ */
+function overloadedTurn(): Script {
+  return scripted([], {
+    type: 'turn.ended',
+    outcome: 'failed',
+    failure: runtimeFailure('error_runtime_overloaded', {
+      runtime: 'edgar',
+      operation: 'messages',
+      retry: 'temporary',
+      progress: 'not_sent',
+      vendorCode: '529',
+      cause: undefined,
+    }),
+  });
+}
+
+/**
+ * Records a completed model request of a session of the step now, which is progress.
+ * @param fence The holder's fence.
+ * @param step The step.
+ * @returns Once recorded.
+ */
+async function answered(fence: Fence, step: StepId): Promise<void> {
+  const run = await database
+    .selectFrom('runs')
+    .select('project_id')
+    .where('id', '=', fence.runId)
+    .executeTakeFirstOrThrow();
+  const session = await database
+    .insertInto('sessions')
+    .values({
+      run_id: fence.runId,
+      step_id: step,
+      runtime: 'edgar',
+      model: 'test-model',
+      prefix_sha256: Buffer.alloc(32),
+      definition_sha256: Buffer.alloc(32),
+      status: 'closed',
+      closed_at: sql<Date>`now()`,
+    })
+    .returning('id')
+    .executeTakeFirstOrThrow();
+  await database
+    .insertInto('usage')
+    .values({
+      session_id: session.id,
+      request_key: crypto.randomUUID(),
+      run_id: fence.runId,
+      project_id: run.project_id,
+      model: 'test-model',
+      input_tokens: 1,
+      output_tokens: 1,
+      cache_read_tokens: 0,
+      cache_write_tokens: 0,
+      price_id: sql<string>`(SELECT id FROM prices ORDER BY id LIMIT 1)`,
+      cost_micro_usd: 0,
+      complete: true,
+    })
+    .execute();
 }
 
 /**
@@ -876,6 +979,64 @@ describe('the agent step', () => {
       code: 'error_run_deadline_passed',
     });
     expect(await endedComment(fence)).toBe(endedText('deadline'));
+  });
+
+  test('an agent step whose tries paid for a model call and ended in an outage six times in a row fails as exhausted', async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    for (let index = 0; index < outageTriesInRow - 1; index += 1) {
+      await answered(fence, step);
+      await journaled(fence, step, 'run_requeued', { afterSeconds: 1, kind: 'unavailable' });
+    }
+    await answered(fence, step);
+    const overloaded = fakePort(overloadedTurn());
+    expect(await execute(fence, step, overloaded.port)).toEqual({
+      step: 'failed',
+      run: 'failed',
+    });
+    expect((await state(fence, step)).step.failure).toMatchObject({
+      code: 'error_runtime_overloaded',
+      retry: 'exhausted',
+    });
+  });
+
+  test('an agent step whose tries paid nothing keeps waiting out an overload past six tries, since only the waits bound it', async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    for (let index = 0; index < 10; index += 1)
+      await journaled(fence, step, 'run_requeued', { afterSeconds: 1, kind: 'unavailable' });
+    expect(await execute(fence, step, fakePort(overloadedTurn()).port)).toEqual({
+      step: 'pending',
+      run: 'pending',
+    });
+  });
+
+  test("counts an agent step's paid outage tries only since its last retry", async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    const outage = { afterSeconds: 1, kind: 'unavailable' };
+    await answered(fence, step);
+    await journaled(fence, step, 'run_requeued', outage);
+    await answered(fence, step);
+    await journaled(fence, step, 'run_requeued', outage);
+    await journaled(fence, step, 'step_retry', { afterSeconds: 1, kind: 'internal' });
+    await answered(fence, step);
+    await journaled(fence, step, 'run_requeued', outage);
+    expect((await requeuesOf(database, fence.runId, step)).outageTries).toBe(1);
+  });
+
+  test("counts an agent step's paid outage tries only since its last rate-limit wait", async () => {
+    const fence = await runningRun(database);
+    const step = await stepOf(fence);
+    const outage = { afterSeconds: 1, kind: 'unavailable' };
+    await answered(fence, step);
+    await journaled(fence, step, 'run_requeued', outage);
+    await answered(fence, step);
+    await journaled(fence, step, 'run_requeued', outage);
+    await journaled(fence, step, 'run_requeued', { afterSeconds: 1, kind: 'rate_limited' });
+    await answered(fence, step);
+    await journaled(fence, step, 'run_requeued', outage);
+    expect((await requeuesOf(database, fence.runId, step)).outageTries).toBe(1);
   });
 
   test('a rate-limited turn waits out the limit without spending an attempt and resumes the same session', async () => {

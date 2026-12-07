@@ -78,7 +78,7 @@ describe('a change across repositories', () => {
       'owe:status',
       'agent:plan',
       'part:api',
-      `slot:${base}`,
+      `place:${base}`,
     ]);
     const [started] = state.started;
     expect(state.started).toHaveLength(1);

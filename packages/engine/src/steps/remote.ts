@@ -212,13 +212,16 @@ async function settleCall(
   if (interruption(execution.signal) === 'hand_back') return err(leaseLost(execution.fence));
   const settled = await transaction(execution.database, async (open) => {
     const requeues = outcome.ok
-      ? { outages: 0, rateLimits: 0 }
+      ? { outages: 0, rateLimits: 0, outageWaited: 0, outageSince: null, outageTries: 0 }
       : await requeuesOf(open, execution.fence.runId, row.id);
     const decision = decide(
       {
         delivery: definition.delivery,
         attempt: row.attempt,
         requeues: requeues.outages,
+        outageWaited: requeues.outageWaited,
+        outageSince: requeues.outageSince,
+        outageTries: null,
         rateLimited: requeues.rateLimits,
         retry: definition.retry,
         deadline: execution.deadline,
