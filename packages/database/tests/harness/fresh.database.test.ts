@@ -5,6 +5,9 @@ import { openMigrationDatabase } from '../../src/migrate/run';
 
 const server = openMigrationDatabase(serverURL());
 
+/** The advisory lock freshDatabase takes over the template, the orphan sweep and every drop. */
+const templateLock = 'edgar_template_';
+
 afterAll(async () => {
   await server.destroy();
 });
@@ -52,5 +55,29 @@ describe('freshDatabase', () => {
       () => 'failed',
     );
     expect({ dropped, roles: await rolesOf([name]) }).toEqual({ dropped: 'failed', roles: [] });
+  });
+
+  test('drops its database and login only while no orphan sweep can run, so a sweep never sees its login alone', async () => {
+    const fresh = await freshDatabase();
+    const name = new URL(fresh.applicationURL).username;
+    const seen = await server.connection().execute(async (connection) => {
+      await sql`SELECT pg_advisory_lock(hashtext(${templateLock}))`.execute(connection);
+      const dropping = fresh.drop();
+      try {
+        await Bun.sleep(300);
+        const database = await sql<{ name: string }>`
+          SELECT datname AS name FROM pg_database WHERE datname = ${name}`.execute(connection);
+        const roles = await sql<{ name: string }>`
+          SELECT rolname AS name FROM pg_roles WHERE rolname = ${name}`.execute(connection);
+        return { databases: database.rows.length, roles: roles.rows.map((row) => row.name) };
+      } finally {
+        await sql`SELECT pg_advisory_unlock(hashtext(${templateLock}))`.execute(connection);
+        await dropping;
+      }
+    });
+    expect({ during: seen, after: await rolesOf([name]) }).toEqual({
+      during: { databases: 1, roles: [name] },
+      after: [],
+    });
   });
 });
