@@ -105,6 +105,43 @@ describe('shown', () => {
     expect(section).toContain('- `/u` was not compared: two looks at the base commit differ.');
   });
 
+  test('counts the pages that never have a picture in one line, not one line each', () => {
+    const none = { outcome: 'unseen', before: undefined, after: undefined } as const;
+    const { section } = shown(
+      [
+        page('/same', { outcome: 'same' }),
+        page('/t1.html', { ...none, withheld: 'template' }),
+        page('/t2.html', { ...none, withheld: 'template' }),
+        page('/empty.html', { ...none, withheld: 'blank' }),
+        page('/l', { ...none, withheld: 'late' }),
+      ],
+      false,
+    );
+    expect(section).toBe(
+      [
+        '### Screenshots',
+        '',
+        'None of the 2 pages looked at looks different.',
+        '',
+        '- `/l` has no picture: it was not ready in time.',
+        '- 3 pages not counted: templates a server fills, or empty, so they never have a picture.',
+      ].join('\n'),
+    );
+  });
+
+  test('says no page can have a picture when every one is a template', () => {
+    const template = { outcome: 'unseen', withheld: 'template', before: undefined } as const;
+    expect(shown([page('/a.html', template)], false).section).toBe(
+      [
+        '### Screenshots',
+        '',
+        'No page this change reaches can have a picture.',
+        '',
+        '- 1 page not counted: templates a server fills, or empty, so they never have a picture.',
+      ].join('\n'),
+    );
+  });
+
   test('says what a shown page could not load, and that its scripts failed', () => {
     const { section } = shown(
       [page('/', { lost: ['cdn.example.com/x.css', '/a.js'], errors: 2 })],

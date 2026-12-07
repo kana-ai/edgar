@@ -125,7 +125,7 @@ Nothing itself. EDGAR puts the section on the pull request and keeps the picture
 - One window, 1280 by 800, in light colours. A picture is the whole page, up to 4000 pixels tall.
 - At most 40 pages are looked at, 30 seconds each and 200 seconds for one look, and at most 10 are shown.
 - A picture over 3 MiB, or a page with more than 80 KB of text, is not shown.
-- A page that does not answer 200, sends the reader to a sign-in, shows nothing, is a template that a server fills, or whose text holds what looks like a credential is not shown. Its name and the reason are.
+- A page that does not answer 200, sends the reader to a sign-in, or whose text holds what looks like a credential is not shown. Its name and the reason are. A page that never has a picture, a template that a server fills or one that shows nothing before and after the change, is not named or counted among the pages looked at: one line gives how many there are.
 - Text inside frames and pictures is not checked for credentials.
 - A page is waited for until it asks for nothing more, 10 seconds at most, and then shown as it is. A stream it keeps open is not waited for.
 - A build may take four minutes, and a server one minute to be ready.
