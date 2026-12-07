@@ -19,6 +19,18 @@ const headings = new Map<Outcome, string>([
   ['removed', 'is gone'],
 ]);
 
+/** Why a page has no picture by its nature, so a reader gets one count of them, not a line for each. */
+const natural = new Set<Reason | null>(['template', 'blank']);
+
+/**
+ * Whether a page has no picture by its nature, before and after alike, such as a template a server fills or a page that shows nothing.
+ * @param page The page.
+ * @returns Whether it does.
+ */
+function unpicturable(page: Compared): boolean {
+  return page.outcome === 'unseen' && natural.has(page.withheld);
+}
+
 /**
  * Writes a text a page gave as code no mark of it can leave.
  * @param text The text.
@@ -127,6 +139,7 @@ function pictured(
  * @returns The sentence.
  */
 function countOf(different: number, total: number, noun: Noun): string {
+  if (total === 0) return `No ${noun} this change reaches can have a picture.`;
   if (different > 0)
     return `${different} of ${total} ${total === 1 ? noun : plurals[noun]} ${different === 1 ? 'looks' : 'look'} different.`;
   return total === 1
@@ -135,7 +148,7 @@ function countOf(different: number, total: number, noun: Noun): string {
 }
 
 /**
- * Shows what a change did to the pages it reaches: the pages that look different, before and after, at most ten, and a note for each page a reader cannot see or should read with care.
+ * Shows what a change did to the pages it reaches: the pages that look different, before and after, at most ten, a note for each page a reader cannot see or should read with care, and one count of the pages that never have a picture, such as templates a server fills, which are not counted among those looked at.
  * @param pages The pages, compared.
  * @param full Whether pages were left out.
  * @param noun What a page is called.
@@ -143,8 +156,10 @@ function countOf(different: number, total: number, noun: Noun): string {
  */
 export function shown(pages: readonly Compared[], full: boolean, noun: Noun = 'page'): RunEvidence {
   if (pages.length === 0) return { section: '', files: [] };
-  const named =
+  const all =
     noun === 'page' ? pages : pages.map((page) => ({ ...page, path: page.path.slice(1) }));
+  const named = all.filter((page) => !unpicturable(page));
+  const skipped = all.length - named.length;
   const different = named.filter((page) => headings.has(page.outcome));
   const broken = named.filter((page) => page.outcome === 'broken');
   const pictures = different.slice(0, limits.pages).map(pictured);
@@ -156,8 +171,13 @@ export function shown(pages: readonly Compared[], full: boolean, noun: Noun = 'p
     ...(rest > 0 ? [`- ${rest} more notes are left out.`] : []),
     ...(more > 0 ? [`- ${more} more ${plurals[noun]} look different and are not shown.`] : []),
     ...(full ? [`- More ${plurals[noun]} than these exist; the rest were not looked at.`] : []),
+    ...(skipped === 0
+      ? []
+      : [
+          `- ${skipped} ${skipped === 1 ? noun : plurals[noun]} not counted: templates a server fills, or empty, so they never have a picture.`,
+        ]),
   ];
-  const total = pages.length;
+  const total = named.length;
   const section = [
     '### Screenshots',
     '',
