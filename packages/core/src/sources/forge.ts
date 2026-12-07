@@ -70,10 +70,11 @@ export interface OpenPull {
   readonly filesCut: boolean;
 }
 
-/** A repository's open pull requests, and whether that is all of them, false when the forge stopped at its page limit. */
+/** A repository's open pull requests, whether that is all of them, false when the forge stopped at its page limit, and whether the repository is private, on the forge's own word. */
 export interface OpenPulls {
   readonly pulls: readonly OpenPull[];
   readonly complete: boolean;
+  readonly private: boolean;
 }
 
 /** What a list of closed pull requests asks for: the repository, the branch they went into, the earliest close kept, whether a list the forge kept from a moment ago may answer, false when the reader must see every close up to now, and the most pages the forge reads. */

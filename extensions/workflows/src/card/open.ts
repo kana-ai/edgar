@@ -48,9 +48,8 @@ function openOf(repository: string, pull: OpenPull): OpenChange {
   };
 }
 
-/** What one read lists from: the forge, its list of open pull requests, the links of the pull requests the card's own runs opened, and the signal of its background reads. */
+/** What one read lists from: the forge's list of open pull requests, the links of the pull requests the card's own runs opened, and the signal of its background reads. */
 export interface Lister {
-  readonly forge: Forge;
   readonly listPulls: NonNullable<Forge['openPulls']>;
   readonly family: ReadonlySet<string>;
   readonly signal: AbortSignal;
@@ -78,20 +77,22 @@ export async function listerOf(
   if (!family.ok) return family;
   const background = inBackground(signal);
   return ok({
-    forge,
     listPulls: forge.openPulls,
     family: new Set(family.value),
     signal: background,
   });
 }
 
+/** Which open pull requests of a repository a read keeps: all of them, for the run's own repository, or only those Edgar opened, for another, and then none when that one is private and the run's is public. */
+type Kept = 'all' | { readonly publicOnly: boolean };
+
 /**
- * Lists one repository's open pull requests, none of the card's own runs, and only those Edgar opened unless asked for all; a list the forge cut is noted on the run's log, and a failure to list them is noted and lists none.
+ * Lists one repository's open pull requests, none of the card's own runs, as `Kept` says; a list the forge cut is noted on the run's log, and a failure to list them is noted and lists none.
  * @param ports The ports.
  * @param context The step's context.
  * @param lister What the read lists from.
  * @param repository The repository.
- * @param all Whether to keep pull requests a person or a fork opened too.
+ * @param kept Which of them to keep.
  * @returns The kept pull requests, oldest first, or undefined when the forge could not list them.
  */
 export async function listed(
@@ -99,10 +100,11 @@ export async function listed(
   context: StepContext,
   lister: Lister,
   repository: RepositoryName,
-  all: boolean,
+  kept: Kept,
 ): Promise<OpenChange[] | undefined> {
   const read = await lister.listPulls(repository, lister.signal);
   if (!read.ok) return unread(ports, context, undefined, read.error);
+  if (kept !== 'all' && kept.publicOnly && read.value.private) return [];
   if (!read.value.complete) {
     const what = `past ${repository}'s page limit`;
     ports.unchecked(context, problem(errors, 'error_open_unread', { what }));
@@ -110,24 +112,7 @@ export async function listed(
   return read.value.pulls
     .filter((pull) => !lister.family.has(pull.url))
     .map((pull) => openOf(repository, pull))
-    .filter((pull) => all || pull.byEdgar);
-}
-
-/**
- * Whether the run may read a repository of another project: always from a private repository, and from a public one only when the forge says that repository is public too, so text from a private repository never reaches a public one; a forge that cannot tell, or fails to, counts it as private.
- * @param state The seen state.
- * @param lister What the read lists from.
- * @param repository The other project's repository.
- * @returns True when the run may read it.
- */
-async function readable(
-  state: z.infer<typeof Seen>,
-  lister: Lister,
-  repository: RepositoryName,
-): Promise<boolean> {
-  if (state.project.private) return true;
-  const told = await lister.forge.repositoryPrivate?.(repository, lister.signal);
-  return told?.ok === true && !told.value;
+    .filter((pull) => kept === 'all' || pull.byEdgar);
 }
 
 /**
@@ -153,7 +138,7 @@ function othersOf(
 }
 
 /**
- * Lists the pull requests Edgar opened in the repositories of the workspace's other projects the run may read, as `readable` says, at most `parallelLimit` repositories at once, in their order.
+ * Lists the pull requests Edgar opened in the repositories of the workspace's other projects, none of a private one for a run on a public repository, so text from a private repository never reaches a public one, by the privacy the forge sends with each list, at most `parallelLimit` repositories at once, in their order.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The seen state.
@@ -167,14 +152,13 @@ async function elsewhere(
   lister: Lister,
 ): Promise<OpenChange[]> {
   const repositories = othersOf(ports, context, state);
+  const kept = { publicOnly: !state.project.private };
   const found: OpenChange[] = [];
   for (let start = 0; start < repositories.length; start += parallelLimit) {
     const batch = repositories.slice(start, start + parallelLimit);
     const read = await Promise.all(
-      batch.map(async (repository) =>
-        (await readable(state, lister, repository))
-          ? ((await listed(ports, context, lister, repository, false)) ?? [])
-          : [],
+      batch.map(
+        async (repository) => (await listed(ports, context, lister, repository, kept)) ?? [],
       ),
     );
     found.push(...read.flat());
@@ -206,7 +190,7 @@ function capped(
 }
 
 /**
- * Before triage, reads through the project's forge every open pull request of its repository, whoever opened it, each with the branch it goes into, and those Edgar opened, by the branch prefix of a run in the same repository, in the repositories of the workspace's other projects the run may read, as `readable` says, none of the card's own runs, oldest first: at most 15 of the run's repository and the rest of 30 from the others, so triage and the planner see a change already under way anywhere in the workspace, even one whose run ended. A replay reads none. Each read is background work and may take the list the forge kept from the last minute; a forge that cannot list them, a rate limit or any failure lists none for that repository, and a list cut short is noted on the run's log; none fails the run.
+ * Before triage, reads through the project's forge every open pull request of its repository, whoever opened it, each with the branch it goes into, and those Edgar opened, by the branch prefix of a run in the same repository, in the repositories of the workspace's other projects, none of a private one for a run on a public repository, none of the card's own runs, oldest first: at most 15 of the run's repository and the rest of 30 from the others, so triage and the planner see a change already under way anywhere in the workspace, even one whose run ended. A replay reads none. Each read is background work and may take the list the forge kept from the last minute; a forge that cannot list them, a rate limit or any failure lists none for that repository, and a list cut short is noted on the run's log; none fails the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The seen state.
@@ -221,7 +205,7 @@ export async function openRead(
 ): Promise<Result<z.infer<typeof Seen>, CallFailure>> {
   const lister = await listerOf(ports, context, state, signal);
   if (!lister.ok || lister.value === undefined) return lister.ok ? ok(state) : lister;
-  const own = await listed(ports, context, lister.value, state.project.repository, true);
+  const own = await listed(ports, context, lister.value, state.project.repository, 'all');
   const kept = capped(ports, context, own ?? [], ownLimit, 'this repository');
   const others = await elsewhere(ports, context, state, lister.value);
   const rest = capped(ports, context, others, openLimit - kept.length, 'the other repositories');

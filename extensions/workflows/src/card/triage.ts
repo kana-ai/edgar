@@ -605,14 +605,12 @@ export async function triaged(
 }
 
 /**
- * The earlier run triage named in its own "run" when it decided "nothing" or "wait", which the check after the plan may hold against, none for any other decision.
+ * The earlier run triage named in its own "run" when it decided "wait" and Edgar worked the card instead, since that run had planned, ended or was waited for enough, which the check after the plan may hold against; none for any other decision, so a "nothing" Edgar refused, as unproven or unconfirmed, never comes back as a cover.
  * @param verdict Triage's decision.
  * @returns The named run, or nothing.
  */
 function namedOf(verdict: TriageVerdict): { readonly namedRun?: string } {
-  const { decision, run } = verdict;
-  const named = (decision === 'nothing' || decision === 'wait') && run !== undefined;
-  return named ? { namedRun: run } : {};
+  return verdict.decision === 'wait' && verdict.run !== undefined ? { namedRun: verdict.run } : {};
 }
 
 /**

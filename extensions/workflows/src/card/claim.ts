@@ -183,34 +183,49 @@ async function landedEnd(
 type Waiting = NonNullable<Checked['waiting']>;
 
 /**
- * The wait for the open runs that change some of the run's lines differently, counted from the run's first overlap wait, the one before its checkout included; none when no open run does.
+ * The wait for the open runs that change some of the run's lines differently, from when its first such wait began, which the pull request does not show; none when no open run does.
  * @param ports The ports.
- * @param state The wait so far and when the wait before the checkout began, if any.
+ * @param waiting The wait so far, if any.
  * @param near The open runs that change some of its lines differently.
  * @returns The wait, or undefined.
  */
 function waitOf(
   ports: CardPorts,
-  state: { readonly waiting?: Waiting; readonly overlapSince?: string },
+  waiting: Waiting | undefined,
   near: readonly z.infer<typeof NearChange>[],
 ): Waiting | undefined {
   if (near.length === 0) return undefined;
-  const since = state.waiting?.since ?? state.overlapSince ?? ports.now().toISOString();
-  return { since, near: [...near] };
+  return { since: waiting?.since ?? ports.now().toISOString(), near: [...near] };
+}
+
+/** How long a run spent in its overlap waits so far, and when the wait it is coming back from began. */
+interface Waited {
+  readonly overlapWaited?: number;
+  readonly overlapFrom?: string;
 }
 
 /**
- * Whether a wait for other open runs is still under its 3 days.
+ * Counts the seconds a run spent in its overlap waits, the one it is coming back from included, so time between waits, such as review or a person's approval, never counts; then says whether it waits again, under the 3 days its overlap waits share, with the fields its state keeps: the total, and when the new wait begins, absent once it goes on.
  * @param ports The ports.
- * @param waiting The wait.
- * @returns True while the run still waits.
+ * @param state How long it waited so far.
+ * @param held Whether something still holds it.
+ * @returns Whether it waits, and the fields to keep.
  */
-function stillWaits(ports: CardPorts, waiting: Waiting): boolean {
-  return ports.now().getTime() - Date.parse(waiting.since) < overlapWaitSeconds * 1000;
+export function overlapBudget(
+  ports: CardPorts,
+  state: Waited,
+  held: boolean,
+): { readonly waits: boolean; readonly kept: { readonly overlapWaited?: number } & Waited } {
+  const back =
+    state.overlapFrom === undefined ? 0 : ports.now().getTime() - Date.parse(state.overlapFrom);
+  const overlapWaited = (state.overlapWaited ?? 0) + Math.max(0, Math.round(back / 1000));
+  const total = overlapWaited === 0 ? {} : { overlapWaited };
+  if (!held || overlapWaited >= overlapWaitSeconds) return { waits: false, kept: total };
+  return { waits: true, kept: { overlapWaited, overlapFrom: ports.now().toISOString() } };
 }
 
 /**
- * Sends a run that no other change covers on: to the branch, with its claim, when no open run changes its lines differently or the wait for them ran out, which keeps them for the pull request to name; otherwise to the wait, counted from its first.
+ * Sends a run that no other change covers on: to the branch, with its claim, when no open run changes its lines differently or the run's overlap waits ran out, which keeps them for the pull request to name; otherwise to the wait, as `overlapBudget` counts it.
  * @param ports The ports.
  * @param state The vetted state.
  * @param near The open runs that change some of its lines differently.
@@ -221,11 +236,11 @@ function onward(
   state: z.infer<typeof Vetted>,
   near: readonly z.infer<typeof NearChange>[],
 ): ClaimNext {
-  const { waiting: _waiting, ...rest } = state;
-  const wait = waitOf(ports, state, near);
-  if (wait === undefined) return new Jump('branch', { ...rest, claimed: true as const });
-  const kept = { ...rest, waiting: wait };
-  if (stillWaits(ports, wait)) return new Jump('overlap-wait', kept);
+  const { waiting, overlapWaited: _waited, overlapFrom: _from, ...rest } = state;
+  const wait = waitOf(ports, waiting, near);
+  const budget = overlapBudget(ports, state, wait !== undefined);
+  const kept = { ...rest, ...budget.kept, ...(wait === undefined ? {} : { waiting: wait }) };
+  if (budget.waits) return new Jump('overlap-wait', kept);
   return new Jump('branch', { ...kept, claimed: true as const });
 }
 
@@ -245,14 +260,14 @@ async function covering(
 ): Promise<Covered | readonly z.infer<typeof NearChange>[]> {
   const end = await landedEnd(ports, context, state);
   if (end !== undefined) return end;
-  const { moved, ...rest } = state;
+  const { moved, overlapFrom: _from, ...rest } = state;
   if (moved !== undefined && state.rebased === undefined && state.input.base === null)
     return new Jump('slot', { ...plannedFields.parse(rest), replan: null, rebased: moved });
   return compared(ports, context, state, own);
 }
 
 /**
- * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes ends it the same way: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told; an open pull request of the run's repository that provably makes the same change, whoever opened it, ends it the same way, naming that pull request. When a pull request it waited for merged without making the same change, the run goes back to a fresh checkout of the new base, once, and makes there only what is left. An open run or open pull request that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, for up to 3 days, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
+ * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes ends it the same way: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told; an open pull request of the run's repository that provably makes the same change, whoever opened it, ends it the same way, naming that pull request. When a pull request it waited for merged without making the same change, the run goes back to a fresh checkout of the new base, once, and makes there only what is left. An open run or open pull request that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, within the 3 days its overlap waits share, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
  * @param ports The ports.
  * @param context The step's context, whose transaction holds the lock and stores the claim.
  * @param state The vetted state.
@@ -271,7 +286,7 @@ export async function claimed(
 }
 
 /**
- * Before the first review round, checks the change as the claim does, with the lines `early-landed` read from the checkout, and claims nothing: a covered run ends, or goes back to a fresh checkout, exactly as at the claim, so no review is paid for a change another already makes; an open run that changes some of the same lines differently makes the run wait silently, checked again every 30 minutes for up to 3 days; any other run, a replay, and a run whose wait ran out go on to review with nothing of the check left on its state but when it began to wait, with no run named, so the check before the claim reads afresh, as after no wait, and the two waits share one 3-day limit.
+ * Before the first review round, checks the change as the claim does, with the lines `early-landed` read from the checkout, and claims nothing: a covered run ends, or goes back to a fresh checkout, exactly as at the claim, so no review is paid for a change another already makes; an open run that changes some of the same lines differently makes the run wait silently, checked again every 30 minutes within the 3 days every overlap wait of the run shares, as `overlapBudget` counts them; any other run, a replay, and a run whose waits ran out go on to review with nothing of the check left on its state but when it began to wait and how long it waited, with no run named, so the check before the claim reads afresh, as after no wait.
  * @param ports The ports.
  * @param context The step's context, whose transaction holds the claim lock while it reads the claims.
  * @param state The reviewable state, with the lines `early-landed` read.
@@ -289,19 +304,22 @@ export async function earlyClaimed(
     moved: _moved,
     pending: _pending,
     waiting,
+    overlapFrom: _from,
     ...rest
   } = state;
   if (hunks === undefined || hunks.length === 0) return ok(new Jump('stage-review', rest));
   const found = await covering(ports, context, state, hunks);
   if (found instanceof Jump) return ok(found);
-  const wait = waitOf(ports, state, found);
-  if (wait !== undefined && stillWaits(ports, wait))
-    return ok(new Jump('early-wait', { ...rest, waiting: wait }));
+  const wait = waitOf(ports, waiting, found);
+  const budget = overlapBudget(ports, state, wait !== undefined);
+  const kept = { ...rest, ...budget.kept };
+  if (budget.waits && wait !== undefined)
+    return ok(new Jump('early-wait', { ...kept, waiting: wait }));
   const since = (wait ?? waiting)?.since;
   return ok(
     new Jump(
       'stage-review',
-      since === undefined ? rest : { ...rest, waiting: { since, near: [] } },
+      since === undefined ? kept : { ...kept, waiting: { since, near: [] } },
     ),
   );
 }

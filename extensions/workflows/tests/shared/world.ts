@@ -241,10 +241,10 @@ export interface World {
   /** Each time the forge was asked for them: what was asked and whether it was background work, kept apart from the log, which the other tests read whole. */
   readonly closedReads: { readonly request: ClosedPullsRequest; readonly background: boolean }[];
   /** What the forge answers when asked for a repository's open pull requests, by repository; a repository not listed has none. */
-  readonly openLists: Map<string, Result<OpenPulls, ProviderError>>;
+  readonly openLists: Map<string, Result<Omit<OpenPulls, 'private'>, ProviderError>>;
   /** Each repository whose open pull requests the forge was asked for, and whether it was background work. */
   readonly openReads: { readonly repository: string; readonly background: boolean }[];
-  /** Whether the forge says a repository is private, by repository; a repository not listed fails to tell. */
+  /** Whether the forge says a repository is private with its open pull requests, by repository; a repository not listed is private. */
   readonly repositoryPrivates: Map<string, boolean>;
   /** What the forge answers when asked for one pull request by its number, before `pullRead`. */
   readonly pullReads: Map<number, Result<PullRequest, ProviderError>>;
@@ -566,17 +566,15 @@ function forge(state: World): Forge {
     },
     pull: async (_repository, number) =>
       state.pullReads.get(number) ?? state.pullRead ?? ok(livePull(state)),
-    repositoryPrivate: async (repository) => {
-      const told = state.repositoryPrivates.get(repository);
-      return told === undefined ? err(unexpected) : ok(told);
-    },
     closedPulls: async (request, signal) => {
       state.closedReads.push({ request, background: isBackground(signal) });
       return state.closedPulls;
     },
     openPulls: async (repository, signal) => {
       state.openReads.push({ repository, background: isBackground(signal) });
-      return state.openLists.get(repository) ?? ok({ pulls: [], complete: true });
+      const listed = state.openLists.get(repository) ?? ok({ pulls: [], complete: true });
+      const hidden = state.repositoryPrivates.get(repository) ?? true;
+      return listed.ok ? ok({ ...listed.value, private: hidden }) : listed;
     },
     patches: async (_repository, number) =>
       state.patchFailure === undefined

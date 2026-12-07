@@ -198,7 +198,6 @@ describe('what triage and the planner read of the open pull requests', () => {
       await drive(flow(state), state, fault);
       const seen = Seen.parse(state.stored.get('stage-triage'));
       expect(seen.open.map((pull) => pull.repository)).toEqual(['octo/example']);
-      expect(state.openReads.map((read) => read.repository)).not.toContain('octo/workers');
       expect(state.prompts.join('\n')).not.toContain('pull/624');
     }
   });
@@ -382,8 +381,20 @@ describe('the check against the open pull requests of the run repository', () =>
     expect(state.drafts).toHaveLength(1);
   });
 
-  test('an identical open pull request not updated in 14 days neither covers nor holds the run, and is noted', async () => {
+  test('an identical open pull request not updated in 14 days still covers the run', async () => {
     const state = stray(upgrade);
+    const stale = openPull('octo/example', 610, 'edgar/ended-run', {
+      updatedAt: new Date('2025-12-01T00:00:00Z'),
+    });
+    state.openLists.set('octo/example', ok({ pulls: [stale], complete: true }));
+    const driven = await drive(flow(state), state, fault);
+    expect(driven.cancelled?.code).toBe('error_change_covered');
+    expect(endedComment(state)).toContain(stranded);
+    expect(state.drafts).toEqual([]);
+  });
+
+  test('an open pull request not updated in 14 days that changes the same line differently never holds the run, and is noted', async () => {
+    const state = stray(otherVersion);
     const stale = openPull('octo/example', 610, 'edgar/ended-run', {
       updatedAt: new Date('2025-12-01T00:00:00Z'),
     });

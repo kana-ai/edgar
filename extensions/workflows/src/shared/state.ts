@@ -343,7 +343,7 @@ export const Finding = z.strictObject({
   personCheck: z.literal(true).exactOptional(),
 });
 
-/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any; `planWaits` how many times the run waited for a time its planner named, and `planWaitFrom` when its first such wait was decided, which the waits' days count from, both absent before the first; `namedRun` is the earlier run triage named in its own "run" when it decided "nothing" or "wait" and the card was worked instead, absent otherwise. */
+/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any; `planWaits` how many times the run waited for a time its planner named, and `planWaitFrom` when its first such wait was decided, which the waits' days count from, both absent before the first; `namedRun` is the earlier run triage named in its own "run" when it decided "wait" and the card was worked instead, absent otherwise; `overlapWaited` is how many seconds the run has spent in its overlap waits so far, before its checkout, before review and before its claim, which share one 3-day limit, kept through a plan made again, absent before the first. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
@@ -358,6 +358,7 @@ export const Triaged = Seen.extend({
   planWaits: z.int().min(1).max(planWaitLimit).exactOptional(),
   planWaitFrom: z.iso.datetime({ offset: true }).exactOptional(),
   namedRun: z.string().min(1).max(600).exactOptional(),
+  overlapWaited: z.int().min(0).exactOptional(),
 });
 
 /** While the run waits for the time its planner named before planning again: that time, as an ISO time with its offset. */
@@ -383,11 +384,11 @@ export const Deciding = Triaged.extend({
   }),
 });
 
-/** After the plan was saved and the input and configuration frozen; `overlapSince` is when the run first began to wait, before its checkout, for an earlier open run or an open pull request that may make the same change, kept from then on so every overlap wait of the run shares one 3-day limit. */
+/** After the plan was saved and the input and configuration frozen; `overlapFrom` is when the overlap wait the run is in, or coming back from, began, before its checkout, before review or before its claim, absent once it goes on. */
 export const Planned = Triaged.extend({
   plan: Plan,
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
-  overlapSince: z.iso.datetime().exactOptional(),
+  overlapFrom: z.iso.datetime().exactOptional(),
 });
 
 /** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */

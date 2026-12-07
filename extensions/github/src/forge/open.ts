@@ -14,6 +14,7 @@ const bodyLimit = 500;
 
 const openQuery = `query ($owner: String!, $name: String!, $first: Int!, $files: Int!, $after: String) {
   repository(owner: $owner, name: $name) {
+    isPrivate
     pullRequests(states: [OPEN], first: $first, after: $after, orderBy: {field: CREATED_AT, direction: ASC}) {
       pageInfo { hasNextPage endCursor }
       nodes {
@@ -47,6 +48,7 @@ const OpenNode = z.object({
 /** The data of one page of the GraphQL list. */
 const OpenPage = z.object({
   repository: z.object({
+    isPrivate: z.boolean(),
     pullRequests: z.object({
       pageInfo: z.object({ hasNextPage: z.boolean(), endCursor: z.string().max(200).nullable() }),
       nodes: z.array(OpenNode).max(pageSize),
@@ -61,7 +63,7 @@ const OpenPage = z.object({
  * @param repository The repository as owner/name.
  * @param after The cursor the page starts after, null for the first.
  * @param signal Cancels the call.
- * @returns The page's pull requests and the cursor of the next page, null when the list ends there, or the failure.
+ * @returns The page's pull requests, the cursor of the next page, null when the list ends there, and whether the repository is private, or the failure.
  */
 async function readPage(
   context: GithubForgeContext,
@@ -69,7 +71,12 @@ async function readPage(
   repository: string,
   after: string | null,
   signal: AbortSignal,
-): Promise<Result<{ readonly pulls: OpenPull[]; readonly next: string | null }, ProviderError>> {
+): Promise<
+  Result<
+    { readonly pulls: OpenPull[]; readonly next: string | null; readonly private: boolean },
+    ProviderError
+  >
+> {
   const [owner = '', name = ''] = repository.split('/');
   const variables = { owner, name, first: pageSize, files: fileLimit, after };
   const read = await query(
@@ -96,11 +103,12 @@ async function readPage(
       filesCut: (node.files?.totalCount ?? 0) > (node.files?.nodes.length ?? 0),
     };
   });
-  return ok({ pulls, next: pageInfo.hasNextPage ? pageInfo.endCursor : null });
+  const next = pageInfo.hasNextPage ? pageInfo.endCursor : null;
+  return ok({ pulls, next, private: read.value.repository.isPrivate });
 }
 
 /**
- * Lists a repository's open pull requests into any branch, oldest first, page by page, at most 10 pages of 50, saying whether the list is whole; a list kept from the last minute answers, and a failed read is never kept.
+ * Lists a repository's open pull requests into any branch, oldest first, page by page, at most 10 pages of 50, saying whether the list is whole and whether the repository is private, so a reader needs no other call to tell; a list kept from the last minute answers, and a failed read is never kept.
  * shortcut: past 500 open pull requests, and past 100 files of one, the rest is not read; the list says it is cut, so the reader notes it.
  * @param context The token and the fetcher.
  * @param cache The forge's kept lists.
@@ -120,6 +128,7 @@ export async function openPulls(
   if (kept !== undefined && Date.now() - kept.at < listSeconds * 1000) return ok(kept.list);
   const pulls: OpenPull[] = [];
   let after: string | null = null;
+  let hidden = true;
   for (let page = 0; page < pageLimit; page += 1) {
     const read: Awaited<ReturnType<typeof readPage>> = await readPage(
       context,
@@ -130,10 +139,11 @@ export async function openPulls(
     );
     if (!read.ok) return read;
     pulls.push(...read.value.pulls);
+    hidden = read.value.private;
     after = read.value.next;
     if (after === null) break;
   }
-  const list = { pulls, complete: after === null };
+  const list = { pulls, complete: after === null, private: hidden };
   cache.open.set(repository, { at: Date.now(), list });
   return ok(list);
 }

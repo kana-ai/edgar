@@ -342,11 +342,11 @@ function sinceOf(state: Checked, now: number): Date {
 /** What the open pull requests of the run's repository hold against its change. */
 type Pending = NonNullable<Checked['pending']>;
 
-/** How long an open pull request may go without an update and still hold or cover a run, in days. */
+/** How long an open pull request may go without an update and still hold a run, in days; one that makes the very same change covers it however old. */
 export const staleDays = 14;
 
 /**
- * Picks the open pull requests a check compares: those into the project's default branch that share a file with the change, none of its card's own runs and none not updated in `staleDays`, at most 10, oldest first; on the run's log it notes a stale one that shares a file, one that changes more files than the forge listed and shares none of those listed, and more than 10 that share one.
+ * Picks the open pull requests a check compares: those into the project's default branch that share a file with the change, none of its card's own runs, at most 10, oldest first; on the run's log it notes one that changes more files than the forge listed and shares none of those listed, and more than 10 that share one.
  * @param ports The ports.
  * @param context The step's context.
  * @param search What the check reads against.
@@ -368,16 +368,10 @@ function sharing(
     ports.unchecked(context, problem(errors, 'error_open_unread', { what }));
   const cut = into.filter((pull) => pull.filesCut && !shares(pull)).length;
   if (cut > 0) note(`${cut} that change more files than the forge lists`);
-  const since = ports.now().getTime() - staleDays * day;
   const shared = into.filter(shares);
-  for (const pull of shared.filter((each) => each.updatedAt.getTime() < since)) {
-    const found = problem(errors, 'error_open_stale', { title: pull.title, days: `${staleDays}` });
-    ports.unchecked(context, found);
-  }
-  const fresh = shared.filter((pull) => pull.updatedAt.getTime() >= since);
-  if (fresh.length > candidateLimit)
-    note(`${fresh.length - candidateLimit} that share a file with this change`);
-  return fresh.slice(0, candidateLimit);
+  if (shared.length > candidateLimit)
+    note(`${shared.length - candidateLimit} that share a file with this change`);
+  return shared.slice(0, candidateLimit);
 }
 
 /**
@@ -402,7 +396,7 @@ async function unmoved(
 }
 
 /**
- * Compares the run's change with every open pull request of its repository into its default branch, whoever opened it, as `sharing` picks them, by `likeness` on their patches: the first that provably makes the same change and whose head, read afresh, is the one compared, and those that change some of the same lines differently, a moved one among them; a shared file whose lines cannot be read is noted and counts as neither. A forge that cannot list them or read a patch, and a list the forge cut, are noted on the run's log, never covered and never failed.
+ * Compares the run's change with every open pull request of its repository into its default branch, whoever opened it, as `sharing` picks them, by `likeness` on their patches: the first that provably makes the same change and whose head, read afresh, is the one compared, however old, and those updated in the last `staleDays` that change some of the same lines differently, a moved one among them, an older one being noted instead; a shared file whose lines cannot be read is noted and counts as neither. A forge that cannot list them or read a patch, and a list the forge cut, are noted on the run's log, never covered and never failed.
  * @param ports The ports.
  * @param context The step's context.
  * @param forge The project's forge.
@@ -429,8 +423,11 @@ async function pendingOf(
     const change = { title: pull.title.slice(0, 1000), url: pull.url };
     const same = found.value === 'same' && (await unmoved(ports, context, forge, search, pull));
     if (same) return { same: change, near };
-    if (found.value !== 'apart' && found.value !== 'unknown' && near.length < nearLimit)
-      near.push(change);
+    if (found.value === 'apart' || found.value === 'unknown') continue;
+    if (pull.updatedAt.getTime() < ports.now().getTime() - staleDays * day) {
+      const days = `${staleDays}`;
+      ports.unchecked(context, problem(errors, 'error_open_stale', { title: pull.title, days }));
+    } else if (near.length < nearLimit) near.push(change);
   }
   return { near };
 }

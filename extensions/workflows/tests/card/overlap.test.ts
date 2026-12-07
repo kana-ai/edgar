@@ -73,14 +73,15 @@ function flow(state: World, answer: Answer, paths: readonly string[] = [requirem
   return built.value;
 }
 
-/** Triage's "nothing" naming the earlier run by its link. */
+/** Triage's "wait" naming the earlier run by its link, which Edgar works since that run already planned. */
 const named: Answer = {
   reason: 'My run for ACME-3020 already upgrades docling, docling-slim and pypdf in that file.',
   run: earlier.url,
+  decision: 'wait',
 };
 
 describe('the check after the plan against earlier open runs', () => {
-  test('ends as covered, before any checkout or implementer, a plan an earlier run triage named in its own "run" already makes, once that run opened its pull request', async () => {
+  test('ends as covered, before any checkout or implementer, a plan an earlier run triage waited for by its own "run" already makes, once that run opened its pull request', async () => {
     const state = world();
     const workflow = flow(state, named);
     state.others = [{ ...earlier, pull: earlierPull }];
@@ -114,6 +115,7 @@ describe('the check after the plan against earlier open runs', () => {
 
   test('never ends as covered on what triage wrote in its reason, a key that only begins the earlier one, its short title, or a plan path outside its plan', async () => {
     const answers: [Answer, readonly string[]][] = [
+      [{ reason: 'Already covered by that run.', run: earlier.url }, [requirements]],
       [
         {
           reason:
@@ -121,10 +123,10 @@ describe('the check after the plan against earlier open runs', () => {
         },
         [requirements],
       ],
-      [{ reason: 'Covered elsewhere.', run: 'ACME-302' }, [requirements]],
-      [{ reason: 'Covered elsewhere.', run: 'Upgrade' }, [requirements]],
+      [{ reason: 'Covered elsewhere.', run: 'ACME-302', decision: 'wait' }, [requirements]],
+      [{ reason: 'Covered elsewhere.', run: 'Upgrade', decision: 'wait' }, [requirements]],
       [
-        { reason: 'Covered.', run: 'https://example.com/tracker/ACME-3020' },
+        { reason: 'Covered.', run: 'https://example.com/tracker/ACME-3020', decision: 'wait' },
         [requirements, 'worker/app/main.py'],
       ],
       [
@@ -140,6 +142,39 @@ describe('the check after the plan against earlier open runs', () => {
       expect(driven.cancelled).toBeUndefined();
       expect(driven.reached).toContain('slot');
     }
+  });
+
+  test('a "nothing" Edgar refused as unproven never comes back as a cover, even naming an earlier run with its pull request on the same file', async () => {
+    const interfacer = 'worker/app/blocks/interfacer/requirements.txt';
+    const numpy = {
+      trust: 'team',
+      item: {
+        ...finding.item,
+        upstreamId: 'scanner/finding-91',
+        key: 'scanner/finding-91',
+        title: 'Vulnerable numpy in the interfacer worker',
+        body: 'numpy needs its fixed release.',
+        url: 'https://example.com/scanner/finding-91',
+        findings: ['scanner/finding-91'],
+        targets: ['octo/example|pypi|numpy'],
+      },
+    };
+    const pyav = {
+      title: 'Upgrade PyAV',
+      key: 'ACME-610',
+      url: 'https://example.com/tracker/ACME-610',
+      targets: ['octo/example|pypi|av'],
+      paths: [interfacer],
+      pull: { title: 'Upgrade PyAV', url: 'https://example.com/octo/example/pull/610' },
+    };
+    const state = world();
+    const answer = { reason: 'My run for ACME-610 already changes that file.', run: pyav.url };
+    const workflow = flow(state, answer, [interfacer]);
+    state.others = [pyav];
+    const driven = await drive(workflow, state, numpy);
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached).toContain('plan-overlap');
+    expect(driven.reached).toContain('slot');
   });
 
   test('waits silently for an earlier run that plans the same file and has no pull request yet, then goes on once it opened one', async () => {
@@ -181,7 +216,7 @@ describe('the check after the plan against earlier open runs', () => {
     const driven = await drive(flow(state, { reason: 'Raise the floors.' }), state, finding);
     expect(driven.reached.filter((step) => step === 'plan-overlap-wait')).toHaveLength(1);
     expect(driven.reached).toContain('slot');
-    expect(state.stored.get('slot')).toMatchObject({ overlapSince: '2026-01-02T03:04:05.000Z' });
+    expect(state.stored.get('slot')).toMatchObject({ overlapWaited: 4 * 24 * 3600 });
   });
 });
 
@@ -252,6 +287,20 @@ describe('the check after the plan against the open pull requests of its reposit
     const driven = await drive(workflow, state, finding);
     expect(driven.reached).toContain('plan-overlap-wait');
     expect(driven.reached).toContain('slot');
+  });
+
+  test('never waits for a person or a bot that changes every planned path without naming a package of the card, nor for a live run pull request, which the run rules weigh', async () => {
+    const people = holding(
+      stranded({ head: 'feature/refactor', title: 'Tidy requirements', body: '' }),
+    );
+    const workflow = flow(people, { reason: 'Raise the floors.' });
+    people.others = [];
+    expect((await drive(workflow, people, finding)).reached).not.toContain('plan-overlap-wait');
+    const live = holding(stranded({ head: 'edgar/live-run', title: 'Bump docling' }));
+    const second = flow(live, { reason: 'Raise the floors.' });
+    const pull = { title: 'Bump docling', url: 'https://example.com/octo/example/pull/610' };
+    live.others = [{ title: 'Another card', key: 'ACME-1', paths: ['other.txt'], pull }];
+    expect((await drive(second, live, finding)).reached).not.toContain('plan-overlap-wait');
   });
 
   test('never waits for one into another branch, from a fork, not updated in 14 days, or that shares a path but names no package of the card', async () => {

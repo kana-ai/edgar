@@ -32,6 +32,7 @@ function page(numbers: readonly number[], next: string | null, head = 'a'.repeat
   return {
     data: {
       repository: {
+        isPrivate: false,
         pullRequests: {
           pageInfo: { hasNextPage: next !== null, endCursor: next },
           nodes: numbers.map((number) => ({
@@ -60,6 +61,7 @@ describe('openPulls', () => {
     ]);
     const read = await openPulls(context, cache, 'octo/example', signal);
     expect(read.ok && read.value.complete).toBe(true);
+    expect(read.ok && read.value.private).toBe(false);
     expect(read.ok && read.value.pulls.map((pull) => pull.number)).toEqual([610, 624]);
     expect(read.ok && read.value.pulls[0]).toMatchObject({
       head: 'edgar/run-610',
@@ -117,6 +119,7 @@ describe('openPulls', () => {
       ...answered,
       data: {
         repository: {
+          isPrivate: true,
           pullRequests: {
             ...answered.data.repository.pullRequests,
             nodes:
@@ -141,6 +144,7 @@ describe('openPulls', () => {
       base: 'release/2',
       filesCut: true,
     });
+    expect(read.ok && read.value.private).toBe(true);
   });
 
   test('refuses a bad repository name without a request', async () => {
