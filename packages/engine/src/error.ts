@@ -57,6 +57,12 @@ export const errors = {
     description: 'The #{mount} tracker did not confirm the new text of card #{card}.',
     fix: 'Nothing to do: the next poll that reads the card keeps its text as it stands, and no run starts from it.',
   },
+  error_card_retext_busy: {
+    kind: 'conflict',
+    description:
+      'A poll read card #{card} while its text was being refreshed, so nothing was written.',
+    fix: 'Refresh it again; the next refresh looks at the card once more.',
+  },
   error_card_after_unknown: {
     kind: 'not_found',
     description: 'No card Edgar filed has the id #{card} to go on after.',

@@ -16,7 +16,7 @@ import {
 } from '@edgar/core';
 import { jsonb, transaction } from '@edgar/database';
 import { asOwner, freshDatabase, type FreshDatabase } from '@edgar/database/harness';
-import { sql } from 'kysely';
+import { sql, type RawBuilder } from 'kysely';
 import { owe } from '../../src/delivery/owe';
 import { cardBody } from '../../src/feeds/mirror';
 import { pollFeed } from '../../src/feeds/poll';
@@ -394,13 +394,16 @@ async function lockWaited(): Promise<void> {
 }
 
 /**
- * Holds the filed cards table against every update for one second in a transaction of the owner's, so a refresh's update of a record fails on its lock timeout.
- * @returns Once the table is held, the transaction that releases it.
+ * Holds what a locking statement locks for one second in a transaction of the owner's, so a refresh that needs it fails on its lock timeout.
+ * @param statement The statement that takes the lock.
+ * @returns Once the lock is held, the transaction that releases it.
  */
-async function tableHeld(): Promise<{ readonly released: Promise<unknown> }> {
+async function ownerHeld(
+  statement: RawBuilder<unknown>,
+): Promise<{ readonly released: Promise<unknown> }> {
   const { promise: holding, resolve } = Promise.withResolvers<undefined>();
   const released = asOwner(database(), async (open) => {
-    await sql`LOCK TABLE filed_cards IN SHARE MODE`.execute(open);
+    await statement.execute(open);
     resolve(undefined);
     await Bun.sleep(1_000);
   });
@@ -725,7 +728,8 @@ describe('refreshing the text of a filed card', () => {
     const retext: CardRetext = {
       write: tracker.retext.write,
       read: async (card, signal) => {
-        if (tracker.writes.length > 0) held.push(await tableHeld());
+        if (tracker.writes.length > 0)
+          held.push(await ownerHeld(sql`LOCK TABLE filed_cards IN SHARE MODE`));
         return tracker.retext.read(card, signal);
       },
     };
@@ -859,5 +863,85 @@ describe('refreshing the text of a filed card', () => {
     expect(tracker.writes).toHaveLength(1);
     expect(tracker.writes.join('')).toContain('The value ');
     expect(tracker.writes.join('')).not.toContain(secret);
+  });
+  test('leaves a card busy and writes nothing when a poll stores it between the two transactions, and refreshes it on the next refresh', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'p-a');
+    const first = soon(60);
+    expect(await poll(project, [filedCard('p-a', first, filedText('p-a'))])).toBe(0);
+    const tracker = oneCard('p-a', stored(filedText('p-a'), first), soon(120));
+    const racing: Promise<number>[] = [];
+    const retext: CardRetext = {
+      write: tracker.retext.write,
+      read: async (card, signal) => {
+        if (racing.length === 0) {
+          racing.push(poll(project, [filedCard('p-a', first, filedText('p-a'))]));
+          await lockWaited();
+        }
+        return tracker.retext.read(card, signal);
+      },
+    };
+    const report = await refresh(retext, ['EDG-p-a']);
+    expect(await Promise.all(racing)).toEqual([0]);
+    expect(report.cards).toMatchObject([
+      { card: 'p-a', outcome: 'failed', code: 'error_card_retext_busy' },
+    ]);
+    expect(tracker.writes).toEqual([]);
+    expect(await kept('p-a')).toMatchObject({ ...filedText('p-a'), upstream_version: first });
+    expect(await edits(project)).toEqual([]);
+    const again = await refresh(tracker.retext, ['EDG-p-a']);
+    expect(again.cards).toMatchObject([{ card: 'p-a', outcome: 'refreshed' }]);
+  });
+
+  test('reads the card again before the write, leaves it when a person edited it since the first read, and puts its record back so the edit still starts its retry', async () => {
+    const project = await oneFeed();
+    await filedRun(project, 'e-a');
+    const first = soon(60);
+    expect(await poll(project, [filedCard('e-a', first, filedText('e-a'))])).toBe(0);
+    const before = await kept('e-a');
+    const edited = soon(90);
+    const reads: string[] = [];
+    const writes: string[] = [];
+    const retext: CardRetext = {
+      read: async (card) => {
+        reads.push(card);
+        return ok(
+          reads.length === 1 ? stored(filedText('e-a'), first) : stored(editedText, edited),
+        );
+      },
+      write: async (card, body) => {
+        writes.push(body);
+        return ok(stored({ title: card, body }, soon(120)));
+      },
+    };
+    const report = await refresh(retext, ['EDG-e-a']);
+    expect(report.cards).toMatchObject([{ card: 'e-a', outcome: 'edited' }]);
+    expect(writes).toEqual([]);
+    expect(await kept('e-a')).toEqual(before);
+    expect(await poll(project, [filedCard('e-a', edited, editedText)])).toBe(1);
+    expect(await edits(project)).toEqual([`retry:edit:e-a:${edited}`]);
+  });
+
+  test('fails a card whose record another session holds past half a second, writing and forgetting nothing, and goes on to the next card', async () => {
+    const project = await oneFeed();
+    for (const card of ['k-a', 'k-b']) await filedRun(project, card);
+    const first = soon(60);
+    const reads = ['k-a', 'k-b'].map((card) => filedCard(card, first, filedText(card)));
+    expect(await poll(project, reads)).toBe(0);
+    const before = await kept('k-a');
+    const tracker = trackerOf(
+      new Map(['k-a', 'k-b'].map((card) => [card, stored(filedText(card), first)])),
+      soon(120),
+    );
+    const hold = await ownerHeld(sql`SELECT 1 FROM filed_cards WHERE card = 'k-a' FOR UPDATE`);
+    const report = await refresh(tracker.retext, ['EDG-k-a', 'EDG-k-b']);
+    await hold.released;
+    expect(report.cards).toMatchObject([
+      { card: 'k-a', outcome: 'failed', code: 'error_database_lock_timeout' },
+      { card: 'k-b', outcome: 'refreshed' },
+    ]);
+    expect(tracker.writes).toEqual([newBody('k-b')]);
+    expect(tracker.reads.includes('k-a')).toBe(false);
+    expect(await kept('k-a')).toEqual(before);
   });
 });

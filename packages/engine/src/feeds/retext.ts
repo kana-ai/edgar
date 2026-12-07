@@ -80,10 +80,11 @@ const lockMilliseconds = 1_000;
 /** The text and link a refreshed card's text is built from, as its run's item carries them. */
 const RunItem = z.object({ body: z.string(), url: z.string().min(1) });
 
-/** A filed card's record as far as an edit goes: the text a poll last kept, the baseline the first read after filing kept, and the filing Edgar owed for it. */
+/** A filed card's record as far as an edit goes: the text and version a poll last kept, the baseline the first read after filing kept, and the filing Edgar owed for it. */
 interface CardRecord {
   readonly title: string | null;
   readonly body: string | null;
+  readonly upstream_version: string | null;
   readonly baseline_title: string | null;
   readonly baseline_body: string | null;
   readonly filing: JsonValue | null;
@@ -161,7 +162,8 @@ function candidatesOf(
           .onRef('w.target', '=', 'c.card')
           .on('w.slot', '=', 'file'),
       )
-      .select(['c.tracker', 'c.card', 'c.key', 'c.title', 'c.body', 'r.item', 'r.mount'])
+      .select(['c.tracker', 'c.card', 'c.key', 'c.title', 'c.body', 'c.upstream_version'])
+      .select(['r.item', 'r.mount'])
       .select(['c.baseline_title', 'c.baseline_body', 'w.desired as filing'])
       .select(refreshed.as('refreshed'))
       .$if(keys !== undefined, (query) => query.where('c.key', 'in', keys ?? []))
@@ -243,28 +245,38 @@ function confirmed(
   return older ? undefined : back.value;
 }
 
+/** The text columns of a filed card's record. */
+type KeptText = Omit<CardRecord, 'filing'>;
+
 /**
- * Keeps a card's text on its record as its newest text and its baseline, so a poll that reads that version sees no edit; with no card, keeps no text, no version and no baseline, so the next read of the card becomes its baseline and no edit is counted.
+ * The record of a card as the tracker holds it, its text both its newest text and its baseline, so a poll that reads that version sees no edit; with no card, no text, no version and no baseline, so the next read of the card becomes its baseline and no edit is counted.
+ * @param card The card as the tracker holds it, or undefined for a write that went unconfirmed.
+ * @returns The record's text columns.
+ */
+function keptOf(card: StoredCard | undefined): KeptText {
+  const text = card === undefined ? undefined : cleanedText(card.title, card.body);
+  const title = text?.title ?? null;
+  const body = text?.body ?? null;
+  const version = card?.version ?? null;
+  return { title, body, upstream_version: version, baseline_title: title, baseline_body: body };
+}
+
+/**
+ * Keeps the given text columns on a card's record.
  * @param open The transaction.
  * @param candidate The card's record.
- * @param card The card as the tracker holds it, or undefined for a write that went unconfirmed.
+ * @param kept The text columns.
  * @returns Once kept.
  */
-async function keepRetext(
+async function keepRecord(
   open: DatabaseTransaction,
   candidate: Pick<Candidate, 'tracker' | 'card'>,
-  card: StoredCard | undefined,
+  kept: KeptText,
 ): Promise<void> {
-  const text = card === undefined ? undefined : cleanedText(card.title, card.body);
+  const { title, body, upstream_version, baseline_title, baseline_body } = kept;
   await open
     .updateTable('filed_cards')
-    .set({
-      title: text?.title ?? null,
-      body: text?.body ?? null,
-      upstream_version: card?.version ?? null,
-      baseline_title: text?.title ?? null,
-      baseline_body: text?.body ?? null,
-    })
+    .set({ title, body, upstream_version, baseline_title, baseline_body })
     .where('tracker', '=', candidate.tracker)
     .where('card', '=', candidate.card)
     .execute();
@@ -316,8 +328,11 @@ interface Going {
 /** What came of a card that is left as it is because the tracker holds no such card or its record is gone. */
 const missing: Decided = { outcome: 'missing', currentLength: null, code: null };
 
+/** What came of a card a poll stored between the refresh's two transactions: nothing written, and the next refresh looks at it again. */
+const busy: Decided = { outcome: 'failed', currentLength: null, code: 'error_card_retext_busy' };
+
 /**
- * Holds a card's record row for the rest of the transaction, waiting at most half a second for it, and reads the card right after, so a person's edit since the record was read still counts.
+ * Holds a card's record row for the rest of the transaction, waiting at most half a second for it, and reads the card right after, so a person's edit since the record was read still counts. Given the record the first transaction found, it leaves the card busy, before any call, when a poll stored a text since that transaction forgot it.
  * @param open The transaction.
  * @param target The card, its new text and the capability.
  * @param record The record its edit is told from, or undefined for the record as the lock finds it.
@@ -332,12 +347,13 @@ async function checked(
   await sql`SET LOCAL lock_timeout = '500ms'`.execute(open);
   const row = await open
     .selectFrom('filed_cards')
-    .select(['title', 'body', 'baseline_title', 'baseline_body'])
+    .select(['title', 'body', 'upstream_version', 'baseline_title', 'baseline_body'])
     .where('tracker', '=', candidate.tracker)
     .where('card', '=', candidate.card)
     .forUpdate()
     .executeTakeFirst();
   if (row === undefined) return ok(missing);
+  if (record !== undefined && Object.values(row).some((value) => value !== null)) return ok(busy);
   const live = await target.retext.read(target.card, timed());
   if (!live.ok) return err(live.error);
   if (live.value === undefined) return ok(missing);
@@ -366,7 +382,7 @@ function forgotten(
     async (open) => {
       const check = await checked(open, target, undefined);
       if (!check.ok || !('live' in check.value)) return check;
-      await keepRetext(open, target.candidate, undefined);
+      await keepRecord(open, target.candidate, keptOf(undefined));
       return check;
     },
     { attempts: 1 },
@@ -374,12 +390,12 @@ function forgotten(
 }
 
 /**
- * Writes one card's new text in one transaction that holds its record's row from before the read until its text and baseline are kept, so a poll's write of the same row waits and then finds its text the baseline. The card is read again under the lock and its edit told from the record `forgotten` found, right before the write. The text kept is what a read-back after the write answers; a write that may have landed and is not confirmed keeps no text and no baseline, and is reported failed, so the next poll takes what it reads as the baseline and starts nothing.
+ * Writes one card's new text in one transaction that holds its record's row from before the read until its text and baseline are kept, so a poll's write of the same row waits and then finds its text the baseline. It writes only over the record `forgotten` left with no text, so a failure or a stop at any point leaves that record; a card a poll stored since is left busy. The card is read again under the lock and its edit told from the record `forgotten` found, right before the write; a card left then gets that record back, so a person's edit since still counts. The text kept is what a read-back after the write answers; a write that may have landed and is not confirmed keeps no text and no baseline, and is reported failed, so the next poll takes what it reads as the baseline and starts nothing.
  * shortcut: a tracker that cannot update a card on a condition leaves the time between the read and the write for a person's edit to be overwritten; send the version read with the write once a tracker takes one.
  * shortcut: the row stays held for up to three calls while a poll waits at most two seconds for a lock, so that poll's page fails and is read again on its next tick; skip held rows in the poll if that ever happens often.
  * @param database The typed database.
  * @param target The card, its new text and the capability.
- * @param row The record its edit is told from.
+ * @param row The record its edit is told from, and that a card left gets back.
  * @param sent Where the transaction says whether the write may have reached the tracker.
  * @param actor Who asked.
  * @returns What came of the card, or the failure, which keeps the forgotten record.
@@ -397,7 +413,10 @@ function written(
     async (open): Promise<Result<Decided, ProviderError>> => {
       const check = await checked(open, target, row);
       if (!check.ok) return err(check.error);
-      if (!('live' in check.value)) return ok(check.value);
+      if (!('live' in check.value)) {
+        if (check.value !== busy) await keepRecord(open, candidate, row);
+        return ok(check.value);
+      }
       const { live } = check.value;
       sent.oldLength = cleanedText(live.title, live.body).body.length;
       const answer = await target.retext.write(target.card, target.body, timed());
@@ -405,7 +424,7 @@ function written(
         return err(answer.error);
       sent.wrote = true;
       const stored = confirmed(answer, await target.retext.read(target.card, timed()), live);
-      await keepRetext(open, candidate, stored);
+      await keepRecord(open, candidate, keptOf(stored));
       await auditRetext(open, target, { actor, ...sent, confirmed: stored !== undefined });
       return ok(stored === undefined ? unconfirmed(sent) : refreshedOf(sent));
     },
@@ -437,7 +456,7 @@ function unconfirmed(sent: Sent): Decided {
 
 /**
  * Writes a card's new text in two transactions: the first decides under the lock and forgets the card's record, the second writes and keeps what a read-back answers. When the second fails after a write that may have reached the tracker, the record stays forgotten and an audit entry says the write went unconfirmed.
- * shortcut: a poll that reads the card between the two transactions keeps the old text as the baseline again, so a write that then lands and is not confirmed counts as an edit, and a person's edit made there is taken as the baseline; the window is the milliseconds between one commit and the next lock, close it with a marker column if a poll ever lands there.
+ * shortcut: a poll that stores the card between the two transactions leaves it busy and keeps what it read as the baseline, so a person's edit made in those milliseconds starts no run; close it with a marker column if a poll ever lands there.
  * @param database The typed database.
  * @param target The card, its new text and the capability.
  * @param actor Who asked.
