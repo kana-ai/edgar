@@ -6,7 +6,7 @@ The web console, a Next.js app. People use it to follow runs, chat, and manage a
 
 Nothing to import. It runs with its Next.js scripts `dev`, `build` and `start`.
 
-- Pages live in `src/app`: runs, chat, agents, errors, integrations, settings and usage, and the screens of mounted extensions at `x/[mount]/[screen]`.
+- Pages live in `src/app`: runs, chat, agents, errors, integrations, settings and usage, and the screens of mounted extensions at `x/[mount]/[screen]`. `g/[id]` takes a link to an alert issue from the previous console to the newest run whose ticket is that id or ends in `:<id>`.
 - It reads `EDGAR_API_ORIGIN` and `EDGAR_TIME_ZONE`.
 - It never touches the database or the engine.
 
