@@ -22,7 +22,7 @@ import { halted } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 
 /**
- * Makes the run's checkout at the base: the run input's when given, else the default branch's head now; a run that starts again after a pull request it waited for merged, or after its checkout did not hold its base, gets its checkout reset to the base over the work in it, which the implementer makes again; a replanned run keeps the checkout, with the work already in it, and the questions it had.
+ * Makes the run's checkout at the base: the run input's when given, else the default branch's head now, reset there over anything it held, since no work of the run is there yet or, for a run that starts again after a pull request it waited for merged or after its checkout did not hold its base, the implementer makes it again; a retried step whose setup wrote files while the head moved is put at the new head too. A replanned run keeps the checkout, with the work already in it, and the questions it had.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The planned state.
@@ -53,8 +53,7 @@ export async function slotted(
   if (!head.ok) return head;
   if (head.value === undefined)
     return err(stop(problem(errors, 'error_base_missing', { repository, branch: defaultBranch })));
-  const fresh = state.rebased !== undefined || state.reslotted === true;
-  const path = await (fresh ? ports.place : ports.slot)(context, repository, head.value, signal);
+  const path = await ports.place(context, repository, head.value, signal);
   if (!path.ok) return path;
   const at = state.input.base === null ? { at: ports.now().toISOString() } : {};
   const slot = { path: path.value, base: head.value, ...at };
@@ -178,10 +177,10 @@ export function refused(
 export const offBaseCode = 'error_checkout_off_base';
 
 /** The planned state's fields alone: parsing a later stage's state with it drops what that stage added. */
-const plannedFields = z.object(Planned.shape);
+export const plannedFields = z.object(Planned.shape);
 
 /**
- * Sends a run whose checkout did not hold its base commit back to a fresh checkout of the base, keeping the plan, once a run.
+ * Sends a run whose checkout did not hold its base commit back to a fresh checkout of the base, keeping the plan, once a run; the plan's replan count starts again there, as on a rebase, which `reslotted` lets happen only once a run, so the replans stay bounded.
  * @param state The state past the checkout.
  * @returns The jump to the checkout.
  */

@@ -567,7 +567,7 @@ describe('a run that waited for an open run changing the same lines differently'
     expect(driven.cancelled).toBeUndefined();
     expect(
       state.log.filter((line) => line.startsWith('slot:') || line.startsWith('place:')),
-    ).toEqual([`slot:${base}`, `place:${newBase}`]);
+    ).toEqual([`place:${base}`, `place:${newBase}`]);
     expect(Implemented.parse(state.stored.get('base')).slot.base).toBe(newBase);
   });
 

@@ -92,7 +92,6 @@ export function savedHead(count: number): string {
 /** The pull request the fake forge opens. */
 const pullUrl = 'https://example.com/octo/example/pull/7';
 
-/** A forge failure the fakes give where a test expects no call. */
 /** The tree port's refusal of a checkout that does not hold its base commit. */
 const offBase: Problem & CallFailure = {
   code: 'error_checkout_off_base',
@@ -103,6 +102,7 @@ const offBase: Problem & CallFailure = {
   progress: 'not_sent',
 };
 
+/** A forge failure the fakes give where a test expects no call. */
 export const unexpected: ProviderError = {
   code: 'error_unexpected',
   kind: 'internal',

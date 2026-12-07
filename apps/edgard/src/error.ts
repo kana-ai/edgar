@@ -378,7 +378,7 @@ export const errors = {
   error_checkout_off_base: {
     kind: 'conflict',
     description: 'The checkout does not hold its base commit #{base}, so it is not at that base.',
-    fix: 'Nothing to do for a card run: it starts again once from a fresh checkout of the base. When it keeps failing, retry the run from the start.',
+    fix: 'Retry the run from the start; a card run first starts again once from a fresh checkout of the base on its own.',
   },
   error_retry_checkout_gone: {
     kind: 'conflict',

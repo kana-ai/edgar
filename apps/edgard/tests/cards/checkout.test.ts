@@ -84,7 +84,8 @@ function gitWith(answers: Readonly<Record<string, Result<string, Problem>>> = {}
   const git: GitPort = {
     run: async (args) => {
       calls.push([...args]);
-      const verb = args.find((arg) => arg === 'add' || arg === 'diff' || arg === 'cat-file') ?? '';
+      const verbs = ['add', 'diff', 'cat-file', 'rev-parse'];
+      const verb = args.find((arg) => verbs.includes(arg)) ?? '';
       return answers[verb] ?? ok('');
     },
     exists: async () => false,
@@ -446,7 +447,22 @@ describe('the tree port', () => {
       ok: false,
       error: { code: 'error_checkout_off_base', retry: 'permanent' },
     });
-    expect(answers.calls.at(-1)?.slice(2)).toEqual(['cat-file', '-e', `${base}^{commit}`]);
+    expect(answers.calls.slice(-2).map((call) => call.slice(2))).toEqual([
+      ['rev-parse', '--git-dir'],
+      ['cat-file', '-e', `${base}^{commit}`],
+    ]);
+  });
+
+  test('retries a diff in a checkout git cannot reach at all, which says nothing of its base commit', async () => {
+    const failed = err(
+      problem(runtimeErrors, 'error_git_failed', { operation: 'diff', target: base }),
+    );
+    const answers = gitWith({ diff: failed, 'cat-file': failed, 'rev-parse': failed });
+    const tree = await treeOf(contextWith({ git: answers.git }))(slot, signal);
+    expect(tree).toMatchObject({
+      ok: false,
+      error: { code: 'error_git_failed', retry: 'temporary' },
+    });
   });
 
   test('retries a diff git could not read in a checkout that holds its base commit', async () => {

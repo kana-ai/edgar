@@ -335,6 +335,20 @@ describe('slots', () => {
     ]);
   });
 
+  test('never moves a clean reused slot for a branch, which only says where a new slot starts', async () => {
+    const fake = fakeGit();
+    const service = slots(folders, fake.git);
+    await service.create(run, repository, 'a'.repeat(40));
+    const before = fake.log.length;
+    expect(await service.create(run, repository, 'main')).toEqual({
+      ok: true,
+      value: { runId: run, path: `/srv/slots/${run}` },
+    });
+    const after = fake.log.slice(before).map((args) => args[2]);
+    expect(after).not.toContain('checkout');
+    expect(after).not.toContain('fetch');
+  });
+
   test('fails a branch the mirror does not have before cloning the slot', async () => {
     const fake = fakeGit(['rev-parse']);
     const created = await slots(folders, fake.git).create(run, repository, 'gone');

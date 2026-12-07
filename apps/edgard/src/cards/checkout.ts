@@ -474,7 +474,7 @@ function hunksOf(
 }
 
 /**
- * Tells why a diff of the slot failed: a checkout that does not hold its base commit, as one a reused slot left at an older commit, is refused for good with `error_checkout_off_base`, since no attempt brings the commit there; any other failure is git's own.
+ * Tells why a diff of the slot failed: a checkout git reaches that does not hold its base commit, as one a reused slot left at an older commit, is refused for good with `error_checkout_off_base`, since no attempt brings the commit there; any other failure, a checkout git cannot reach at all included, is git's own.
  * @param git The git port.
  * @param slot The slot.
  * @param found The diff's failure.
@@ -485,7 +485,10 @@ async function diffFailure(
   slot: SlotFacts,
   found: Problem,
 ): Promise<Problem & CallFailure> {
-  const held = await git.run(['-C', slot.path, 'cat-file', '-e', `${slot.base}^{commit}`]);
+  const at = ['-C', slot.path];
+  const reached = await git.run([...at, 'rev-parse', '--git-dir']);
+  if (!reached.ok) return gitFailure(found);
+  const held = await git.run([...at, 'cat-file', '-e', `${slot.base}^{commit}`]);
   if (held.ok) return gitFailure(found);
   return failure(problem(errors, 'error_checkout_off_base', { base: slot.base }));
 }

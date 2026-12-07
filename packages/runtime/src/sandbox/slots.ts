@@ -56,7 +56,7 @@ export const cloneConfig: readonly string[] = [
 
 /** Creates, checks and removes slots, fetching each mirror once at a time, across the processes of a host too. */
 export interface Slots {
-  /** Clones the repository for a run, at `base` when given (a full commit id or a branch name), else at the default branch's head. A run's slot that already exists is moved to `base` when it holds no work; one that holds work stays where it is for a branch, which only says where a new slot starts, and for a full commit id is handed back only when that commit is under the work, else refused with `error_slot_not_at_base`, so a caller never gets a checkout at another commit than the one it asked for. */
+  /** Clones the repository for a run, at `base` when given (a full commit id or a branch name), else at the default branch's head. A branch only says where a new slot starts: a run's slot that already exists is never moved for one. For a full commit id, an existing slot that holds no work is moved there, and one that holds work is handed back only when that commit is under the work, else refused with `error_slot_not_at_base`, so a caller never gets a checkout at another commit than the one it asked for. */
   readonly create: (
     runId: RunId,
     repository: Repository,
@@ -156,10 +156,10 @@ async function holdsWork(
 }
 
 /**
- * Hands back a reused slot that holds work, which is never moved: for a branch, which only says where a new slot starts, as it is; for a full commit id, only when that commit is HEAD's or one HEAD's own commits sit on.
+ * Hands back a reused slot that holds work, which is never moved, only when the commit asked for is HEAD's or one HEAD's own commits sit on.
  * @param git The git port.
  * @param slot The reused slot.
- * @param base The full commit id or branch name asked for.
+ * @param base The full commit id asked for.
  * @param head The commit HEAD is at.
  * @returns The slot, or `error_slot_not_at_base` when it holds work at another commit.
  */
@@ -169,7 +169,6 @@ async function workOnBase(
   base: string,
   head: string,
 ): Promise<Result<SlotHandle, Problem>> {
-  if (!commitPattern.test(base)) return ok(slot);
   const under = await git.run(['-C', slot.path, 'merge-base', '--is-ancestor', base, 'HEAD']);
   if (under.ok) return ok(slot);
   const facts = { run: slot.runId, base, head: head || 'none' };
@@ -177,7 +176,7 @@ async function workOnBase(
 }
 
 /**
- * Moves a reused slot to the base it is asked for when it sits at another commit, as when the default branch moved after an analysis session made the slot; a slot that holds work stays where it is, since moving it would lose the work, as `workOnBase` says, so a caller that needs a fresh checkout at the base resets it, as the merge and place ports do.
+ * Moves a reused slot to the full commit it is asked for when it sits at another commit and holds no work; a slot that holds work stays where it is, since moving it would lose the work, as `workOnBase` says, so a caller that needs a fresh checkout at the base resets it, as the merge and place ports do. A branch name only says where a new slot starts, so a reused slot is never moved for one: the run already reads the commit it was made at.
  * @param git The git port.
  * @param slot The reused slot.
  * @param base The full commit id or branch name asked for.
@@ -192,6 +191,7 @@ async function atBase(
   mirror: () => Promise<Result<string, Problem>>,
   sandbox: SandboxContract | undefined,
 ): Promise<Result<SlotHandle, Problem>> {
+  if (!commitPattern.test(base)) return ok(slot);
   const at = ['-C', slot.path];
   const head = await git.run([...at, 'rev-parse', 'HEAD']);
   const current = head.ok ? head.value.trim() : '';
@@ -201,16 +201,13 @@ async function atBase(
   if (held.value) return workOnBase(git, slot, base, current);
   const fetched = await mirror();
   if (!fetched.ok) return fetched;
-  const commit = await commitOf(git, fetched.value, base);
-  if (!commit.ok) return commit;
-  if (current === commit.value) return ok(slot);
   const pulled = await git.run([...at, 'fetch', '--quiet', 'origin']);
   const moved = pulled.ok
-    ? await git.run([...at, 'checkout', '--quiet', '--detach', commit.value])
+    ? await git.run([...at, 'checkout', '--quiet', '--detach', base])
     : pulled;
   return moved.ok
     ? ok(slot)
-    : err(problem(errors, 'error_git_failed', { operation: 'checkout', target: commit.value }));
+    : err(problem(errors, 'error_git_failed', { operation: 'checkout', target: base }));
 }
 
 /** The setting of a slot that names the retry that last took it over, so it is put back once per retry. */
