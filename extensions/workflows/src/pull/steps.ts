@@ -529,7 +529,8 @@ async function pullVerified(
   state: z.infer<typeof Proved> | z.infer<typeof Refused>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Reviewable> | z.infer<typeof Refused>, CallFailure>> {
-  const ran = await verified(ports, context, state, signal);
+  const fixed = state.rounds.length > 0;
+  const ran = await verified(ports, context, state, signal, fixed);
   if (!ran.ok || 'refusal' in state || !('refusal' in ran.value)) return ran;
   const { refusal, verify } = ran.value;
   const failed =
@@ -538,7 +539,6 @@ async function pullVerified(
   const failing = verify.checks.filter((check) => check.verdict !== 'passed');
   const names = failing.map((check) => check.name);
   const { checks = [], conversation = [], failing: before = [], ...rest } = state.context ?? {};
-  const fixed = state.rounds.length > 0;
   if (fixed && names.some((name) => !before.includes(name))) return ran;
   const tree = await ports.tree(state.slot, signal);
   if (!tree.ok) return tree;
@@ -574,8 +574,11 @@ function unrunChecks(refusal: {
   return { code: refusal.code, kind: 'unavailable', message, fix };
 }
 
+/** The refusal of a fix that asks for a dependency version no registry has. */
+const unresolvedCode = 'error_dependency_unresolved';
+
 /**
- * Names why a fix made before the review was posted is not pushed: the checks could not run after it, or failed after it.
+ * Names why a fix made before the review was posted is not pushed: the checks could not run after it, it asks for a dependency version no registry has, or the checks failed after it.
  * @param state The refused state after the fix.
  * @param ids The findings the fix was for.
  * @returns The sentence the review says it with.
@@ -584,6 +587,8 @@ function unpushedText(state: z.infer<typeof Refused>, ids: readonly string[]): s
   const { refusal } = state;
   if (unrunChecks(refusal) !== undefined)
     return `I fixed ${listed(ids)}, but I could not run the checks after the fix, so I pushed nothing: ${refusal.message}`;
+  if (refusal.code === unresolvedCode)
+    return `I fixed ${listed(ids)}, but I pushed nothing. ${refusal.message}`;
   const failing = (state.verify?.checks ?? []).filter((check) => check.verdict !== 'passed');
   const checks = failing.map((check) => check.name).join(', ') || refusal.message;
   return `I fixed ${listed(ids)}, but these checks did not pass after the fix, so I pushed nothing: ${checks}.`;
@@ -672,7 +677,7 @@ async function refixed(
 }
 
 /**
- * Tells the pull request that a check could not start, or that the review or the fix made it fail, and ends the run; nothing is pushed.
+ * Tells the pull request that a check could not start, that the review or the fix made it fail, or that the fix asks for a dependency version no registry has, and ends the run; nothing is pushed.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The refused state.
@@ -691,6 +696,12 @@ async function refusedChecks(
   if (unrun !== undefined) {
     const text = `I could not run the checks, so I stopped the review: ${refusal.message} ${unrun.fix}`;
     return ok(await halted(ports, context, state, [text, ...more].join(' '), unrun, 'source'));
+  }
+  if (refusal.code === unresolvedCode) {
+    const { kind, fix } = errors.error_dependency_unresolved;
+    const found: Problem = { code: unresolvedCode, kind, message: refusal.message, fix };
+    const text = `I made the changes, but I pushed nothing. ${refusal.message}`;
+    return ok(await halted(ports, context, state, [text, ...more].join(' '), found, 'source'));
   }
   const failing = (state.verify?.checks ?? []).filter((check) => check.verdict !== 'passed');
   const checks = failing.map((check) => check.name).join(', ') || refusal.message;

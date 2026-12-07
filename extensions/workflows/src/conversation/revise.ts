@@ -40,7 +40,14 @@ import {
   type RevisedOutcome,
 } from '../shared/messages';
 import { Plan } from '../card/plan';
-import { card, fixPrompt, instructed, vetPrompt, voice } from '../shared/prompts';
+import {
+  card,
+  dependencyVersions,
+  fixPrompt,
+  instructed,
+  vetPrompt,
+  voice,
+} from '../shared/prompts';
 import { emptyChange, forgeOf, pushed, pushFound, touchedProtected } from '../card/push';
 import {
   Asks,
@@ -368,6 +375,7 @@ export function revisePrompt(state: z.infer<typeof Ready>): string {
     ...(talk.length === 0
       ? []
       : ['Your earlier questions and the answers:', fence(untrusted(asked), 'the answers')]),
+    dependencyVersions,
     voice,
     'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "point": string, "reason": string}], "noticed": [{"what": string, "where": string}], "left": [{"comment": string, "point": string, "action": "ready" | "draft" | "review" | "checks" | "card", "stage"?: "working" | "waiting" | "testing" | "done"}], "question": null | string}. "comment" is the comment id below. Ask a question only when two readings of the comment would ship different code.',
     'Put every point the comment asks for in exactly one list: done, answered, refused or left. For each point you did not do, "point" names it in a few words and "reason" says why.',

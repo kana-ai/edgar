@@ -14,6 +14,7 @@ import {
   type VerifyOutcome,
 } from '../verdicts/verify';
 import { reviewsFixOnly } from '../verdicts/review';
+import { unresolvedDependencies } from '../dependencies/check';
 import { current } from './guards';
 import { refused } from './implement';
 
@@ -109,11 +110,31 @@ export function busyWait(checks: readonly CheckOutcome[]): (Problem & CallFailur
 }
 
 /**
- * Runs the project's checks, and each failed one once more on the base commit, after a retry that starts here took over the checkout it goes on in; only all passed, or no checks at all, goes on with the change's diff for the reviewer, a refusal from the base proof passes through, and a slot environment another run holds fails the step as temporary, so the run waits and verifies again.
+ * Refuses a change whose added manifest lines ask for a dependency version no release in its registry satisfies, before any check runs on it.
+ * @param ports The ports.
+ * @param state The proved state.
+ * @param signal Stops the reads and the registry calls.
+ * @returns The refusal, undefined when every requirement resolves, or the failure, temporary while a registry cannot answer.
+ */
+async function pinned(
+  ports: CardPorts,
+  state: z.infer<typeof Proved>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Refused> | undefined, CallFailure>> {
+  const found = await unresolvedDependencies(ports, state.slot, signal);
+  if (!found.ok) return found;
+  if (found.value === undefined) return ok(undefined);
+  const { proof: _proof, test: _test, ...slotted } = state;
+  return ok(refused(slotted, found.value));
+}
+
+/**
+ * Runs the project's checks, and each failed one once more on the base commit, after a retry that starts here took over the checkout it goes on in; a change that asks for a dependency version no registry has is refused first, unless the caller judges only the checks; only all passed, or no checks at all, goes on with the change's diff for the reviewer, a refusal from the base proof passes through, and a slot environment another run holds fails the step as temporary, so the run waits and verifies again.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The proved or refused state.
  * @param signal Stops the checks and the read of the tree.
+ * @param dependencies Whether the change's dependency versions are checked against their registries; true unless the caller left them out.
  * @returns The state with the outcome and the diff, the refusal, or the stop.
  */
 export async function verified(
@@ -121,12 +142,16 @@ export async function verified(
   context: StepContext,
   state: z.infer<typeof Proved> | z.infer<typeof Refused>,
   signal: AbortSignal,
+  dependencies = true,
 ): Promise<Result<z.infer<typeof Reviewable> | z.infer<typeof Refused>, CallFailure>> {
   const borrowed = await ports.borrow(context, state.slot);
   if (!borrowed.ok) return borrowed;
   if ('refusal' in state) return ok(state);
   const project = await current(ports, context, state);
   if (!project.ok) return project;
+  const unresolved = dependencies ? await pinned(ports, state, signal) : ok(undefined);
+  if (!unresolved.ok) return unresolved;
+  if (unresolved.value !== undefined) return ok(unresolved.value);
   const checked = await checkedOutcome(ports, state, signal);
   if (!checked.ok) return checked;
   const outcome = checked.value;

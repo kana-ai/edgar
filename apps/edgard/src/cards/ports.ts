@@ -13,6 +13,7 @@ import {
 import type { Workspace } from '@edgar/configuration';
 import {
   err,
+  guardedFetch,
   ok,
   problem,
   type Environment,
@@ -27,6 +28,7 @@ import type { Workflow } from '@edgar/engine';
 import {
   gitPortFor,
   readHostFacts,
+  registryHosts,
   slots,
   type Slots,
   type GitPortOptions,
@@ -294,6 +296,17 @@ function comparingOf(
 }
 
 /**
+ * Builds the ports a run reads through beyond its checkout's tree: one file of the checkout, and the package registries the dependency check asks, through the same host list the sessions' registry tunnel allows.
+ * @returns The ports.
+ */
+function readingOf(): Pick<CardPorts, 'read' | 'registry'> {
+  return {
+    read: readOf(),
+    registry: guardedFetch([...registryHosts], (url, init) => fetch(url, init)),
+  };
+}
+
+/**
  * Builds every outside effect of card.to-pr from the worker's real effects.
  * @param context What the worker holds.
  * @returns The ports.
@@ -338,7 +351,7 @@ export function cardPorts(context: CardContext): CardPorts {
     onBase: onBaseOf(checks),
     baseline: baselineOf(checks),
     tree: treeOf(checkout),
-    read: readOf(),
+    ...readingOf(),
     scan: scanOf(checkout, secretsOf(context.environment)),
     evidence: context.evidence,
     sandbox: sandboxOf(checks),

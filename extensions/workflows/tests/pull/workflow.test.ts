@@ -19,6 +19,7 @@ import { performedText } from '../../src/shared/messages';
 import { unjudged } from '../../src/card/revet';
 import { pullReview } from '../../src/pull/workflow';
 import type { TreeFacts } from '../../src/shared/ports';
+import { recorded } from '../fixtures/registries';
 import {
   bouncerFindingLimit,
   diffLimit,
@@ -510,6 +511,15 @@ const workflowFile = {
 };
 
 /**
+ * The diff of a requirements file whose second line a change writes in place of av's pin.
+ * @param line The line written.
+ * @returns The diff.
+ */
+function pinned(line: string): string {
+  return `diff --git a/requirements.txt b/requirements.txt\n--- a/requirements.txt\n+++ b/requirements.txt\n@@ -1,2 +1,2 @@\n numpy==2.1.0\n-av==19.0.1\n+${line}\n`;
+}
+
+/**
  * A fixer turn after which the project's checks fail.
  * @param state The world.
  */
@@ -871,6 +881,29 @@ describe('pullReview', () => {
     expect(state.commits).toEqual([]);
     expect(state.log).not.toContain('forge:commit');
     expect(state.reviews).toHaveLength(1);
+  });
+
+  test("a fix that asks for a dependency version no release satisfies pushes nothing, and the one review says why, while the pull request's own lines were never judged", async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }]);
+    const asked = 'https://pypi.org/pypi/av/json';
+    const releases = await recorded('pypi.json');
+    state.registry.set(asked, [() => new Response(releases)]);
+    state.tree = { ...state.tree, text: `${hunked}\n${pinned('av==19.0.2')}` };
+    state.effects.fix = [
+      (next) => {
+        fixTo('tree-2')(next);
+        next.contents.set('requirements.txt', 'numpy==2.1.0\nav>19.0.2\n');
+        next.tree = { ...next.tree, text: `${hunked}\n${pinned('av>19.0.2')}` };
+      },
+    ];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.registryCalls).toEqual([asked]);
+    expect(state.commits).toEqual([]);
+    expect(state.reviews).toHaveLength(1);
+    expect(state.reviews[0]?.body).toContain('I fixed F1, but I pushed nothing.');
+    expect(state.reviews[0]?.body).toContain('av >19.0.2');
   });
 
   test('at the default level a fix whose checks fail pushes nothing, and the one review says so with every finding open', async () => {

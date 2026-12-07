@@ -2,6 +2,7 @@ import type {
   CallFailure,
   CommitRequest,
   EvidenceProvider,
+  Fetcher,
   Forge,
   LogSource,
   OwedWrite,
@@ -238,6 +239,8 @@ export interface CardPorts {
   ) => Promise<Result<CheckExit, Problem>>;
   /** Reads the slot's tree against its base. */
   readonly tree: (slot: SlotFacts, signal: AbortSignal) => Promise<Result<TreeFacts, CallFailure>>;
+  /** Fetches from the package registries the dependency check asks, and from no other host. */
+  readonly registry: Fetcher;
   /** Reads one file of the slot, or null when the change deletes it. */
   readonly read: (slot: SlotFacts, path: string) => Promise<Result<Uint8Array | null, CallFailure>>;
   /** Saves the given paths of the slot's tree as one local commit on its HEAD, which nothing pushes until the branch step, and keeps it on the slot's kept ref so a later attempt finds it; HEAD itself when nothing changed since. HEAD must be `after`, the commit the last round saved, or a commit on it the kept ref names, which a save that stopped before its round was stored left and this save then replaces; any other HEAD is `error_history_rewritten`, since something else committed or rewrote the history. The kept ref is trusted because the workflow saves only when `protectsCheckoutHistory` holds, so only Edgar writes it. */

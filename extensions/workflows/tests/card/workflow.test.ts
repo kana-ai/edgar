@@ -52,6 +52,7 @@ import {
   world,
   type World,
 } from '../shared/world';
+import { recorded } from '../fixtures/registries';
 
 const team = {
   trust: 'team',
@@ -7500,5 +7501,112 @@ describe('a run that ended with a draft nobody was told of', () => {
     expect(told).toEqual([false, false, false]);
     expect(after.owed).toEqual([]);
     expect(after.notified).toEqual([]);
+  });
+});
+
+/** The address PyPI lists av's releases at. */
+const avAddress = 'https://pypi.org/pypi/av/json';
+
+/** av's releases as PyPI listed them when 19.0.2 was the newest. */
+const avReleases = await recorded('pypi.json');
+
+/**
+ * Makes the world's change write one line of a requirements file in place of av's pin, as an implementer or a fixer would, and the registry list av's recorded releases.
+ * @param state The world.
+ * @param line The line the change writes.
+ */
+function writesRequirement(state: World, line: string): void {
+  state.registry.set(avAddress, [() => new Response(avReleases)]);
+  state.contents.set('requirements.txt', `numpy==2.1.0\n${line}\n`);
+  const diff = `diff --git a/requirements.txt b/requirements.txt\n--- a/requirements.txt\n+++ b/requirements.txt\n@@ -1,2 +1,2 @@\n numpy==2.1.0\n-av==19.0.2\n+${line}\n`;
+  const paths = ['src/button.ts', 'tests/button.test.ts', 'requirements.txt'];
+  state.tree = {
+    ...state.tree,
+    recorded: paths,
+    changed: paths,
+    text: `${wholeDiff}${diff}`,
+    fingerprint: { kind: 'computed', value: `tree-${line}` },
+  };
+}
+
+describe('cardToPr dependency versions', () => {
+  test('a change that writes a version no release satisfies goes back to the implementer once with the facts, then ends declined with them, and opens no pull request', async () => {
+    const state = world();
+    writesRequirement(state, 'av>19.0.2');
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(2);
+    const again = state.prompts.filter((prompt) => prompt.includes('av >19.0.2'));
+    expect(again).toHaveLength(1);
+    expect(again[0]).toContain('its newest release is 19.0.2');
+    expect(driven.reached).not.toContain('review');
+    expect(driven.reached).not.toContain('draft');
+    expect(state.commits).toEqual([]);
+    const ended = comments(state).find(([slot]) => slot === `comment:ended:${run}`)?.[1] ?? '';
+    expect(ended).toContain('av >19.0.2');
+    expect(ended).toContain('its newest release is 19.0.2');
+  });
+
+  test('a change the implementer corrects to a release that exists goes on to its pull request', async () => {
+    const state = world();
+    writesRequirement(state, 'av>19.0.2');
+    state.effects.implement = [
+      () => undefined,
+      (next) => {
+        writesRequirement(next, 'av==19.0.2');
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.stored.get('implement')).toMatchObject({
+      failures: [{ code: 'error_dependency_unresolved' }],
+    });
+    expect(driven.reached).toContain('draft');
+  });
+
+  test('a change that writes a release that exists goes on at once, asking the registry before the checks', async () => {
+    const state = world();
+    writesRequirement(state, 'av==19.0.2');
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
+    expect(state.registryCalls[0]).toBe(avAddress);
+    expect(driven.reached).toContain('draft');
+  });
+
+  test('a registry that cannot answer fails verify as temporary, so the run waits and checks again, and nothing is pushed', async () => {
+    const state = world();
+    writesRequirement(state, 'av>19.0.2');
+    state.registry.set(avAddress, [() => new Response('', { status: 503 })]);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached.at(-1)).toBe('verify');
+    expect(driven.failure).toMatchObject({
+      code: 'error_registry_unavailable',
+      retry: 'temporary',
+    });
+    expect(state.commits).toEqual([]);
+  });
+
+  test('a CI fix that writes a version no release satisfies is not pushed, and the fixer is told why', async () => {
+    const state = world();
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        writesRequirement(next, 'av>19.0.2');
+      },
+      (next) => {
+        writesRequirement(next, 'av==19.0.2');
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const fixes = state.log.flatMap((entry, index) => (entry === 'agent:ci-fix' ? [index] : []));
+    expect(fixes).toHaveLength(2);
+    const between = state.log.slice(fixes[0], fixes[1]);
+    expect(between).not.toContain('forge:commit');
+    expect(state.prompts.some((prompt) => prompt.includes('av >19.0.2'))).toBe(true);
+    expect(state.log.slice(fixes[1])).toContain('forge:commit');
   });
 });

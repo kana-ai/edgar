@@ -148,6 +148,10 @@ export interface World {
   pulls: unknown[];
   conflicts: readonly string[];
   readonly contents: Map<string, string>;
+  /** What the package registries answer, by address, each answer queued and the last one kept; an address with none is a call no test expected. */
+  readonly registry: Map<string, (() => Response)[]>;
+  /** The addresses the dependency check asked the registries, in order. */
+  readonly registryCalls: string[];
   onBase: CheckExit;
   baseline: CheckExit;
   verifyExit: CheckExit;
@@ -350,6 +354,8 @@ export function world(): World {
     pulls: [],
     conflicts: [],
     contents: new Map(),
+    registry: new Map(),
+    registryCalls: [],
     heard: {
       outcome: 'live',
       environment: 'production',
@@ -805,6 +811,13 @@ export function ports(state: World): CardPorts {
       if (failing === -1) return ok(state.trees.get(slot.base) ?? state.tree);
       state.treeFailures.splice(failing, 1);
       return err(unexpected);
+    },
+    registry: async (url) => {
+      state.registryCalls.push(url);
+      const answers = state.registry.get(url) ?? [];
+      const answer = answers.length > 1 ? answers.shift() : answers[0];
+      if (answer === undefined) throw new Error(`no registry answer for ${url}`);
+      return answer();
     },
     read: async (_slot, path) =>
       ok(new TextEncoder().encode(state.contents.get(path) ?? `contents of ${path}`)),
