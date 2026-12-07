@@ -352,6 +352,17 @@ describe('post', () => {
       expect(JSON.stringify(posts[0]?.body)).not.toContain('Fix the login');
     });
 
+    test('asked again logs one warning when whoever answered is shown by name only', async () => {
+      const notice: Notice = { ...findings, again: { name: 'Ada', email: 'ada@example.com' } };
+      const { sent, warned } = await post(notice, [
+        await fixture('nobody'),
+        await fixture('posted'),
+      ]);
+      const { text } = z.object({ text: z.string() }).parse(sent[1]?.body);
+      expect(text).toStartWith('Requires a human again (Ada):');
+      expect(warned).toEqual([[unnamed, { email: 'ada@example.com', kind: 'ask' }]]);
+    });
+
     test('asked first mentions each person by the account they linked, or else by the account their address finds', async () => {
       const people = [
         { name: 'Ada', email: 'ada@example.com', chatUser: 'U0ADA00009' },
@@ -422,7 +433,7 @@ describe('post', () => {
       update: { kind: 'asked_again', question: 'Still?', by },
     };
     const answers = await Promise.all([...fixtures, 'posted'].map((name) => fixture(name)));
-    const { result, sent } = await post(update, answers);
+    const { result, sent, warned } = await post(update, answers);
     expect(result.ok).toBe(true);
     const posted = sent.filter((request) => request.url.endsWith('chat.postMessage'));
     expect(posted).toMatchObject([
@@ -433,6 +444,7 @@ describe('post', () => {
         },
       },
     ]);
+    expect(warned).toEqual([[unnamed, { email: by.email ?? null, kind: 'question_update' }]]);
   });
 
   test.each([['nobody answered before', undefined, []]])(

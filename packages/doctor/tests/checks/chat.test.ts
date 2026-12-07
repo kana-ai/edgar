@@ -35,7 +35,7 @@ const chatDown: ProviderError = {
 };
 
 /**
- * Builds a notifier mount whose personal sender serves the given channel and, when given, looks people up.
+ * Builds a notifier mount whose personal sender serves the given channel and, when given, looks people up; each chat mount has an id of its own, so no test reads another's remembered answers.
  * @param channel The channel its personal sender serves.
  * @param lookup Finds a person by address, when the sender can.
  * @returns The mount.
@@ -55,7 +55,8 @@ function mounted(
     find: async () => ok('absent'),
     personal,
   };
-  return { mountId: channel === 'chat' ? 'team-chat' : 'mail', notifier: () => ok(notifier) };
+  const mountId = channel === 'chat' ? `team-chat-${crypto.randomUUID()}` : 'mail';
+  return { mountId, notifier: () => ok(notifier) };
 }
 
 /**
@@ -114,9 +115,10 @@ describe('checkChatAccounts', () => {
 
   test('passes when the chat service finds every member with no linked account by their sign-in address', async () => {
     const { lookup, asked } = finds(['ada@example.com', 'grace@example.com']);
+    const chat = mounted('chat', lookup);
     const checks = await checkChatAccounts(
       workspace,
-      [mounted('email'), mounted('chat', lookup)],
+      [mounted('email'), chat],
       environment,
       unlinked(['ada@example.com', 'grace@example.com']),
     );
@@ -125,7 +127,7 @@ describe('checkChatAccounts', () => {
         name: 'chat accounts',
         status: 'pass',
         detail: 'Chat finds every active member with no linked account',
-        mount: 'team-chat',
+        mount: chat.mountId,
       },
     ]);
     expect(asked.toSorted()).toEqual(['ada@example.com', 'grace@example.com']);
@@ -133,9 +135,10 @@ describe('checkChatAccounts', () => {
 
   test('warns once for each member the chat service cannot find, with the command that links them', async () => {
     const { lookup } = finds(['grace@example.com']);
+    const chat = mounted('chat', lookup);
     const checks = await checkChatAccounts(
       workspace,
-      [mounted('chat', lookup)],
+      [chat],
       environment,
       unlinked(['ada@example.com', 'grace@example.com', 'linus@example.com']),
     );
@@ -146,16 +149,16 @@ describe('checkChatAccounts', () => {
         detail: `Chat finds nobody at ${email}, the address they sign in with, so notices show their name without a mention.`,
         fix: `Ask them for the address Chat knows them by, then run edgar members chat --email ${email} --quiet true --chat-email followed by that address.`,
         code: 'error_member_chat_unfound',
-        mount: 'team-chat',
+        mount: chat.mountId,
       })),
     );
   });
 
   test('says it could not check, and names nobody as not found, when the chat service fails', async () => {
-    const lookup = async () => err(chatDown);
+    const chat = mounted('chat', async () => err(chatDown));
     const checks = await checkChatAccounts(
       workspace,
-      [mounted('chat', lookup)],
+      [chat],
       environment,
       unlinked(['ada@example.com']),
     );
@@ -166,7 +169,7 @@ describe('checkChatAccounts', () => {
         detail: 'Could not check which members Chat finds: error_chat_unavailable.',
         fix: 'Run edgar doctor again once Chat answers.',
         code: 'error_chat_lookup_unavailable',
-        mount: 'team-chat',
+        mount: chat.mountId,
       },
     ]);
   });
@@ -185,5 +188,43 @@ describe('checkChatAccounts', () => {
       () => Promise.resolve(err([down])),
     );
     expect(checks).toMatchObject([{ name: 'chat accounts', status: 'fail', detail: 'Down.' }]);
+  });
+
+  test('asks nobody again within fifteen minutes, and asks again once an answer is older', async () => {
+    const { lookup, asked } = finds(['grace@example.com']);
+    const chat = mounted('chat', lookup);
+    const emails = unlinked(['ada@example.com', 'grace@example.com']);
+    const at = (now: number) => ({ now: () => now, timeoutMilliseconds: 15_000 });
+    const first = await checkChatAccounts(workspace, [chat], environment, emails, at(0));
+    const again = await checkChatAccounts(workspace, [chat], environment, emails, at(900_000));
+    expect(again).toEqual(first);
+    expect(first).toMatchObject([{ status: 'warn', code: 'error_member_chat_unfound' }]);
+    expect(asked.toSorted()).toEqual(['ada@example.com', 'grace@example.com']);
+    await checkChatAccounts(workspace, [chat], environment, emails, at(900_001));
+    expect(asked).toHaveLength(4);
+  });
+
+  test('times out a lookup that never answers, and keeps the answers that came before', async () => {
+    const asked: string[] = [];
+    const lookup = (email: string, signal: AbortSignal) => {
+      asked.push(email);
+      if (email === 'ada@example.com') return Promise.resolve(ok(undefined));
+      return new Promise<Result<PersonalAccount | undefined, ProviderError>>((resolve) => {
+        signal.addEventListener('abort', () => resolve(err(chatDown)));
+      });
+    };
+    const chat = mounted('chat', lookup);
+    const emails = unlinked(['ada@example.com', 'grace@example.com']);
+    const bounds = { now: () => 0, timeoutMilliseconds: 20 };
+    const checks = await checkChatAccounts(workspace, [chat], environment, emails, bounds);
+    expect(checks).toMatchObject([
+      {
+        status: 'warn',
+        code: 'error_chat_lookup_unavailable',
+        detail: 'Could not check which members Chat finds: timed_out.',
+      },
+    ]);
+    await checkChatAccounts(workspace, [chat], environment, emails, bounds);
+    expect(asked).toEqual(['ada@example.com', 'grace@example.com', 'grace@example.com']);
   });
 });

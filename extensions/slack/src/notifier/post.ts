@@ -38,29 +38,6 @@ const Posted = z.object({
 });
 
 /**
- * Writes what became of a question, looking up the person asked again; asking again of nobody Slack knows is a typed nothing to post.
- * @param update What became of the question.
- * @param thread The thread it is said in, if known.
- * @param people The mount's accounts.
- * @param signal Cancels the lookup.
- * @returns The text, `error_slack_nobody_to_ask`, or the failed lookup.
- */
-async function updateOf(
-  update: QuestionUpdate,
-  thread: string | undefined,
-  people: Accounts,
-  signal: AbortSignal,
-): Promise<Result<string, ProviderError>> {
-  const person = update.kind === 'asked_again' ? update.by : undefined;
-  const mention = await chatAccountOf(people, person, signal);
-  if (!mention.ok) return mention;
-  const text = updateText(update, mention.value);
-  if (text !== undefined) return ok(text);
-  const found = problem(errors, 'error_slack_nobody_to_ask');
-  return err(notSent(found, { operation, target: thread, read: false }));
-}
-
-/**
  * Logs one warning for each person a notice names whose Slack account is nobody, since the notice then shows their bare name, so each degraded post is in the logs.
  * @param log The mount's logger, if the host gives one.
  * @param kind The notice's kind.
@@ -81,6 +58,36 @@ function warnUnnamed(
 }
 
 /**
+ * Writes what became of a question, looking up the person asked again; asking again of nobody Slack knows is a typed nothing to post, and asking again of a person shown by name only is logged.
+ * @param update What became of the question.
+ * @param thread The thread it is said in, if known.
+ * @param people The mount's accounts.
+ * @param signal Cancels the lookup.
+ * @param said The notice's kind and the mount's logger, if the host gives one.
+ * @param said.kind The notice's kind.
+ * @param said.log The mount's logger.
+ * @returns The text, `error_slack_nobody_to_ask`, or the failed lookup.
+ */
+async function updateOf(
+  update: QuestionUpdate,
+  thread: string | undefined,
+  people: Accounts,
+  signal: AbortSignal,
+  said: { readonly kind: SlackNotice['kind']; readonly log: Logger | undefined },
+): Promise<Result<string, ProviderError>> {
+  const person = update.kind === 'asked_again' ? update.by : undefined;
+  const mention = await chatAccountOf(people, person, signal);
+  if (!mention.ok) return mention;
+  const text = updateText(update, mention.value);
+  if (text !== undefined) {
+    warnUnnamed(said.log, said.kind, [[person, mention.value]]);
+    return ok(text);
+  }
+  const found = problem(errors, 'error_slack_nobody_to_ask');
+  return err(notSent(found, { operation, target: thread, read: false }));
+}
+
+/**
  * Writes an ask's text: one that asks again says so in one line naming whoever answered last, and a first ask names at most the first twenty people it is for, before the card.
  * @param notice The ask.
  * @param people The mount's accounts.
@@ -97,7 +104,7 @@ async function askOf(
   const { again, question, brief } = notice;
   if (again !== undefined) {
     const update: QuestionUpdate = { kind: 'asked_again', question, brief, by: again };
-    return updateOf(update, notice.thread, people, signal);
+    return updateOf(update, notice.thread, people, signal, { kind: notice.kind, log });
   }
   const asked = notice.people.slice(0, askPeopleLimit);
   const ids = await mentions(people, asked, signal);
@@ -141,7 +148,7 @@ export async function textOf(
     case 'ask':
       return askOf(notice, people, signal, log);
     case 'question_update':
-      return updateOf(notice.update, notice.thread, people, signal);
+      return updateOf(notice.update, notice.thread, people, signal, { kind: notice.kind, log });
     default:
       notice satisfies never;
       throw new Error('unreachable');

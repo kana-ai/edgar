@@ -14,6 +14,7 @@ import { modelOf, mountedProviders, type ModelProvider } from '@edgar/runtime';
 import { errors } from '../error';
 import { failures, pass, skip, type Check } from '../report/check';
 import { providedRuntimes } from './agents';
+import { tableFound } from './database';
 
 /** Reads the models with a price in force, or undefined when the database has no prices yet because edgard never migrated it; replaced in tests. */
 export type ReadPricedModels = (
@@ -31,15 +32,6 @@ function modelIn(row: unknown): readonly string[] {
 }
 
 /**
- * Says whether the row of a `to_regclass` lookup found its table.
- * @param row The row.
- * @returns Whether the table exists.
- */
-export function found(row: unknown): boolean {
-  return typeof row === 'object' && row !== null && 'found' in row && row.found === true;
-}
-
-/**
  * Connects once and reads the models with a price in force, as the model proxy does when a worker starts; a database with no prices table was never migrated, which edgard does on its first start.
  * @param url The parsed database URL.
  * @returns The priced models, undefined before the first migration, or every problem.
@@ -49,7 +41,7 @@ async function readPricedModels(
 ): Promise<Result<ReadonlySet<string> | undefined, Problems>> {
   const result = await withConnection(url, async (query) => {
     const [table] = await query("SELECT to_regclass('prices') IS NOT NULL AS found");
-    if (!found(table)) return undefined;
+    if (!tableFound(table)) return undefined;
     const rows = await query('SELECT DISTINCT model FROM prices WHERE effective_at <= now()');
     return new Set(rows.flatMap(modelIn));
   });

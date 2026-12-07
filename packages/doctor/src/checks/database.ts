@@ -112,3 +112,12 @@ export function checkApplicationDatabase(
     ? [pass(name, 'the server signs in with its own role, not the owner')]
     : failures(name, urls.error);
 }
+
+/**
+ * Says whether the row of a `to_regclass` lookup, selected as `found`, found its table, which edgard creates on its first start.
+ * @param row The row.
+ * @returns Whether the table exists.
+ */
+export function tableFound(row: unknown): boolean {
+  return typeof row === 'object' && row !== null && 'found' in row && row.found === true;
+}

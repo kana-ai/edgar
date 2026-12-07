@@ -13,18 +13,45 @@ import {
 import { parseDatabaseURL, withConnection, type DatabaseURL } from '@edgar/database';
 import { errors } from '../error';
 import { failures, pass, skip, warning, type Check } from '../report/check';
-import { found } from './prices';
+import { tableFound } from './database';
 
 /** Reads the sign-in addresses of the active members with no linked chat account, or undefined when the database has no members yet because edgard never migrated it; replaced in tests. */
 export type ReadUnlinkedMembers = (
   url: DatabaseURL,
 ) => Promise<Result<readonly string[] | undefined, Problems>>;
 
-/** How many members are looked up at once. */
-const lookupsAtOnce = 4;
+/** How the lookups of one run are bounded: the clock the remembered answers are dated by, and how long the lookups may take together; replaced in tests. */
+export interface LookupBounds {
+  readonly now: () => number;
+  readonly timeoutMilliseconds: number;
+}
 
-/** How long the lookups may take together. */
-const lookupsMilliseconds = 60_000;
+/** How many members are looked up at once, leaving room in the chat service's rate limit for the mentions of live notices. */
+const lookupsAtOnce = 2;
+
+/** The bounds of a run: the real clock, and fifteen seconds, since a settings page waits for the doctor. */
+const defaultBounds: LookupBounds = { now: () => Date.now(), timeoutMilliseconds: 15_000 };
+
+/** How long an answer is remembered before the chat service is asked again: somebody may have joined since. */
+const rememberedMilliseconds = 15 * 60 * 1000;
+
+/** The most answers remembered; the oldest is forgotten first. */
+const maximumRemembered = 1000;
+
+/** Each answer the chat service gave, by mount and address: whether it found somebody, and when; a failed lookup is never kept. */
+const remembered = new Map<string, { readonly found: boolean; readonly at: number }>();
+
+/**
+ * Keeps one answer, forgetting the oldest when full.
+ * @param key The mount and the address.
+ * @param found Whether the chat service found somebody.
+ * @param at When it answered.
+ */
+function remember(key: string, found: boolean, at: number): void {
+  remembered.delete(key);
+  if (remembered.size >= maximumRemembered) remembered.delete(remembered.keys().next().value ?? '');
+  remembered.set(key, { found, at });
+}
 
 /**
  * Reads the address of one `members` row.
@@ -46,7 +73,7 @@ async function readUnlinkedMembers(
 ): Promise<Result<readonly string[] | undefined, Problems>> {
   const result = await withConnection(url, async (query) => {
     const [table] = await query("SELECT to_regclass('members') IS NOT NULL AS found");
-    if (!found(table)) return undefined;
+    if (!tableFound(table)) return undefined;
     const rows = await query(
       "SELECT email FROM members WHERE archived_at IS NULL AND chat_user IS NULL AND email <> '' ORDER BY email",
     );
@@ -75,27 +102,41 @@ function chatSender(
 }
 
 /**
- * Looks each address up in the chat service, at most four at once and for a minute in all; a failed, cancelled or timed out lookup stops them all, since nobody can then be called not found.
+ * Looks up each address the chat service has not answered for in fifteen minutes, two at once and within the run's bound, keeping every answer as it comes, so one that came before a timeout is not asked again; a failed, cancelled or timed out lookup stops them all, since nobody can then be called not found.
+ * @param mountId The chat mount, whose answers are kept apart.
  * @param lookup The chat sender's lookup.
  * @param emails The addresses.
+ * @param bounds The clock and the overall timeout.
  * @returns The addresses the chat service finds nobody at, in order, or why it could not tell.
  */
 async function unfound(
+  mountId: string,
   lookup: NonNullable<PersonalSender['lookup']>,
   emails: readonly string[],
+  bounds: LookupBounds,
 ): Promise<Result<readonly string[], string>> {
-  const bounds = {
+  const keyOf = (email: string) => `${mountId}\n${email}`;
+  const fresh = (email: string) => {
+    const had = remembered.get(keyOf(email));
+    return had !== undefined && bounds.now() - had.at <= rememberedMilliseconds ? had : undefined;
+  };
+  const asked = emails.filter((email) => fresh(email) === undefined);
+  const options = {
     limit: lookupsAtOnce,
     signal: new AbortController().signal,
-    timeoutMilliseconds: lookupsMilliseconds,
+    timeoutMilliseconds: bounds.timeoutMilliseconds,
   };
-  const looked = await fanOut(emails, bounds, async (email, _index, signal) => {
+  const looked = await fanOut(asked, options, async (email, _index, signal) => {
     const account = await lookup(email, signal);
     if (!account.ok) return account;
-    return ok(account.value === undefined ? [email] : []);
+    const answer: readonly [string, boolean] = [email, account.value !== undefined];
+    remember(keyOf(email), answer[1], bounds.now());
+    return ok(answer);
   });
-  if (looked.ok) return ok(looked.value.flat());
-  return err(looked.error.code === 'failed' ? looked.error.first.code : looked.error.code);
+  if (!looked.ok)
+    return err(looked.error.code === 'failed' ? looked.error.first.code : looked.error.code);
+  const answers = new Map(looked.value);
+  return ok(emails.filter((email) => (answers.get(email) ?? fresh(email)?.found) === false));
 }
 
 /**
@@ -104,6 +145,7 @@ async function unfound(
  * @param mounts The mounted extensions, or undefined when the configuration did not load.
  * @param environment The workspace's variables.
  * @param read Reads the members with no linked chat account.
+ * @param bounds The clock and the overall timeout of the lookups.
  * @returns No line without a chat notifier; else one pass, one warning per member not found, one warning when the lookups failed, one failure per database problem, or one skip.
  */
 export async function checkChatAccounts(
@@ -111,6 +153,7 @@ export async function checkChatAccounts(
   mounts: readonly Pick<ExtensionMount, 'mountId' | 'notifier'>[] | undefined,
   environment: Environment,
   read: ReadUnlinkedMembers = readUnlinkedMembers,
+  bounds: LookupBounds = defaultBounds,
 ): Promise<readonly Check[]> {
   const name = 'chat accounts';
   if (workspace === undefined) return [skip(name, 'skipped until the workspace loads')];
@@ -128,7 +171,7 @@ export async function checkChatAccounts(
     return [skip(name, 'skipped until edgard applies the migrations, on its first start')];
   const { mountId, sender } = chat;
   const { service } = sender;
-  const missing = await unfound(lookup, unlinked.value);
+  const missing = await unfound(mountId, lookup, unlinked.value, bounds);
   if (!missing.ok) {
     const reason = missing.error;
     const down = problem(errors, 'error_chat_lookup_unavailable', { service, reason });
