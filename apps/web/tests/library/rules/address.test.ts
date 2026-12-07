@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import {
+  connectionRequestOf,
   errorsAddressOf,
   errorsHref,
   feederHref,
@@ -188,5 +189,38 @@ describe('screenItemId and screenTitleOf', () => {
     expect(screenTitleOf('release-notes')).toBe('Release notes');
     expect(screenTitleOf('Releases')).toBe('Edgar');
     expect(screenTitleOf('x'.repeat(64))).toBe('Edgar');
+  });
+});
+
+describe('connectionRequestOf', () => {
+  const query = {
+    client_id: '0195f0a0-0000-7000-8000-0000000000c1',
+    redirect_uri: 'http://127.0.0.1:33418/callback',
+    response_type: 'code',
+    code_challenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+    code_challenge_method: 'S256',
+    state: 'xyz',
+    scope: 'read',
+  };
+
+  test('reads the OAuth parameters under the route names and leaves any other out', () => {
+    expect(connectionRequestOf(query)).toEqual({
+      clientId: '0195f0a0-0000-7000-8000-0000000000c1',
+      redirectUri: 'http://127.0.0.1:33418/callback',
+      responseType: 'code',
+      codeChallenge: 'E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM',
+      codeChallengeMethod: 'S256',
+      state: 'xyz',
+    });
+  });
+
+  test('refuses a plain challenge, a repeated parameter, a missing one and a return address off loopback', () => {
+    const refused = [
+      { ...query, code_challenge_method: 'plain' },
+      { ...query, state: ['a', 'b'] },
+      { ...query, client_id: undefined },
+      { ...query, redirect_uri: 'http://example.com/callback' },
+    ].map((asked) => connectionRequestOf(asked));
+    expect(refused).toEqual([undefined, undefined, undefined, undefined]);
   });
 });

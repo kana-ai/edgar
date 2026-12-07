@@ -63,7 +63,7 @@ describe('the migrations', () => {
       again,
     }).toEqual({
       up: { ok: true, value: all },
-      built: 47,
+      built: 49,
       downs: all.map(() => true),
       emptied: [],
       again: { ok: true, value: all },
@@ -94,7 +94,7 @@ describe('the migrations', () => {
     expect(Date.now() - started).toBeGreaterThan(5_500);
   });
 
-  test('give the application role no DELETE except on leases, stack leases and pause allowances, and no UPDATE on the append-only tables', async () => {
+  test('give the application role no DELETE except on leases, stack leases, pause allowances and OAuth codes, and no UPDATE on the append-only tables', async () => {
     const database = await emptyDatabase();
     const migrated = await migrateToLatest(database);
     const rights = await sql<{ name: string; deletes: boolean; updates: boolean }>`
@@ -117,7 +117,7 @@ describe('the migrations', () => {
       frozen: rights.rows.filter((row) => !row.updates).map((row) => row.name),
     }).toEqual({
       migrated: true,
-      deletes: ['leases', 'pause_allowances', 'stack_leases'],
+      deletes: ['leases', 'oauth_codes', 'pause_allowances', 'stack_leases'],
       frozen: [
         'access_tokens',
         'card_requests',
@@ -127,6 +127,8 @@ describe('the migrations', () => {
         'credential_usage',
         'credentials',
         'filed_cards',
+        'oauth_clients',
+        'oauth_codes',
         'own_comments',
         'pauses',
         'prices',

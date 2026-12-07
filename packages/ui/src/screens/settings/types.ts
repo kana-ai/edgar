@@ -201,7 +201,7 @@ export type AccessToken = {
   readonly lastUsed?: string | undefined;
 };
 
-/** Your tokens that are not revoked, and the address of `/mcp` that Claude Code connects to; null when the deployment sets no public address. */
+/** Your tokens and connected apps that are not revoked, and the address of `/mcp` that MCP clients connect to; null when the deployment sets no public address. */
 export type ConnectionsData = {
   readonly tokens: readonly AccessToken[];
   readonly address: string | null;

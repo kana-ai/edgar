@@ -117,3 +117,63 @@ export const AccessTokenCreated = z.strictObject({
   ...AccessToken.shape,
   token: z.string().regex(/^edgar_pat_[A-Za-z0-9_-]{43}$/),
 });
+
+/** Schemes a browser runs or opens in the page; an app is never sent back to one. */
+const unsafeSchemes = new Set([
+  'javascript:',
+  'data:',
+  'vbscript:',
+  'blob:',
+  'file:',
+  'filesystem:',
+  'about:',
+  'view-source:',
+  'ws:',
+  'wss:',
+  'ftp:',
+]);
+
+/** The hosts plain http may return to: this machine only. */
+const loopbackHosts = new Set(['127.0.0.1', '[::1]', 'localhost']);
+
+/**
+ * Tells whether an app may be sent back to an address after sign-in: https, plain http only on loopback, or an app's own scheme as native apps use, never with a fragment.
+ * @param text The address.
+ * @returns True when it may.
+ */
+function isRedirectUri(text: string): boolean {
+  if (text.includes('#') || !URL.canParse(text)) return false;
+  const url = new URL(text);
+  if (url.protocol === 'https:') return url.hostname !== '';
+  if (url.protocol === 'http:') return loopbackHosts.has(url.hostname);
+  return /^[a-z][a-z0-9+.-]*:$/.test(url.protocol) && !unsafeSchemes.has(url.protocol);
+}
+
+/** An address an MCP client is sent back to after sign-in: https, plain http only on loopback, or an app's own scheme, such as `acme-desk://`, with no fragment. */
+export const RedirectUri = z
+  .string()
+  .max(10_000)
+  .refine(isRedirectUri, 'use https, http on loopback, or an app scheme, with no fragment');
+
+/** An MCP client's request to connect as the signed-in member, as the consent page reads it from its address: the registered app, where it returns, and its S256 PKCE challenge. */
+export const ConnectionRequest = z.strictObject({
+  clientId: Identifier,
+  redirectUri: RedirectUri,
+  responseType: z.literal('code'),
+  codeChallenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'send an S256 code challenge'),
+  codeChallengeMethod: z.literal('S256'),
+  state: z.string().max(2000).optional(),
+});
+
+/** What the consent page shows of a request: the app's name, where it returns you, and the address that tells the app you said no. */
+export const ConnectionCheck = z.strictObject({
+  clientName: z.string().min(1).max(60),
+  returnsTo: z.string().min(1).max(4000),
+  denied: RedirectUri,
+});
+
+/** A connection the signed-in member allows, with what its tokens may do. */
+export const ConnectionInput = z.strictObject({ ...ConnectionRequest.shape, access: TokenAccess });
+
+/** The address the app is sent back to with its one-time code. */
+export const ConnectionAllowed = z.strictObject({ redirect: RedirectUri });

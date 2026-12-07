@@ -2,6 +2,7 @@ import { routeOfTool, routes } from '@edgar/contracts';
 import { err, memberId, ok, type Authentication } from '@edgar/core';
 import { describe, expect, it } from 'bun:test';
 import { z } from 'zod';
+import { createTokenAuthentication } from '../../src/handlers/tokens';
 import { createLimiter } from '../../src/http/rate';
 import { createMcp } from '../../src/http/mcp';
 
@@ -21,10 +22,12 @@ const Reply = z.object({
 /**
  * Builds the tool endpoint for one test.
  * @param authentication The authentication it mounts.
+ * @param resourceMetadata The protected resource metadata a refused sign-in names, when OAuth is on.
  * @returns The endpoint.
  */
-function setup(authentication: Authentication = accepting) {
+function setup(authentication: Authentication = accepting, resourceMetadata?: string) {
   return createMcp({
+    resourceMetadata,
     access: {
       authentications: [authentication],
       members: async () => ok({ id: member, roles: { workspace: 'viewer', projects: new Map() } }),
@@ -171,5 +174,35 @@ describe('the tool endpoint', () => {
   it('refuses an unsigned request before reading the message', async () => {
     const { status } = await call(setup(refusing), { jsonrpc: '2.0', id: 7, method: 'tools/list' });
     expect(status).toBe(401);
+  });
+
+  it('names where to sign in with OAuth when it refuses a request with no token or a revoked one', async () => {
+    const metadata = 'https://edgar.example.com/.well-known/oauth-protected-resource';
+    const revoked = createTokenAuthentication(async () => ok(undefined));
+    const send = (authentication: Authentication, token?: string) =>
+      setup(authentication, metadata)(
+        new Request('http://localhost/mcp', {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            ...(token === undefined ? {} : { authorization: `Bearer ${token}` }),
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }),
+        }),
+        '127.0.0.1',
+      );
+    const answers = await Promise.all([
+      send(refusing),
+      send(revoked, `edgar_pat_${'A'.repeat(43)}`),
+    ]);
+    const plain = await call(setup(refusing), { jsonrpc: '2.0', id: 2, method: 'tools/list' });
+    expect([
+      ...answers.map((answer) => [answer.status, answer.headers.get('www-authenticate')]),
+      plain.status,
+    ]).toEqual([
+      [401, `Bearer resource_metadata="${metadata}"`],
+      [401, `Bearer resource_metadata="${metadata}"`],
+      401,
+    ]);
   });
 });

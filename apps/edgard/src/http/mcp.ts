@@ -86,9 +86,24 @@ async function reply(
   );
 }
 
-/** What the tool endpoint needs: the pipeline's options and the version it reports. */
+/** What the tool endpoint needs: the pipeline's options, the version it reports, and the protected resource metadata it names when it refuses a sign-in, when OAuth is on. */
 export interface McpOptions extends PipelineOptions {
   readonly version: string;
+  readonly resourceMetadata?: string | undefined;
+}
+
+/**
+ * Answers a refused sign-in; a 401 names the protected resource metadata, so an OAuth client finds where to sign in from the address of `/mcp` alone.
+ * @param refusal The refusal.
+ * @param resourceMetadata The metadata's address, when OAuth is on.
+ * @returns The response.
+ */
+function refusedSignIn(refusal: Answer, resourceMetadata: string | undefined): Response {
+  const response = respond(refusal);
+  if (refusal.status === 401 && resourceMetadata !== undefined) {
+    response.headers.set('www-authenticate', `Bearer resource_metadata="${resourceMetadata}"`);
+  }
+  return response;
 }
 
 /**
@@ -115,7 +130,7 @@ export function createMcp(
     const refused = sameSiteJson(request);
     if (refused !== undefined) return respond(refused);
     const scope = await admit(request, address, options);
-    if (!scope.ok) return respond(scope.error);
+    if (!scope.ok) return refusedSignIn(scope.error, options.resourceMetadata);
     const body = await jsonOf(request, options.maxBodyBytes);
     if (!body.ok) return protocolError(-32700, 'Parse error');
     if (Reply.safeParse(body.value).success) return new Response(null, { status: 202 });

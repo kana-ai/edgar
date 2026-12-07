@@ -28,6 +28,7 @@ describe('ConnectionsSection', () => {
           revoked.push(tokenId);
         }}
         onRetry={() => undefined}
+        onCopy={() => undefined}
       />,
     );
     fireEvent.click(screen.getByRole('button', { name: 'Revoke: bot' }));
@@ -55,6 +56,7 @@ describe('ConnectionsSection', () => {
         }}
         onRevoke={() => undefined}
         onRetry={() => undefined}
+        onCopy={() => undefined}
       />,
     );
     const make = screen.getAllByRole('button', { name: 'Make a token' });
@@ -66,12 +68,49 @@ describe('ConnectionsSection', () => {
         onMake={() => undefined}
         onRevoke={() => undefined}
         onRetry={() => undefined}
+        onCopy={() => undefined}
       />,
     );
     expect([make.length, made, screen.getByRole('button', { name: 'Retry' }).textContent]).toEqual([
       1,
       1,
       'Retry',
+    ]);
+  });
+});
+
+describe('ConnectionsSection server address', () => {
+  test('shows the address MCP clients connect to with a copy, and how to find it when the deployment sets none', () => {
+    const copied: string[] = [];
+    const { rerender } = render(
+      <ConnectionsSection
+        data={{ tokens: [], address: 'https://edgar.example.com/mcp' }}
+        editing={editing}
+        onMake={() => undefined}
+        onRevoke={() => undefined}
+        onRetry={() => undefined}
+        onCopy={(text) => {
+          copied.push(text);
+        }}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'Copy: Server address' }));
+    rerender(
+      <ConnectionsSection
+        data={{ tokens: [], address: null }}
+        editing={editing}
+        onMake={() => undefined}
+        onRevoke={() => undefined}
+        onRetry={() => undefined}
+        onCopy={() => undefined}
+      />,
+    );
+    expect([
+      copied,
+      screen.getByText('Use the address people reach EDGAR at, followed by /mcp.').textContent,
+    ]).toEqual([
+      ['https://edgar.example.com/mcp'],
+      'Use the address people reach EDGAR at, followed by /mcp.',
     ]);
   });
 });
