@@ -482,6 +482,42 @@ describe('memberChatLink', () => {
     ]);
   });
 
+  test('links quietly: keeps the account and an audit entry that says quiet, and sends nothing', async () => {
+    const [admin, charles] = await Promise.all([seedMember('admin'), seedMember('charles')]);
+    const slack = slackSender(ok({ user: 'U0CHARLES1', handle: 'charles' }));
+    const link = createMemberChatLink({ database, senders: [slack.sender] });
+    const input = { email: charles.email, chatEmail: 'charles@acme-labs.example.com', quiet: true };
+    const answer = await link(input, await asMember(admin));
+    expect(answer).toEqual(ok({ email: charles.email, handle: 'charles' }));
+    expect(slack.asked).toEqual(['charles@acme-labs.example.com']);
+    expect(slack.sent).toEqual([]);
+    expect(await linkOf(charles.id)).toEqual({ chat_user: 'U0CHARLES1', chat_handle: 'charles' });
+    expect(await auditOf(charles.email)).toEqual([
+      {
+        actor: admin.id,
+        action: 'member.chat_linked',
+        detail: {
+          chatUser: 'U0CHARLES1',
+          chatEmail: 'charles@acme-labs.example.com',
+          handle: 'charles',
+          quiet: true,
+        },
+      },
+    ]);
+  });
+
+  test('links quietly only an account the lookup finds, keeping nothing and sending nothing otherwise', async () => {
+    const [admin, charles] = await Promise.all([seedMember('admin'), seedMember('charles')]);
+    const slack = slackSender(ok(undefined));
+    const link = createMemberChatLink({ database, senders: [slack.sender] });
+    const input = { email: charles.email, chatEmail: 'charles@acme-labs.example.com', quiet: true };
+    const answer = await link(input, await asMember(admin));
+    expect(answer).toMatchObject({ ok: false, error: { code: 'error_chat_user_not_found' } });
+    expect(slack.sent).toEqual([]);
+    expect(await linkOf(charles.id)).toEqual({ chat_user: null, chat_handle: null });
+    expect(await auditOf(charles.email)).toEqual([]);
+  });
+
   test('refuses a member nobody signed in as, and a chat email Slack does not know, keeping nothing', async () => {
     const [admin, charles] = await Promise.all([seedMember('admin'), seedMember('charles')]);
     const context = await asMember(admin);
