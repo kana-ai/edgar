@@ -36,7 +36,7 @@ This file lists notable changes to EDGAR. Its format follows [Keep a Changelog](
 
 ### Fixed
 
-- A Go module now comes from a workspace mirror only when it is on that mirror's host, so a public module such as `k8s.io/api` is no longer taken for a workspace repository named `api`. A go.mod line that is not a module path is ignored.
+- A Go module now comes from a workspace mirror only when its path is, or sits under, the module path that mirror's go.mod declares, or its host, owner and name when the mirror has no readable go.mod. A public module that only shares a repository's name, such as `github.com/pkg/errors` beside a workspace repository named `errors`, comes from the Go proxy again. A go.mod line that is not a module path is ignored.
 - An agent step that resumed its session after a restart, and whose resumed turn ended without a reply, now asks the same session once more for its final reply. Before, the step took the empty reply as its answer, and a reviewer that had worked for many minutes was sent back to start over in a new session, its work lost. See [sessions and sandbox](docs/concepts/sessions-and-sandbox.md).
 - A deploy or a restart no longer fails a card whose agent session had only just started. When the stop came before the model said anything, the runtime had saved no conversation, so resuming it failed for good ("No conversation found"). The step now closes such a session and opens a new one with its task; a session the model already worked in is still resumed.
 - The Runs list now names a retried run with no card key by what started its ticket's first run, such as Cloud Logging or Aikido, noted "retry". Before, its Ticket column said only "Retry". The run list's rows now carry an optional `origin` for a retry.

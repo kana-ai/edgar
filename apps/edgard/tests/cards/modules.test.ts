@@ -9,14 +9,16 @@ import { goModCache } from '../../src/cards/toolchains';
 
 const root = await mkdtemp(join(tmpdir(), 'edgar-modules-'));
 
-/** A mirror of the workspace, which stands in for a private module named go-lancedb. */
-const mirrors = [
-  {
-    name: 'octo/go-lancedb',
-    path: '/srv/mirrors/octo/go-lancedb.git',
-    url: 'https://github.com/octo/go-lancedb',
-  },
-];
+/** The workspace's mirrors: one whose go.mod declares the private module github.com/acme/go-lancedb, under the owner it had before. */
+const mirrors = () =>
+  Promise.resolve([
+    {
+      name: 'octo/go-lancedb',
+      path: '/srv/mirrors/octo/go-lancedb.git',
+      url: 'https://github.com/octo/go-lancedb',
+      module: 'github.com/acme/go-lancedb',
+    },
+  ]);
 
 /**
  * Builds the call of one session's request, open until its signal aborts.

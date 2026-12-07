@@ -67,10 +67,10 @@ interface Unserved {
   readonly reason: string;
 }
 
-/** What the Go module server is built from: the toolchain cache, the workspace mirrors whose modules it never asks for, the host command runner, the request the Go proxy is asked with, the logger, and how long a request waits for its fetch. */
+/** What the Go module server is built from: the toolchain cache, the workspace mirrors whose modules it never asks for, with the module paths their go.mod files declare, the host command runner, the request the Go proxy is asked with, the logger, and how long a request waits for its fetch. */
 export interface GoModuleContext {
   readonly cacheRoot: string;
-  readonly mirrors: readonly Mirror[];
+  readonly mirrors: () => Promise<readonly Mirror[]>;
   readonly read: HostEffects['read'];
   readonly upstream: (url: string) => Promise<Response>;
   readonly logger: Logger;
@@ -324,7 +324,7 @@ export function goModuleServer(
   return async (path, call) => {
     const request = moduleRequest(path);
     if (request === undefined) return new Response('not a Go module proxy path', { status: 404 });
-    if (mirroredModules([request.module], context.mirrors).length > 0)
+    if (mirroredModules([request.module], await context.mirrors()).length > 0)
       return answer('error_go_module_not_fetched', 404, {
         module: request.module,
         reason: 'a workspace mirror stands in for this private module',

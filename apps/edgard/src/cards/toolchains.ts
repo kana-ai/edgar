@@ -110,11 +110,12 @@ export function hostGoEnvironment(
   };
 }
 
-/** A repository the workspace mirrors on the host: its name, such as octo/web, its bare mirror, and where the mirror is fetched from. */
+/** A repository the workspace mirrors on the host: its name, such as octo/web, its bare mirror, where the mirror is fetched from, and the module path its go.mod declares, when it was read. */
 export interface Mirror {
   readonly name: string;
   readonly path: string;
   readonly url: string;
+  readonly module?: string;
 }
 
 /** A required module the workspace's own mirror stands in for. */
@@ -142,8 +143,19 @@ export function requiredModules(text: string): readonly string[] {
 }
 
 /**
- * Pairs each required module with the workspace mirror that stands in for it: a workspace mirror stands in for a private module of the same host and repository name, under any owner, so a module whose host is the mirror's and whose last path element is the whole name of exactly one mirrored repository is fetched from that mirror. A name two mirrors share matches neither.
- * @param modules The required module paths.
+ * The module path a mirror stands in for: the one its own go.mod declares, which is what a go.mod naming the repository under a former owner uses, or else its URL's host, owner and name.
+ * @param mirror The mirror.
+ * @returns The module path.
+ */
+function mirrorModule(mirror: Mirror): string {
+  if (mirror.module !== undefined) return mirror.module;
+  const found = /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)[/:](.+?)(?:\.git)?\/?$/.exec(mirror.url);
+  return found === null ? '' : `${found[1] ?? ''}/${found[2] ?? ''}`;
+}
+
+/**
+ * Pairs each module path with the workspace mirror that stands in for it: the mirror whose module path the path is, or sits under, as a package or a major version does. A path two mirrors stand in for alike matches neither.
+ * @param modules The module paths.
  * @param mirrors The workspace's mirrors.
  * @returns The modules a mirror stands in for.
  */
@@ -151,17 +163,38 @@ export function mirroredModules(
   modules: readonly string[],
   mirrors: readonly Mirror[],
 ): readonly MirroredModule[] {
-  const lastOf = (path: string) => path.split('/').at(-1) ?? '';
-  const hostOf = (url: string) => /^(?:[a-z+]+:\/\/)?(?:[^@/]+@)?([^/:]+)/.exec(url)?.[1] ?? '';
   return [...new Set(modules)].flatMap((module) => {
-    const named = mirrors.filter(
-      (mirror) => lastOf(mirror.name) === lastOf(module) && hostOf(mirror.url) === hostOf(module),
-    );
-    const [only] = named;
-    return named.length === 1 && only !== undefined && module.includes('/')
-      ? [{ module, mirror: only.path }]
+    const under = mirrors
+      .map((mirror) => ({ mirror, path: mirrorModule(mirror) }))
+      .filter(({ path }) => path !== '' && (module === path || module.startsWith(`${path}/`)))
+      .toSorted((a, b) => b.path.length - a.path.length);
+    const [first, second] = under;
+    return first !== undefined && first.path !== second?.path
+      ? [{ module, mirror: first.mirror.path }]
       : [];
   });
+}
+
+/**
+ * Reads the module path each mirror's go.mod declares on its default branch; a mirror not cloned yet, with no go.mod, or whose module line is not a Go module path keeps none.
+ * @param mirrors The workspace's mirrors.
+ * @param read Runs a host command.
+ * @returns The mirrors, with the module paths read.
+ */
+export async function declaredMirrors(
+  mirrors: readonly Mirror[],
+  read: ToolchainContext['read'],
+): Promise<readonly Mirror[]> {
+  const declared: Mirror[] = [];
+  for (const mirror of mirrors) {
+    const text = await read(['git', `--git-dir=${mirror.path}`, 'show', 'HEAD:go.mod'], {
+      PATH: '/usr/bin:/bin',
+    });
+    const line = text.ok ? /^module\s+"?([^"\s]+)"?\s*(\/\/.*)?$/m.exec(text.value) : null;
+    const module = line?.[1];
+    declared.push(module !== undefined && modulePath.test(module) ? { ...mirror, module } : mirror);
+  }
+  return declared;
 }
 
 /**
@@ -542,7 +575,11 @@ export function toolchainsOf(context: ToolchainContext): Toolchain {
       slot,
     );
     const texts = [...goFiles.values()];
-    if (folders.length > 0) await recordPrivate(context, slot, texts);
+    const declared =
+      folders.length > 0
+        ? { ...context, mirrors: await declaredMirrors(context.mirrors ?? [], context.read) }
+        : context;
+    if (folders.length > 0) await recordPrivate(declared, slot, texts);
     const search = [join(slot, 'node_modules', '.bin'), context.scripts, context.searchPath]
       .filter((folder) => folder !== undefined)
       .join(':');
@@ -557,7 +594,7 @@ export function toolchainsOf(context: ToolchainContext): Toolchain {
     if (!linked.ok) context.logger.log('warn', 'tools not linked', { reason: linked.error });
     const go = installed.find((tool) => tool.name === 'go');
     if (go !== undefined && folders.length > 0)
-      await fetchModules(context, cacheRoot, go, { slot, folders, texts, failed });
+      await fetchModules(declared, cacheRoot, go, { slot, folders, texts, failed });
     await recordTools(context, run, installed, missing);
   };
 }

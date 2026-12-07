@@ -5,6 +5,7 @@ import { chmod, mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:f
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
+  declaredMirrors,
   goModCache,
   goPrivateFile,
   mirroredModules,
@@ -71,6 +72,12 @@ async function slotWith(
   return slot;
 }
 
+/** The module path each mirror's own go.mod declares, by mirror folder; a mirror not here has no readable go.mod. */
+const declaredModules = new Map([
+  [join(root, 'mirrors', 'octo', 'go-lancedb.git'), 'github.com/acme/go-lancedb'],
+  [join(root, 'mirrors', 'octo', 'web.git'), 'github.com/octo/web'],
+]);
+
 /**
  * Builds a fake host: mise picks the version asked, or 9.9.9 for latest, and installs every tool with a fake folder; go fails to download the modules of some folders. It keeps every call.
  * @param unfetched The module folders whose download fails.
@@ -84,6 +91,10 @@ function hostWith(unfetched: readonly string[] = []) {
     environment: Readonly<Record<string, string>>,
   ): Promise<Result<string, string>> => {
     const [, , folder = '', verb = '', spec = ''] = argv;
+    if (argv[0] === 'git') {
+      const declared = declaredModules.get(argv[1]?.replace('--git-dir=', '') ?? '');
+      return declared === undefined ? err('it exited 128') : ok(`module ${declared}\n\ngo 1.24\n`);
+    }
     if (verb === 'mod' && spec === 'graph') return ok('');
     calls.push(`${verb} ${verb === 'mod' ? folder : spec}`);
     const name = spec.split('@')[0] ?? '';
@@ -382,7 +393,7 @@ describe('toolchainsOf', () => {
 
   test('downloads as before when no mirror stands in, or the mirror is not on the host yet', async () => {
     const slot = await slotWith('public', [], {
-      'go.mod': 'module example.com/app\n\ngo 1.24.3\n\nrequire github.com/acme/quote v1.5.2\n',
+      'go.mod': 'module example.com/app\n\ngo 1.24.3\n\nrequire github.com/octo/quote v1.5.2\n',
     });
     const host = hostWith();
     const absent = [
@@ -396,7 +407,7 @@ describe('toolchainsOf', () => {
     expect(host.goEnvironments[0]?.['GOPROXY']).toBe('https://proxy.golang.org');
     expect(host.goEnvironments[0]?.['GOPRIVATE']).toBeUndefined();
     expect(host.goEnvironments[0]?.['GIT_CONFIG_COUNT']).toBeUndefined();
-    expect(await readFile(goPrivateFile(slot), 'utf8')).toBe('github.com/acme/quote\n');
+    expect(await readFile(goPrivateFile(slot), 'utf8')).toBe('github.com/octo/quote\n');
   });
 
   test('fetches the mirror a required module needs when no run has used its repository yet', async () => {
@@ -463,49 +474,95 @@ describe('requiredModules', () => {
 });
 
 describe('mirroredModules', () => {
-  const mirrors = [
-    {
-      name: 'octo/go-lancedb',
-      path: '/srv/mirrors/octo/go-lancedb.git',
-      url: 'https://github.com/octo/go-lancedb',
-    },
-    { name: 'octo/web', path: '/srv/mirrors/octo/web.git', url: 'https://github.com/octo/web' },
-    { name: 'other/web', path: '/srv/mirrors/other/web.git', url: 'https://github.com/other/web' },
-  ];
+  const errors = {
+    name: 'octo/errors',
+    path: '/srv/mirrors/octo/errors.git',
+    url: 'https://github.com/octo/errors',
+    module: 'github.com/octo/errors',
+  };
+  const quote = {
+    name: 'octo/quote',
+    path: '/srv/mirrors/octo/quote.git',
+    url: 'https://github.com/octo/quote',
+    module: 'github.com/acme/quote',
+  };
+  const web = {
+    name: 'octo/web',
+    path: '/srv/mirrors/octo/web.git',
+    url: 'git@github.com:octo/web.git',
+  };
 
-  test('matches a module on the whole name of one mirrored repository only', () => {
+  test("matches a module that is, or sits under, the module path a mirror's own go.mod declares, and nothing that only shares its name", () => {
     expect(
       mirroredModules(
         [
-          'github.com/acme/go-lancedb',
-          'github.com/acme/go-lancedb',
-          'github.com/acme/go',
-          'github.com/acme/go-lancedb-extra',
-          'github.com/acme/go-lancedb/v2',
-          'github.com/acme/web',
-          'go-lancedb',
+          'github.com/pkg/errors',
+          'github.com/acme/quote',
+          'github.com/acme/quote',
+          'github.com/acme/quote/v2',
+          'github.com/acme/quote/sub/pkg',
+          'github.com/acme/quote-extra',
+          'github.com/octo/quote',
         ],
-        mirrors,
+        [errors, quote],
       ),
     ).toEqual([
-      {
-        module: 'github.com/acme/go-lancedb',
-        mirror: '/srv/mirrors/octo/go-lancedb.git',
-      },
+      { module: 'github.com/acme/quote', mirror: '/srv/mirrors/octo/quote.git' },
+      { module: 'github.com/acme/quote/v2', mirror: '/srv/mirrors/octo/quote.git' },
+      { module: 'github.com/acme/quote/sub/pkg', mirror: '/srv/mirrors/octo/quote.git' },
     ]);
   });
 
-  test("matches a module only on its mirror's host, so a public module of another host with the same name stays public", () => {
-    const api = [
-      {
-        name: 'octo/api',
-        path: '/srv/mirrors/octo/api.git',
-        url: 'https://github.com/octo/api.git',
-      },
-    ];
+  test('matches a mirror with no readable go.mod on its host, owner and name only', () => {
     expect(
-      mirroredModules(['k8s.io/api', 'google.golang.org/api', 'github.com/acme/api'], api),
-    ).toEqual([{ module: 'github.com/acme/api', mirror: '/srv/mirrors/octo/api.git' }]);
+      mirroredModules(
+        [
+          'github.com/octo/web',
+          'github.com/octo/web/cmd',
+          'github.com/acme/web',
+          'gitlab.com/octo/web',
+        ],
+        [web],
+      ),
+    ).toEqual([
+      { module: 'github.com/octo/web', mirror: '/srv/mirrors/octo/web.git' },
+      { module: 'github.com/octo/web/cmd', mirror: '/srv/mirrors/octo/web.git' },
+    ]);
+  });
+
+  test('matches no mirror when two declare the same module path', () => {
+    expect(
+      mirroredModules(
+        ['github.com/acme/quote'],
+        [quote, { ...quote, path: '/srv/mirrors/x/quote.git' }],
+      ),
+    ).toEqual([]);
+  });
+});
+
+describe('declaredMirrors', () => {
+  test("reads the module path each mirror's go.mod declares on its default branch, and none from a mirror it cannot read or a line that is not a module path", async () => {
+    const asked: string[] = [];
+    const read: ToolchainContext['read'] = (argv) => {
+      asked.push(argv.join(' '));
+      const texts: Readonly<Record<string, string>> = {
+        '--git-dir=/m/quote.git': 'module "github.com/acme/quote" // old owner\n',
+        '--git-dir=/m/bad.git': 'module x,*,y/web\n',
+      };
+      const text = texts[argv[1] ?? ''];
+      return Promise.resolve(text === undefined ? err('it exited 128') : ok(text));
+    };
+    const mirror = (name: string) => ({
+      name: `octo/${name}`,
+      path: `/m/${name}.git`,
+      url: `https://github.com/octo/${name}`,
+    });
+    expect(await declaredMirrors([mirror('quote'), mirror('bad'), mirror('gone')], read)).toEqual([
+      { ...mirror('quote'), module: 'github.com/acme/quote' },
+      mirror('bad'),
+      mirror('gone'),
+    ]);
+    expect(asked[0]).toBe('git --git-dir=/m/quote.git show HEAD:go.mod');
   });
 });
 
