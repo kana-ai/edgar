@@ -764,6 +764,53 @@ describe('runsRetry', () => {
     expect(unreached.ok ? 'ok' : unreached.error.code).toBe('error_run_stage_unreached');
   });
 
+  test("starts a retry of a filed card's run with the card's title and body once a person edited the card, every other field kept, and keeps the stored text of a card nobody edited", async () => {
+    const item = { upstreamId: 'ALERT-7', title: 'Checkout fails', body: 'The log line.' };
+    const kept = { ...item, labels: ['bug'], url: 'https://logs.example.com/7' };
+    const filed = 'EDGAR is working on this item.';
+    await database
+      .insertInto('filed_cards')
+      .values([
+        {
+          tracker: 'board',
+          card: 'card-edited',
+          title: 'Checkout fails on Safari',
+          body: 'Only on Safari 18.',
+          upstream_version: '2099-01-02T00:00:00.000Z',
+          baseline_title: item.title,
+          baseline_body: filed,
+        },
+        {
+          tracker: 'board',
+          card: 'card-same',
+          title: item.title,
+          body: filed,
+          upstream_version: '2099-01-02T00:00:00.000Z',
+          baseline_title: item.title,
+          baseline_body: filed,
+        },
+      ])
+      .execute();
+    const cardRun = (card: string) =>
+      seedRun(database, alpha, {
+        ...failedRun,
+        settings: { tracker: 'board', card },
+        input: { trust: 'team', item: kept },
+      });
+    const retried = async (run: string) => {
+      const started = await retry(
+        routes.runsRetry.input.parse({ runId: run, expectedVersion: 0 }),
+        operator,
+      );
+      return (await runOf(started.ok ? started.value.runId : '')).input;
+    };
+    expect(await retried(await cardRun('card-edited'))).toEqual({
+      trust: 'team',
+      item: { ...kept, title: 'Checkout fails on Safari', body: 'Only on Safari 18.' },
+    });
+    expect(await retried(await cardRun('card-same'))).toEqual({ trust: 'team', item: kept });
+  });
+
   test('keeps a retried Chat answer out of the run list, as its first run was', async () => {
     const answer = await seedRun(database, alpha, {
       status: 'cancelled',

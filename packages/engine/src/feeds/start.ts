@@ -28,6 +28,7 @@ import { requesterOf } from '../delivery/people';
 import { errors } from '../error';
 import { createRun, type CreatedRun, type NewRun } from '../store/runs';
 import { againOf, familyRuns, nextNumber, repeatKey, startedBy } from './family';
+import { keepCard } from './filed';
 import { feedHome, feedNamed } from './moves';
 import { batchingOf, joinBatch, type Batching } from './batches';
 import { clean } from './text';
@@ -237,7 +238,7 @@ export type CardFeed = Pick<
 >;
 
 /**
- * Starts the run of one card an Admin asked for, the way a poll does: the card is stored once per version under the feed, its trust comes from the feed's rules, and its run takes the trigger key a poll makes, so a later poll of the card finds that run and a card that has a run gets it back. It is worked alone, never batched, whatever its age.
+ * Starts the run of one card an Admin asked for, the way a poll does: what a card Edgar filed says is kept on its record, the card is stored once per version under the feed, its trust comes from the feed's rules, and its run takes the trigger key a poll makes, so a later poll of the card finds that run and a card that has a run gets it back. It is worked alone, never batched, whatever its age.
  * @param open The request's transaction.
  * @param feed The feed the card comes from.
  * @param raw The card as the feeder read it.
@@ -258,10 +259,12 @@ export async function startCard(
   const misfit = misfitOf(raw);
   if (misfit !== undefined)
     return err(problem(errors, 'error_feed_item_invalid', { item: card, field: misfit }));
-  const trust = intake(raw, rulesOf(feed, options), await filedOf(open, raw.upstreamId));
+  const filed = await filedOf(open, raw.upstreamId);
+  const trust = intake(raw, rulesOf(feed, options), filed);
+  const item = cleanedOf(raw);
+  if (filed !== undefined) await keepCard(open, item);
   if (trust === 'dropped') return err(problem(errors, 'error_card_own', { card }));
   if (raw.state !== 'open') return err(problem(errors, 'error_card_closed', { card }));
-  const item = cleanedOf(raw);
   await insertItem(open, feed, item, trust);
   const named = await namedFor(open, feed, item, names);
   const planned = runOf(feed, item, trust, options, undefined, undefined, named);

@@ -1,0 +1,3 @@
+### Changed
+
+- The card EDGAR files for an item is the item's text from then on. A feeder that reads the card keeps its newest title and description, and a person's edit to either picks the card back up as a team reply does: when the card's run ended without a merged change and nothing of the card still moves, EDGAR retries the run from its start, once for each edited version. Every new run of the card, including a retry from the web app, the CLI or the MCP, takes the card's title and description, and keeps the item's other fields. Migration 0077 adds the card's text to the record of each filed card. See [Linear](docs/guides/linear.md#filing-cards) and [workflows](docs/concepts/workflows.md#replies-to-edgar).

@@ -1881,6 +1881,178 @@ describe('a comment on a card Edgar filed for a run', () => {
     ]);
     expect(await reopened(first)).toEqual([]);
   });
+
+  describe("a person's edit to the card", () => {
+    /** The text Edgar filed the card with, which the first read after filing keeps as its baseline. */
+    const filedText = { title: 'Checkout fails', body: 'EDGAR is working on this item.' };
+
+    /** The text a person gave the card after filing. */
+    const editedText = { title: 'Checkout fails on Safari', body: 'Only on Safari 18.' };
+
+    /** The item a seeded run of a filed card started from, with fields the card's text never replaces. */
+    const stored = (card: string) => ({
+      upstreamId: `ALERT-${card}`,
+      title: 'Checkout fails',
+      body: 'The log line.',
+      labels: ['bug'],
+      url: `https://logs.example.com/${card}`,
+    });
+
+    /**
+     * Builds the card Edgar filed as its feeder reads it, written by Edgar's own account.
+     * @param card The card's id.
+     * @param seconds How many seconds from now the version was written.
+     * @param text The card's title and body.
+     * @returns The item.
+     */
+    const filedCard = (card: string, seconds: number, text = filedText): FeedItem => ({
+      upstreamId: upstreamId.parse(card),
+      version: soon(seconds),
+      author: { id: 'u-edgar', email: 'edgar@example.com' },
+      title: untrusted(text.title),
+      body: untrusted(text.body),
+      labels: [],
+      url: `https://tracker.example.com/${card}`,
+      state: 'open',
+      assignedToEdgar: true,
+    });
+
+    /**
+     * Records a card as filed by Edgar on the mount cards, as filing it does.
+     * @param card The card's id.
+     * @returns Once recorded.
+     */
+    const record = async (card: string) => {
+      await database().insertInto('filed_cards').values({ tracker: 'cards', card }).execute();
+    };
+
+    /**
+     * Seeds a run that filed a card, from an item with fields the card's text never replaces.
+     * @param project The project.
+     * @param card The card's id.
+     * @param status How the run stands.
+     * @returns The run id.
+     */
+    const cardRun = (project: ProjectId, card: string, status: Filed['status'] = 'failed') =>
+      filedRun(project, card, { status, input: { trust: 'team', item: stored(card) } });
+
+    /**
+     * Reads the runs an edit to a filed card started.
+     * @param project The project.
+     * @returns Their trigger keys, retried runs, stages and inputs.
+     */
+    const edited = (project: ProjectId) =>
+      database()
+        .selectFrom('runs')
+        .select(['id', 'trigger_key', 'retry_of', 'retry_from_stage', 'input'])
+        .where('project_id', '=', project)
+        .where('trigger_key', 'like', 'retry:edit:%')
+        .orderBy('created_at')
+        .execute();
+
+    /**
+     * Reads what a filed card's record kept of it.
+     * @param card The card's id.
+     * @returns The record's text columns.
+     */
+    const kept = (card: string) =>
+      database()
+        .selectFrom('filed_cards')
+        .select(['title', 'body', 'upstream_version', 'baseline_title', 'baseline_body'])
+        .where('card', '=', card)
+        .executeTakeFirstOrThrow();
+
+    test('keeps the newest title, body and version on the record, with the first read as its baseline, and stores no item and starts nothing', async () => {
+      const project = await oneFeed();
+      await record('edit-k');
+      const first = filedCard('edit-k', 60);
+      const later = filedCard('edit-k', 120, editedText);
+      expect(await poll(project, [], workflows, [first])).toBe(0);
+      expect(await kept('edit-k')).toEqual({
+        ...filedText,
+        upstream_version: first.version,
+        baseline_title: filedText.title,
+        baseline_body: filedText.body,
+      });
+      expect(await poll(project, [], workflows, [later])).toBe(0);
+      expect(await kept('edit-k')).toEqual({
+        ...editedText,
+        upstream_version: later.version,
+        baseline_title: filedText.title,
+        baseline_body: filedText.body,
+      });
+      const items = await database()
+        .selectFrom('feed_items')
+        .select('id')
+        .where('upstream_id', '=', 'edit-k')
+        .execute();
+      expect(items).toEqual([]);
+    });
+
+    for (const status of ['failed', 'cancelled'] as const)
+      test(`starts one retry from the start after a ${status} run, its item taking the card's title and body and keeping every other field`, async () => {
+        const project = await oneFeed();
+        const card = `edit-${status}`;
+        await record(card);
+        const ended = await cardRun(project, card, status);
+        expect(await poll(project, [], workflows, [filedCard(card, 60)])).toBe(0);
+        const edit = filedCard(card, 120, editedText);
+        expect(await poll(project, [], workflows, [edit])).toBe(1);
+        expect(await edited(project)).toMatchObject([
+          {
+            trigger_key: `retry:edit:${card}:${edit.version}`,
+            retry_of: ended,
+            retry_from_stage: 0,
+            input: { trust: 'team', item: { ...stored(card), ...editedText } },
+          },
+        ]);
+      });
+
+    test('starts nothing while a run of the card moves, and the next run takes the edited text', async () => {
+      const project = await oneFeed();
+      await record('edit-m');
+      const running = await cardRun(project, 'edit-m', 'running');
+      expect(await poll(project, [], workflows, [filedCard('edit-m', 60)])).toBe(0);
+      expect(await poll(project, [], workflows, [filedCard('edit-m', 120, editedText)])).toBe(0);
+      expect(await edited(project)).toEqual([]);
+      await moveTo(running, 'failed');
+      expect(await poll(project, [filedOn('edit-m', 'em1', { createdAt: soon(180) })])).toBe(1);
+      expect(await reopened(project)).toMatchObject([
+        {
+          trigger_key: 'retry:comment:em1',
+          retry_of: running,
+          input: { item: { ...stored('edit-m'), ...editedText }, instruction: said },
+        },
+      ]);
+    });
+
+    test('starts nothing after a run that succeeded', async () => {
+      const project = await oneFeed();
+      await record('edit-s');
+      await cardRun(project, 'edit-s', 'succeeded');
+      expect(await poll(project, [], workflows, [filedCard('edit-s', 60)])).toBe(0);
+      expect(await poll(project, [], workflows, [filedCard('edit-s', 120, editedText)])).toBe(0);
+      expect(await edited(project)).toEqual([]);
+    });
+
+    test('starts one run for an edited version read twice, and none for a later version of the same text once that run ended', async () => {
+      const project = await oneFeed();
+      await record('edit-t');
+      await cardRun(project, 'edit-t');
+      const edit = filedCard('edit-t', 120, editedText);
+      expect(await poll(project, [], workflows, [filedCard('edit-t', 60)])).toBe(0);
+      expect(await poll(project, [], workflows, [edit])).toBe(1);
+      expect(await poll(project, [], workflows, [edit])).toBe(0);
+      const [first] = await edited(project);
+      if (first === undefined) throw new Error('the edit started no run');
+      await placeRun(database(), runId.parse(first.id), 'running');
+      await moveTo(runId.parse(first.id), 'failed');
+      expect(await poll(project, [], workflows, [filedCard('edit-t', 180, editedText)])).toBe(0);
+      expect((await edited(project)).map((run) => run.trigger_key)).toEqual([
+        `retry:edit:edit-t:${edit.version}`,
+      ]);
+    });
+  });
 });
 
 describe('talk between people on a card Edgar holds', () => {
