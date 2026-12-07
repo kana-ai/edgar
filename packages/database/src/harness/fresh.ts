@@ -115,6 +115,25 @@ async function dropOrphanLogins(server: Kysely<unknown>): Promise<void> {
 }
 
 /**
+ * Drops a test database and its login while holding the template lock, so another process sweeping orphan logins never sees the login between the two drops and drops it at the same moment.
+ * @param connection One connection to the server as the owner.
+ * @param name The database's name, its login's too.
+ * @returns Once both are dropped and the lock is released.
+ */
+async function dropUnderLock(connection: Kysely<unknown>, name: string): Promise<void> {
+  await sql`SELECT pg_advisory_lock(hashtext(${templatePrefix}))`.execute(connection);
+  try {
+    await sql`DROP DATABASE ${sql.id(name)} WITH (FORCE)`.execute(connection);
+  } finally {
+    try {
+      await sql`DROP ROLE IF EXISTS ${sql.id(name)}`.execute(connection);
+    } finally {
+      await sql`SELECT pg_advisory_unlock(hashtext(${templatePrefix}))`.execute(connection);
+    }
+  }
+}
+
+/**
  * Creates the login of one test database, a member of edgar_application as the server's own login is, so each query of the test has the application role's rights and sees the sessions of that login, never the owner's.
  * @param server A connection to the server as the owner.
  * @param target The URL of the test database as the owner.
@@ -169,9 +188,8 @@ export async function freshDatabase(poolSize: number = 4): Promise<FreshDatabase
     await using cleanup = openMigrationDatabase(url);
     try {
       await Promise.all([database.destroy(), owner.destroy()]);
-      await sql`DROP DATABASE ${sql.id(name)} WITH (FORCE)`.execute(cleanup);
     } finally {
-      await sql`DROP ROLE IF EXISTS ${sql.id(name)}`.execute(cleanup);
+      await cleanup.connection().execute(async (connection) => dropUnderLock(connection, name));
     }
   };
   return { url: target, applicationURL: login, database, drop };
