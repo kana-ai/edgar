@@ -16,7 +16,11 @@ describe('tool listings', () => {
     expect(toolListings.find((tool) => tool.name === 'runs_cancel')?.annotations.readOnlyHint).toBe(
       false,
     );
+    expect(toolListings.find((tool) => tool.name === 'logs_query')?.annotations.readOnlyHint).toBe(
+      true,
+    );
     expect(routeOfTool('runs_list')).toBe('runsList');
+    expect(routeOfTool('logs_query')).toBe('logsQuery');
     expect(routeOfTool('nothing')).toBeUndefined();
   });
 });

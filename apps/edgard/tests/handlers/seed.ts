@@ -294,6 +294,13 @@ export function memoryGrantStore() {
       held.refreshHash = minted.refreshHash.toString('hex');
       return ok(held.access);
     },
+    revoke: async (hash, clientId) => {
+      const text = hash.toString('hex');
+      for (const held of connections)
+        if (held.clientId === clientId && [held.accessHash, held.refreshHash].includes(text))
+          held.revoked = true;
+      return ok(undefined);
+    },
   };
   return { store, connections };
 }

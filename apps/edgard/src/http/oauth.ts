@@ -42,6 +42,8 @@ const Exchange = z.object({
 
 const Refresh = z.object({ refresh_token: z.string().max(200), client_id: z.uuid() });
 
+const Revocation = z.object({ token: z.string().max(200), client_id: z.uuid() });
+
 /**
  * Names the protected resource metadata that `/mcp` points to when it refuses a request.
  * @param publicAddress Where edgard is reached.
@@ -117,7 +119,7 @@ function resourceMetadata(options: OauthOptions): Response {
 }
 
 /**
- * Answers the authorization server metadata (RFC 8414): sign-in on the console, tokens and registration on edgard, S256 PKCE and public clients only.
+ * Answers the authorization server metadata (RFC 8414): sign-in on the console, tokens, registration and revocation on edgard, S256 PKCE and public clients only.
  * @param options The endpoints' options.
  * @returns The response.
  */
@@ -128,6 +130,8 @@ function serverMetadata(options: OauthOptions): Response {
     authorization_endpoint: `${options.web}/authorize`,
     token_endpoint: `${publicAddress}/oauth/token`,
     registration_endpoint: `${publicAddress}/oauth/register`,
+    revocation_endpoint: `${publicAddress}/oauth/revoke`,
+    revocation_endpoint_auth_methods_supported: ['none'],
     response_types_supported: ['code'],
     grant_types_supported: ['authorization_code', 'refresh_token'],
     code_challenge_methods_supported: ['S256'],
@@ -301,7 +305,25 @@ async function token(request: Request, address: string, options: OauthOptions): 
 }
 
 /**
- * Builds the OAuth endpoints that let an MCP client connect with only the address of `/mcp`: the two metadata documents, registration and the token endpoint, none behind sign-in. The member allows a connection on the console's `/authorize`.
+ * Revokes a token of a client (RFC 7009): its access or refresh token ends the whole connection, so neither works again. A token the client does not hold, or one already revoked, is answered the same, so the answer tells nothing of other tokens; `token_type_hint` is not needed, since both kinds are looked up.
+ * @param request The request.
+ * @param address The client address.
+ * @param options The endpoints' options.
+ * @returns The empty 200 answer, or the refusal.
+ */
+async function revoke(request: Request, address: string, options: OauthOptions): Promise<Response> {
+  const tooMany = limited(options.limits.token, address);
+  if (tooMany !== undefined) return tooMany;
+  const fields = await formOf(request, options.maxBodyBytes);
+  const sent = Revocation.safeParse(fields.ok ? fields.value : undefined);
+  if (!sent.success) return refuse(options, 'oauth.revoke', 'invalid_request');
+  const revoked = await options.store.revoke(hashOf(sent.data.token), sent.data.client_id);
+  if (!revoked.ok) return failed(options, 'oauth.revoke', revoked.error);
+  return answer({});
+}
+
+/**
+ * Builds the OAuth endpoints that let an MCP client connect with only the address of `/mcp`: the two metadata documents, registration, the token endpoint and revocation, none behind sign-in. The member allows a connection on the console's `/authorize`.
  * @param options What they need.
  * @returns A function answering one request from one client address.
  */
@@ -319,6 +341,8 @@ export function createOauth(
     }
     if (request.method === 'POST' && path === '/oauth/token')
       return token(request, address, options);
+    if (request.method === 'POST' && path === '/oauth/revoke')
+      return revoke(request, address, options);
     return Response.json({ code: 'error_route_not_found' }, { status: 404 });
   };
 }
