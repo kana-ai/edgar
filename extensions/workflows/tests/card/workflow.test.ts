@@ -6098,6 +6098,22 @@ describe('every push to its own pull request ends with one fresh decision on tha
     });
   });
 
+  test("a hold only Edgar gave, handed over onto the run's own verdict that lists what the verifier found untested, still gets its second look", async () => {
+    const state = pushedTo(openHold);
+    state.replies.vet = JSON.stringify({
+      ...shipVetting,
+      untested: [{ what: 'The payment retry', why: 'No test drives it' }],
+    });
+    state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
+    expect(Drafted.parse(state.stored.get('ready')).vetting).toMatchObject({
+      verdict: 'hold',
+      leftOpen: [leftOpen],
+    });
+  });
+
   test('a later revision whose review cleared what an earlier one left open lets the second look lift the hold', async () => {
     const state = pushedTo(openHold);
     const third = '9'.repeat(40);
@@ -6117,7 +6133,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(Drafted.parse(state.stored.get('ready')).vetting.verdict).toBe('ship');
   });
 
-  test('a later push nobody judged, handed over with no left-open marker, keeps the hold an earlier revision left open, with no second look', async () => {
+  test('a later push nobody judged, handed over with no left-open marker, keeps the hold an earlier revision left open through the second look its own untested item gets', async () => {
     const state = pushedTo(openHold);
     const third = '9'.repeat(40);
     const { leftOpen: _leftOpen, ...unjudged } = openHold;
@@ -6137,7 +6153,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).not.toContain('agent:revet');
+    expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
     expect(Drafted.parse(state.stored.get('ready')).vetting).toMatchObject({
       verdict: 'hold',
       leftOpen: [leftOpen],

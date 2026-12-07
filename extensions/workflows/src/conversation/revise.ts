@@ -936,7 +936,7 @@ async function judgedRevision(
 }
 
 /**
- * The review rounds a revision hands over with its push, the newest kept, without the lines each changed, which only the run's own claim reads before its branch: none when it reviewed nothing.
+ * The review rounds a revision hands over with its push, the newest kept, lean as `lean` says: none when it reviewed nothing.
  * @param rounds The revision's review rounds.
  * @returns The rounds to hand over, or nothing.
  */
@@ -944,7 +944,23 @@ function handedRounds(rounds: readonly z.infer<typeof RoundFacts>[]): {
   readonly rounds?: z.infer<typeof RoundFacts>[];
 } {
   if (rounds.length === 0) return {};
-  return { rounds: rounds.slice(-handedRoundLimit).map(({ hunks: _hunks, ...round }) => round) };
+  return { rounds: rounds.slice(-handedRoundLimit).map(lean) };
+}
+
+/**
+ * A review round as a revision hands it over: without the lines it changed, and each finding without why it matters or the code it suggests, which nothing after the hand-over reads.
+ * @param round The round.
+ * @returns The round to hand over.
+ */
+function lean({ hunks: _hunks, ...round }: z.infer<typeof RoundFacts>): z.infer<typeof RoundFacts> {
+  const bare = ({ why: _why, suggestion: _suggestion, ...finding }: z.infer<typeof Finding>) =>
+    finding;
+  return {
+    ...round,
+    upheld: round.upheld.map(bare),
+    dropped: round.dropped.map(({ finding, reason }) => ({ finding: bare(finding), reason })),
+    ...(round.personChecks === undefined ? {} : { personChecks: round.personChecks.map(bare) }),
+  };
 }
 
 /**

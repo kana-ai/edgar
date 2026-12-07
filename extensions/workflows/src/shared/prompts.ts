@@ -408,14 +408,14 @@ function roundText(round: RoundFacts, evidence: boolean): string {
 /**
  * Keeps the newest review rounds that fit in the history's limit, oldest first; the newest round is always kept, and the fence cuts it when it alone is too long.
  * @param rounds The review rounds so far.
- * @param evidence Whether the upheld findings carry their evidence.
+ * @param evidence How many of the newest rounds carry their upheld findings' evidence.
  * @returns The text of each round kept.
  */
-function fitted(rounds: readonly RoundFacts[], evidence: boolean): string[] {
+function fitted(rounds: readonly RoundFacts[], evidence: number): string[] {
   const kept: string[] = [];
   let room = historyLimit - 64;
-  for (const round of [...rounds].reverse()) {
-    const text = roundText(round, evidence);
+  for (const [index, round] of [...rounds].reverse().entries()) {
+    const text = roundText(round, index < evidence);
     const size = Buffer.byteLength(text, 'utf8') + 1;
     if (kept.length > 0 && size > room) break;
     kept.unshift(text);
@@ -425,13 +425,13 @@ function fitted(rounds: readonly RoundFacts[], evidence: boolean): string[] {
 }
 
 /**
- * The review rounds a prompt carries: every round whole when they fit, then every round with the upheld findings' evidence left out, since what was dropped matters most, and only then the newest rounds that fit, saying how many older ones were left out.
+ * The review rounds a prompt carries: every round whole when they fit, then the upheld findings' evidence left out of every round but the newest, then out of every round, since what was dropped matters most, and only then the newest rounds that fit, saying how many older ones were left out.
  * @param rounds The review rounds so far.
  * @returns The text of the rounds kept.
  */
 function keptRounds(rounds: readonly RoundFacts[]): string {
-  const whole = fitted(rounds, true);
-  const kept = whole.length === rounds.length ? whole : fitted(rounds, false);
+  const tried = [rounds.length, 1].map((evidence) => fitted(rounds, evidence));
+  const kept = tried.find((each) => each.length === rounds.length) ?? fitted(rounds, 0);
   const left = rounds.length - kept.length;
   return [...(left === 0 ? [] : [`Older rounds left out: ${left}.`]), ...kept].join('\n');
 }

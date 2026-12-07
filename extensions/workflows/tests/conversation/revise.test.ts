@@ -564,12 +564,29 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
   });
 
-  test('a revision hands its review rounds over with its push, without the lines each changed', async () => {
+  test("a revision hands its review rounds over with its push, without the lines each changed or a finding's why and suggestion", async () => {
     const state = await revisable();
+    state.replies.review = JSON.stringify({
+      findings: [
+        {
+          id: 'f1',
+          path: 'src/button.ts',
+          summary: 'Double submit on Enter.',
+          why: 'Enter submits too.',
+        },
+      ],
+    });
     await drive(flow(state), state, comment);
     const { rounds = [] } = PullPushed.parse(state.handed[0]?.pushed);
     expect(rounds.length).toBeGreaterThan(0);
     expect(rounds.map((round) => 'hunks' in round)).toEqual(rounds.map(() => false));
+    const findings = rounds.flatMap((round) => [
+      ...round.upheld,
+      ...round.dropped.map((entry) => entry.finding),
+      ...(round.personChecks ?? []),
+    ]);
+    expect(findings.length).toBeGreaterThan(0);
+    expect(findings.filter((finding) => 'why' in finding || 'suggestion' in finding)).toEqual([]);
   });
 
   test('a revision whose review came out clean hands over an empty left-open list, so it clears a hold an earlier revision left open', async () => {

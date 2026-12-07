@@ -678,23 +678,30 @@ describe('every judge reads the whole review history', () => {
     );
   });
 
-  test("a drop in round 1 stays when later rounds' evidence would push it out: the evidence goes first", () => {
+  test("a drop in round 1 stays when later rounds' evidence would push it out: older rounds' evidence goes first, then the newest round's", () => {
     const { diff: _diff, rounds, ...verified } = reviewable();
     const first = { ...rounds[0], upheld: [], dropped: [disproved] };
-    const evidence = 'step '.repeat(160);
+    const evidenceOf = (round: number) => `round ${round} ${'step '.repeat(160)}`.trim();
     const upholding = [2, 3, 4].map((round) => ({
       ...rounds[0],
       round,
       dropped: [],
-      upheld: Array.from({ length: 7 }, (_, at) => ({ ...plain, id: `u${round}${at}`, evidence })),
+      upheld: Array.from({ length: 7 }, (_, at) => ({
+        ...plain,
+        id: `u${round}${at}`,
+        evidence: evidenceOf(round),
+      })),
     }));
     const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: [first, ...upholding] }));
     expect(prompt).toContain(
       `- dropped f9 go.sum: Hashes written without a download. Why: ${disproved.reason}`,
     );
-    expect(prompt).toContain('- upheld u46 src/button.ts: Submits twice.');
     expect(prompt).not.toContain('Older rounds left out');
-    expect(prompt).not.toContain(`Evidence: ${evidence.trim()}`);
+    expect(prompt).toContain(
+      `- upheld u46 src/button.ts: Submits twice.\n  Evidence: ${evidenceOf(4)}`,
+    );
+    expect(prompt).not.toContain(`Evidence: ${evidenceOf(2)}`);
+    expect(prompt).not.toContain(`Evidence: ${evidenceOf(3)}`);
   });
 
   test('each round lists what it dropped and what waits for a person before what it upheld', () => {

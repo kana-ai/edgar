@@ -296,7 +296,7 @@ const blank: z.infer<typeof Vetting> = {
 };
 
 /**
- * Tells whether only Edgar's own holds hold a verdict, so a second look has nothing of the verifier's to judge again: it lists what review left open, checks only a person can run or other parts declined, nobody left a push unjudged, and its reason and question are exactly what Edgar writes for those holds on a verdict the verifier shipped; a reason or question of the verifier's own, as a hold it gave itself, keeps the second look.
+ * Tells whether only Edgar's own holds hold a verdict, so a second look has nothing of the verifier's to judge again: it lists what review left open, checks only a person can run or other parts declined, nobody left a push unjudged, everything it lists as untested is what review left open, so no claim of the verifier's, as one a hand-over joined in, goes unjudged, and its reason and question are exactly what Edgar writes for those holds on a verdict the verifier shipped; a reason or question of the verifier's own, as a hold it gave itself, keeps the second look.
  * @param vetting The verdict.
  * @returns Whether only Edgar's holds hold it.
  */
@@ -304,6 +304,8 @@ export function onlyEdgarHolds(vetting: z.infer<typeof Vetting>): boolean {
   const { leftOpen = [], personChecks = [], partEndings = [] } = vetting;
   const holds = leftOpen.length + personChecks.length + partEndings.length;
   if (vetting.unjudged === true || holds === 0) return false;
+  const open = new Set(leftOpen.map((entry) => plain(entry.what)));
+  if (vetting.untested.some((entry) => !open.has(plain(entry.what)))) return false;
   const left = leftOpen.length === 0 ? blank : leftHeld(blank, leftOpen, [], upheldReason);
   const checked = personChecks.length === 0 ? left : checksHeld(left, personChecks, true);
   const own =
