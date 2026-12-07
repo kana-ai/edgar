@@ -73,6 +73,7 @@ import * as feedItemAssignees from '../../migrations/0071_feed_item_assignees';
 import * as ownComments from '../../migrations/0072_own_comments';
 import * as filedCards from '../../migrations/0073_filed_cards';
 import * as oauthConnections from '../../migrations/0074_oauth_connections';
+import * as watchSweepDeletes from '../../migrations/0075_watch_sweep_deletes';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -150,4 +151,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0072_own_comments': ownComments,
   '0073_filed_cards': filedCards,
   '0074_oauth_connections': oauthConnections,
+  '0075_watch_sweep_deletes': watchSweepDeletes,
 };
