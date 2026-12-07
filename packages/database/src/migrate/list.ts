@@ -75,6 +75,7 @@ import * as filedCards from '../../migrations/0073_filed_cards';
 import * as oauthConnections from '../../migrations/0074_oauth_connections';
 import * as watchSweepDeletes from '../../migrations/0075_watch_sweep_deletes';
 import * as memberGrantDeletes from '../../migrations/0076_member_grant_deletes';
+import * as filedCardText from '../../migrations/0077_filed_card_text';
 
 /** Every migration by name, imported statically so a bundled release carries them. */
 export const migrations: Readonly<Record<string, Migration>> = {
@@ -154,4 +155,5 @@ export const migrations: Readonly<Record<string, Migration>> = {
   '0074_oauth_connections': oauthConnections,
   '0075_watch_sweep_deletes': watchSweepDeletes,
   '0076_member_grant_deletes': memberGrantDeletes,
+  '0077_filed_card_text': filedCardText,
 };

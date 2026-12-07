@@ -106,11 +106,17 @@ describe('the migrations', () => {
     const filed = await sql<{ column: string }>`
       SELECT attname AS column FROM pg_attribute
       WHERE attrelid = 'filed_cards'::regclass AND attnum > 0 AND NOT attisdropped
-        AND has_column_privilege('edgar_application', 'filed_cards', attname, 'UPDATE')`.execute(
-      database,
-    );
+        AND has_column_privilege('edgar_application', 'filed_cards', attname, 'UPDATE')
+      ORDER BY attname`.execute(database);
     await database.destroy();
-    expect(filed.rows).toEqual([{ column: 'key' }]);
+    expect(filed.rows.map((row) => row.column)).toEqual([
+      'baseline_body',
+      'baseline_title',
+      'body',
+      'key',
+      'title',
+      'upstream_version',
+    ]);
     expect({
       migrated: migrated.ok,
       deletes: rights.rows.filter((row) => row.deletes).map((row) => row.name),

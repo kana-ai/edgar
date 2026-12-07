@@ -41,8 +41,9 @@ import {
 import { fedBy } from './moves';
 import { leadOf, ownerOf, type ProjectFeed } from './routes';
 import { keep, link, type Kept } from './rows';
-import { answerRun, reopenRun, reviseRun } from './runs';
+import { answerRun, editRun, reopenRun, reviseRun } from './runs';
 import { commentIntake, teamEmails, type TrustRules } from './trust';
+import type { StoredItem } from './types';
 
 /** What makes a comment a question for Edgar when its feed names nothing else. */
 export const defaultMentions: readonly string[] = ['@edgar'];
@@ -164,6 +165,40 @@ async function finished(
     await link(open, reopening.items, created.runId);
     if (created.created) outcomes[reopening.slot] = 'started';
   }
+}
+
+/**
+ * Picks cards Edgar filed back up for a person's edit to their title or description, after the page's comments, so a card a comment picked back up in the same page takes the edit in that one run: in each project that reads the mount, where the version is open and newer than that project's feed, the card's run that ended without a merged change, with nothing of the card or its item still moving, starts again from its start as a team comment would start it, its trust decided again and its item taking the card's text, once per edited version, and only when the run it starts from did not carry that text yet. Nobody is recorded as its requester, since the tracker does not say who edited the card.
+ * @param open The page's transaction.
+ * @param feed The polled feed.
+ * @param edits The filed cards the page read, their text cleaned.
+ * @param options The workflows, trust rules, release, budget and deadline.
+ * @param feeds Each project's feed on the mount, by slug.
+ * @returns One outcome per card: started, or skipped.
+ */
+export async function storeEdits(
+  open: DatabaseTransaction,
+  feed: CommentFeed,
+  edits: readonly StoredItem[],
+  options: CommentOptions,
+  feeds: ReadonlyMap<string, ProjectFeed>,
+): Promise<('skipped' | 'started')[]> {
+  const triggered = triggeredNames(options);
+  const speakers = [...feeds.values()].map((found) => ({ ...feed, ...found }));
+  const outcomes: ('skipped' | 'started')[] = [];
+  for (const item of edits) {
+    const newer = speakers.filter((each) => Date.parse(item.version) > each.created_at.getTime());
+    let outcome: 'skipped' | 'started' = 'skipped';
+    const picks = item.state === 'open' && item.assignedToEdgar === true;
+    for (const speaker of picks ? newer : []) {
+      const ended = await endedRun(open, speaker, item.upstreamId, { ...options, triggered });
+      if (ended === undefined) continue;
+      const run = editRun(ended, homed(speaker, ended.project_id), item.upstreamId, options);
+      if (run !== undefined && (await createRun(open, run)).created) outcome = 'started';
+    }
+    outcomes.push(outcome);
+  }
+  return outcomes;
 }
 
 /**
@@ -663,7 +698,7 @@ async function joinRun(
     const fresh = page.revisions.get(parent.id) ?? (await firstKept(open, parent, at));
     return gather(page.revisions, parent.id, fresh, kept, page.slot);
   }
-  const ended = await endedRun(open, feed, comment, { ...options, triggered });
+  const ended = await endedRun(open, feed, comment.on, { ...options, triggered });
   if (ended === undefined) return undefined;
   const reopening = {
     ended,

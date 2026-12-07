@@ -6,6 +6,7 @@ import { runMoves, runStatuses, type RunStatus } from '../machine/run';
 import type { Workflow } from '../steps/define';
 import { notReplay } from '../store/replay';
 import { filedCard, ofCards } from './family';
+import { cardText } from './filed';
 import { feedHome, fedBy } from './moves';
 import type { CommentFeed, CommentOptions } from './intake';
 import { retrust } from './retrust';
@@ -22,7 +23,7 @@ const moves: readonly RunStatus[] = runStatuses.filter((status) => runMoves[stat
 /** The most runs of one filed card read, newest first, to find the one its next run starts from. */
 const startLimit = 20;
 
-/** A run a comment on its filed card picks back up, with the workflow this worker runs it by, and the settings and input its next run starts with, its trust decided again. */
+/** A run a comment or an edit on its filed card picks back up, with the workflow this worker runs it by, the settings and input its next run starts with, its trust decided again and its item holding the card's text when a person edited the card, and the version of that edit when the run it starts from did not carry its text yet. */
 export interface Ended {
   readonly id: RunId;
   readonly project_id: string;
@@ -31,6 +32,7 @@ export interface Ended {
   readonly ticket: string | null;
   readonly settings: JsonValue;
   readonly input: z.infer<typeof jsonObject>;
+  readonly edited: string | undefined;
 }
 
 /** The comments of one page that pick one card back up, the feed of the run's project, the feed items that hold them, and the outcome slot of the newest. */
@@ -101,18 +103,18 @@ async function blocked(
 }
 
 /**
- * Finds the run a team member's comment on a card Edgar filed picks back up, among the runs the feed's project speaks for, its own and those moved out under its feed: the card's newest run, comment runs and replays aside, ended failed or cancelled, no run of the card or its item still moves, and no later run of the item succeeded; the next run starts from the card's newest run that started from its beginning, with its trust decided again from its item and the grants as they stand now. A run that succeeded, a workflow this worker does not run, an input with no item, a feed that is gone or archived and a feed row that cannot be read start nothing.
+ * Finds the run a team member's comment, or a person's edit, on a card Edgar filed picks back up, among the runs the feed's project speaks for, its own and those moved out under its feed: the card's newest run, comment runs and replays aside, ended failed or cancelled, no run of the card or its item still moves, and no later run of the item succeeded; the next run starts from the card's newest run that started from its beginning, with its trust decided again from its item and the grants as they stand now, and with the card's title and body when a person edited the card after filing. A run that succeeded, a workflow this worker does not run, an input with no item, a feed that is gone or archived and a feed row that cannot be read start nothing.
  * shortcut: a retry a person asks for in the web app at the same moment is not seen until it is stored, so both may start; lock the card's runs if that ever happens.
  * @param open The page's transaction.
- * @param feed The comment's feed.
- * @param comment The comment.
+ * @param feed The comment's or the card's feed.
+ * @param on The filed card's id.
  * @param options The workflows, grants and mount kinds, and the names of the workflows a comment starts or never revises, whose runs never count.
  * @returns The run, or undefined.
  */
 export async function endedRun(
   open: DatabaseTransaction,
   feed: CommentFeed,
-  comment: FeedComment,
+  on: FeedComment['on'],
   options: CommentOptions & { readonly triggered: readonly string[] },
 ): Promise<Ended | undefined> {
   const tracker = feed.mount ?? feed.extension;
@@ -124,7 +126,7 @@ export async function endedRun(
     .select(['id', 'project_id', 'workflow', 'status', 'title', 'ticket', 'settings', 'input'])
     .select(['retry_from_stage', 'created_at', mount.as('mount')])
     .where(fedBy('runs', feed.project_id))
-    .where(filedCard(tracker, comment.on))
+    .where(filedCard(tracker, on))
     .where(notReplay('runs'))
     .$if(options.triggered.length > 0, (query) =>
       query.where('workflow', 'not in', options.triggered),
@@ -138,7 +140,7 @@ export async function endedRun(
   const input = cardInput(start?.input);
   if (start === undefined || start.mount === null || workflow === undefined || input === undefined)
     return undefined;
-  const card = { tracker, id: comment.on, since: runs[0].created_at };
+  const card = { tracker, id: on, since: runs[0].created_at };
   const home = feed.home ?? feed.project_id;
   if (await blocked(open, { ...start, mount: start.mount, home }, card)) return undefined;
   const live = { access: options.access, kinds: options.kinds };
@@ -148,5 +150,7 @@ export async function endedRun(
   const { title, ticket, project_id } = start;
   const id = runId.parse(start.id);
   const { settings } = trusted.value;
-  return { id, project_id, workflow, title, ticket, settings, input: decided };
+  const text = await cardText(open, settings, decided);
+  const carried = cardInput(text.input) ?? decided;
+  return { id, project_id, workflow, title, ticket, settings, input: carried, edited: text.edited };
 }

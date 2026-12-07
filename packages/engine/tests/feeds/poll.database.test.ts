@@ -635,7 +635,7 @@ describe('pollFeed', () => {
     ]);
   });
 
-  test('skips a card Edgar filed by its record alone, filed through another mount, while it starts an incident card a person handed to Edgar and a card a person asked for in chat', async () => {
+  test('skips a card Edgar filed by its record alone, filed through another mount, keeping what each says on its record, while it starts an incident card a person handed to Edgar and a card a person asked for in chat', async () => {
     const project = await oneFeed();
     await database()
       .insertInto('filed_cards')
@@ -661,6 +661,21 @@ describe('pollFeed', () => {
       ['f-handed', 'team'],
     ]);
     expect(stored.runs.map((run) => run.trigger_key)).toEqual(['cards:f-asked', 'cards:f-handed']);
+    const kept = await database()
+      .selectFrom('filed_cards')
+      .select(['card', 'body', 'baseline_body'])
+      .where('card', 'in', ['f-mirror', 'f-held', 'f-handed'])
+      .orderBy('card')
+      .execute();
+    expect(kept).toEqual([
+      { card: 'f-handed', body: 'Seen 3 times.', baseline_body: 'Seen 3 times.' },
+      { card: 'f-held', body: 'Seen 3 times.', baseline_body: 'Seen 3 times.' },
+      {
+        card: 'f-mirror',
+        body: 'EDGAR is working on this item.',
+        baseline_body: 'EDGAR is working on this item.',
+      },
+    ]);
   });
 
   test('records a provider failure and backs off without moving the cursor', async () => {
