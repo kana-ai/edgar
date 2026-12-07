@@ -15,7 +15,8 @@
   },
   "scripts": {
     "check": "tsrs --noEmit -p tsconfig.json",
-    "test": "bun test --randomize"
+    "test": "bun test --randomize",
+    "test:database": "bun test --randomize --timeout=30000 --path-ignore-patterns='**/node_modules/**' .database.test"
   },
   "dependencies": {
     "@edgar/agents": "workspace:*",

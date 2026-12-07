@@ -58,6 +58,7 @@ Checks a workspace (the current folder by default) and prints one line per check
 - `agent runtimes`: that a mounted extension provides the runtime each agent names; it warns with `error_agent_runtime_missing` for one none does, since that agent's sessions cannot start;
 - `agent tools`: that some mode an automated run uses, every mode but `interactive`, allows each tool an agent lists; it warns with `error_agent_tool_unallowed` for a tool no mode allows, since a session holds only the tools its run's mode allows and would silently lack it;
 - `model prices`: that every model an agent names, as `model` or `fallback_model`, has a price in force in the database, since the model proxy refuses a call to a model with no price. A short name such as `sonnet` is read as the model id its mounted provider gives it. An agent on a runtime nothing provides is left to `agent runtimes`.
+- `checks on the base commit`: each project check that failed on its base commit in a run's checks within the last 7 days, read from what the runs stored. It warns with `error_project_check_fails_on_base` once per project and check, with the first lines the check failed with there and when that was first and last seen, so a check that broke, such as one that still runs a test folder the repository removed, is seen once, the day it breaks, rather than inside each run. It passes when there is none, and skips when the database cannot be read.
 
 It exits with 0 when no check fails, and 1 otherwise.
 
