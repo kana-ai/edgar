@@ -597,7 +597,7 @@ describe('linearFeeder', () => {
       undefined,
     ],
     [
-      'the newer of two people who handed it over',
+      'the first of two people who handed it over, so a hand-back to restart keeps who asked',
       [
         { createdAt: '2026-11-20T07:00:00.000Z', actor: ada, toAssignee: { id: 'me' } },
         {
@@ -607,7 +607,7 @@ describe('linearFeeder', () => {
         },
       ],
       [],
-      { name: 'Bob', email: 'bob@example.com' },
+      { name: 'Ada', email: 'ada@example.com' },
       '2026-11-20T09:00:00.000Z',
     ],
     [
