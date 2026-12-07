@@ -25,10 +25,10 @@ Each mount offers the tool `search`, which an agent calls as `<mountId>__search`
 | `limit`        | no       | The most entries to answer. Default 50, at most 200.                                    |
 
 - It searches only the mount's `projectId`, and adds the mount's `filter` to every search, so it sees no more than the mount reads.
-- The text is matched as one quoted string, with its quotes and backslashes escaped, so it can never add a filter of its own.
+- The text is matched twice: as whole words through Google's log index, with `SEARCH()`, and as one quoted string. Both have the text's quotes and backslashes escaped, so it can never add a filter of its own. The index makes a search of a few days answer in seconds. Without it, Google reads every line of the window. Because the index matches whole words, a text that is only part of a word, such as `ECONNREF`, finds nothing: search for whole words.
 - The window reaches at most 7 days back and never past now. A start further back, an end in the future, or a limit above 200 is moved into bounds, and the answer says so in its `notes`. A start that is not before the end answers `invalid`.
 - It answers entries newest first. Each has its time, its Google severity, its resource type, its service, its log id and at most 1000 characters of its text. The text is untrusted and fenced like every log line.
-- It reads at most 3 pages and keeps the answer under 24 KB. When it leaves entries out, `complete` is `false` and a note says why and how to narrow the search. An answer with no entries says that no entries is not proof nothing was logged.
+- It reads for at most 15 seconds and 20 pages, and keeps the answer under 24 KB. Google may answer pages with no entries while it is still scanning a long window, so the search keeps reading them. When time runs out, it answers the entries it has read so far instead of failing. When it leaves entries out or Google had not finished scanning, `complete` is `false` and a note says why and how to narrow the search, such as with `logName` or `resourceType`. An answer with no entries says that no entries is not proof nothing was logged.
 - When Google refuses the service account, it answers `unavailable`; when Google rate limits it, `rate_limited`; when Google refuses the search, `invalid`. None of these fails the session. Any other failure is returned with its code from [Errors](#errors).
 
 To let a team run search the logs, list the tool in its mode and in the agent that answers, such as:
