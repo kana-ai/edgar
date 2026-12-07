@@ -312,6 +312,30 @@ describe('the API pipeline', () => {
     ]);
   });
 
+  it("refuses refreshing filed cards' text to a viewer and an operator before its handler runs", async () => {
+    const ran: string[] = [];
+    const handlers: Handlers = {
+      cardsRetext: async () => {
+        ran.push('cardsRetext');
+        return ok({ dryRun: true, stopped: null, after: null, cards: [] });
+      },
+    };
+    const body = JSON.stringify({ dryRun: true });
+    const answers = await Promise.all(
+      (['viewer', 'operator', 'admin'] as const).map((role) =>
+        send(setup({ role, handlers }).pipeline, '/v1/cards/retexts', { method: 'POST', body }),
+      ),
+    );
+    expect([answers.map((answer) => [answer.status, answer.body]), ran]).toMatchObject([
+      [
+        [403, { error: { code: 'not_permitted' } }],
+        [403, { error: { code: 'not_permitted' } }],
+        [200, { ok: true, value: { dryRun: true, stopped: null, after: null, cards: [] } }],
+      ],
+      ['cardsRetext'],
+    ]);
+  });
+
   it('answers the health counters to an admin and refuses them to a viewer before any handler runs', async () => {
     const ran: string[] = [];
     const counters: OutputOf<'health'> = {

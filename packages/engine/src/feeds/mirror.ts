@@ -98,7 +98,22 @@ function cardText(text: string, url: string): string {
 }
 
 /**
- * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue, a report from an application or a pull request handed over for review, as earlier versions filed each finding; the card carries the item's title, a line naming where it came from with its link, and the item's whole text as `readable` leaves it, cut as `cardText` cuts it, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker. An item that names a card the tracker holds, such as a pull request whose title names ENG-412, uses that card, and nothing is filed.
+ * Builds the text of the card filed for an item: a line naming the mount it came from with its link, then the item's whole text as `readable` leaves it, cut as `cardText` cuts it; filing and refreshing a filed card's text both build it here.
+ * @param mount The mount the item came from.
+ * @param item The item's text and link.
+ * @returns The card's text.
+ */
+export function cardBody(
+  mount: string,
+  item: { readonly body: string; readonly url: string },
+): string {
+  const lead = `EDGAR is working on this item from ${mount}: ${item.url}`;
+  const text = readable(item.body);
+  return cardText(text.trim() === '' ? lead : `${lead}\n\n${text}`, item.url);
+}
+
+/**
+ * Plans the card a run files on its feed's tracker when its item is no card there, as filesCard decides: a scanner finding, a log incident, an issue, a report from an application or a pull request handed over for review, as earlier versions filed each finding; the card carries the item's title and the text `cardBody` builds, and wears the feeder's label; its filing records it, which keeps it from waking a run of its own, so its text carries no hidden marker. An item that names a card the tracker holds, such as a pull request whose title names ENG-412, uses that card, and nothing is filed.
  * @param feed The feed.
  * @param item The item's title, text, link, whether a machine wrote it, and the card it names on the tracker, if any, or `held` while that could not be read.
  * @param key The card's key: the run's project and the trigger key of the item's card.
@@ -120,9 +135,7 @@ export function mirrorOf(
   if (item.named !== undefined)
     return { tracker: feed.tracker, id: item.named.id, named: item.named };
   const title = item.title.trim().slice(0, titleLength) || `An item from ${feed.mount}`;
-  const lead = `EDGAR is working on this item from ${feed.mount}: ${item.url}`;
-  const text = readable(item.body);
-  const body = cardText(text.trim() === '' ? lead : `${lead}\n\n${text}`, item.url);
+  const body = cardBody(feed.mount, item);
   const labels = feed.label === undefined ? {} : { labels: [feed.label] };
   return {
     tracker: feed.tracker,

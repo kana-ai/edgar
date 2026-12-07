@@ -15,6 +15,7 @@ import {
   type Problem,
   type Problems,
   type Result,
+  type Tracker,
 } from '@edgar/core';
 import { createDatabase, defaultSessionLimits, type Database } from '@edgar/database';
 import { databaseURLs, runDoctor } from '@edgar/doctor';
@@ -35,6 +36,7 @@ import {
 } from '../handlers/grants';
 import { createFindToken, createTokenAuthentication } from '../handlers/tokens';
 import { createWrite, createWriting } from '../handlers/writings';
+import { secretsOf } from '../cards/ports';
 import type { Logger } from '../process/logger';
 import { mountHost, withSecrets } from '../process/mounts';
 import { providerEnvironment } from '../sessions/proxy';
@@ -162,6 +164,29 @@ function feedersOf(
       return built?.ok === true && built.value.assignees !== undefined
         ? [[mount.mountId, { feeder: built.value }] as const]
         : [];
+    }),
+  );
+}
+
+/**
+ * Builds the tracker of each mount with the API's host context, for the refresh of filed cards' text; a mount whose tracker fails to build is left out, as the worker logs it.
+ * @param mounts The mounted extensions.
+ * @param context The API's host context.
+ * @param database The API's database.
+ * @param logger The API's log.
+ * @returns The trackers, by mount id.
+ */
+function trackersOf(
+  mounts: readonly ExtensionMount[],
+  context: MountContext,
+  database: Database,
+  logger: Logger,
+): ReadonlyMap<string, Tracker> {
+  const host = { ...mountHost(context.environment, database, mounts, logger, []), ...context };
+  return new Map(
+    mounts.flatMap((mount) => {
+      const built = mount.tracker?.(host);
+      return built?.ok === true ? [[mount.mountId, built.value] as const] : [];
     }),
   );
 }
@@ -340,6 +365,8 @@ function handlerDependencies(api: Held, runsRoot: string | undefined): HandlerDe
     logSearches: logSearchesOf(workspace.projects, mounts, host),
     redact: redactor(shareSecrets(environment, declared.variables)),
     feeders: feedersOf(mounts, api.context, database, logger),
+    trackers: trackersOf(mounts, api.context, database, logger),
+    outwardSecrets: secretsOf(environment),
     ...(runsRoot === undefined ? {} : { runsRoot }),
     ...declared,
   };

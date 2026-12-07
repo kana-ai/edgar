@@ -170,6 +170,29 @@ export interface CardPage {
   readonly next: string | null;
 }
 
+/** A card's title, text and version exactly as the tracker stores them, so a later read of the same version gives the same text, and whether it is still open. */
+export interface StoredCard {
+  readonly title: string;
+  readonly body: string;
+  readonly version: string;
+  readonly open: boolean;
+}
+
+/** Reads and replaces the text of a card Edgar filed, leaving its title, labels and assignee alone. */
+export interface CardRetext {
+  /** Reads the card as the tracker stores it: undefined only when the tracker answers that it has no such card. */
+  readonly read: (
+    card: UpstreamId,
+    signal: AbortSignal,
+  ) => Promise<Result<StoredCard | undefined, ProviderError>>;
+  /** Replaces the card's text once, and answers the card as the tracker stores it after the write, which may differ from the text sent when the tracker rewrites it. */
+  readonly write: (
+    card: UpstreamId,
+    body: string,
+    signal: AbortSignal,
+  ) => Promise<Result<StoredCard, ProviderError>>;
+}
+
 /** Writes back to a tracker once, and reads back a write whose answer was lost. */
 export interface Tracker {
   /** Answers `skipped` with the reason when the write landed but left part of it undone on purpose, such as an assignee the tracker has no account for, so the run's own journal can say why. */
@@ -201,6 +224,8 @@ export interface Tracker {
     query: CardQuery,
     signal: AbortSignal,
   ) => Promise<Result<CardPage, ProviderError>>;
+  /** Reads and replaces the text of a card Edgar filed. Optional: a tracker that leaves it out cannot refresh a filed card's text. */
+  readonly retext?: CardRetext;
 }
 
 /**

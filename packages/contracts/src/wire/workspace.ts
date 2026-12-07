@@ -492,6 +492,43 @@ export const CardRunInput = z.strictObject({
   mount: Mount.optional(),
 });
 
+/** Which filed cards get the full text a new filing carries: those of the short keys given, every filed card when none are; the card to go on after, as an earlier answer named it; and whether only to list what would change. */
+export const CardsRetextInput = z.strictObject({
+  key: z.array(z.string().trim().min(1).max(100)).min(1).max(500).optional(),
+  after: z.string().trim().min(1).max(300).optional(),
+  dryRun: z.boolean().optional(),
+});
+
+/** What a refresh of filed cards' text did, card by card: each card's id, short key and tracker mount, the length of its text now and of the new text, each when read, what came of it, and the code of a failure; whether it stopped early, at a tracker's rate limit or once its few seconds were up; and the card the next call goes on after, null once every card was looked at. */
+export const CardsRetext = z.strictObject({
+  dryRun: z.boolean(),
+  stopped: z.enum(['rate_limited', 'time']).nullable(),
+  after: z.string().max(300).nullable(),
+  cards: z
+    .array(
+      z.strictObject({
+        card: z.string().max(300),
+        key: z.string().max(100).nullable(),
+        tracker: z.string().max(200),
+        currentLength: z.number().int().min(0).nullable(),
+        newLength: z.number().int().min(0).nullable(),
+        outcome: z.enum([
+          'refreshed',
+          'planned',
+          'refreshed_before',
+          'same_text',
+          'closed',
+          'missing',
+          'no_run',
+          'edited',
+          'failed',
+        ]),
+        code: z.string().max(100).nullable(),
+      }),
+    )
+    .max(10_000),
+});
+
 /** What came of asking for a run of one card: the request, and the run it started or found once a worker read the card, with whether it started it; both null while the card waits for a worker. */
 export const CardRun = z.strictObject({
   request: Identifier,

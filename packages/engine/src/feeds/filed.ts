@@ -24,13 +24,14 @@ export interface CardText {
 }
 
 /**
- * Keeps what a feed read of a card Edgar filed on every record of that card, by its id alone as filedOf reads it: its newest title, body and version, and, the first time, the same title and body as the baseline that later versions are told apart from. The card is never stored as a feed item, so it shows in no feeder list or item view.
+ * Keeps what a feed read of a card Edgar filed on every record of that card, by its id alone as filedOf reads it: its newest title, body and version, and, the first time, the same title and body as the baseline that later versions are told apart from. The card is never stored as a feed item, so it shows in no feeder list or item view. A read older than the version kept, such as a page read before Edgar replaced the card's text and stored after, keeps nothing, so it never counts as an edit.
  * shortcut: the baseline is the first read after filing, the next poll, so a person who edits the card before that read is taken as the baseline; read the tracker's history of who changed the title and description if such an early edit must count.
  * @param open The transaction.
  * @param item The card as the feeder read it, its text cleaned as an item's is stored.
  * @returns Nothing.
  */
 export async function keepCard(open: DatabaseTransaction, item: StoredItem): Promise<void> {
+  const newer = sql<boolean>`(upstream_version IS NULL OR CASE WHEN pg_input_is_valid(upstream_version, 'timestamptz') AND pg_input_is_valid(${item.version}, 'timestamptz') THEN upstream_version::timestamptz <= ${item.version}::timestamptz ELSE true END)`;
   await open
     .updateTable('filed_cards')
     .set({
@@ -41,11 +42,12 @@ export async function keepCard(open: DatabaseTransaction, item: StoredItem): Pro
       baseline_body: sql<string>`coalesce(baseline_body, ${item.body})`,
     })
     .where('card', '=', item.upstreamId)
+    .where(newer)
     .execute();
 }
 
 /**
- * Reads the text a person gave a filed card after filing: its newest title and body when either differs from the baseline, since Edgar never edits a filed card's title or description.
+ * Reads the text a person gave a filed card after filing: its newest title and body when either differs from the baseline, since Edgar edits a filed card's description only when it refreshes its text, which keeps the text it wrote as the baseline.
  * @param open The transaction.
  * @param tracker The tracker mount the card was filed on.
  * @param card The card's id there.
