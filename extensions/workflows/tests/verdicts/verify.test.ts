@@ -300,3 +300,110 @@ describe('againstBase', () => {
     expect(marked.verdict).toBe('failed');
   });
 });
+
+describe('againstBase by the lines that fail', () => {
+  const suites: readonly ProjectCheck[] = [{ name: 'suites', run: 'bin/acme-tests' }];
+  const missing = [
+    'acme-tests: ERROR: perf-analyzer/tests is not in this checkout - it was removed or moved; take it out of bin/acme-tests',
+    'acme-tests: FAILED 1 of 12 suites: perf-analyzer/tests',
+  ];
+  const summary = (tests: number) => [`ℹ tests ${tests}`, `ℹ pass ${tests}`, 'ℹ fail 0'];
+  const red = (lines: readonly string[]) =>
+    ok({ exitCode: 1, timedOut: false, output: lines.join('\n') });
+
+  /**
+   * Runs the check on the change, then on the base commit.
+   * @param change The output lines on the change.
+   * @param base The output lines on the base commit.
+   * @returns The outcome after the base run.
+   */
+  async function judgedOn(change: readonly string[], base: readonly string[]) {
+    const signal = new AbortController().signal;
+    const ran = await runChecks(suites, fakePort({ suites: red(change) }).runCheck, signal);
+    return againstBase(ran, suites, fakePort({ suites: red(base) }).runCheck, new Set(), signal);
+  }
+
+  test('the same failing suite with other pass counts already fails on the base, so the run goes on and quotes its lines', async () => {
+    const marked = await judgedOn([...summary(13), ...missing], [...summary(12), ...missing]);
+    expect(marked.verdict).toBe('passed');
+    expect(marked.checks[0]).toMatchObject({
+      failsOnBase: true,
+      baseLines:
+        '`ℹ fail 0 / acme-tests: ERROR: perf-analyzer/tests is not in this checkout - it was removed or moved; take it out of bin/acme-tests / acme-tests: FAILED 1 of 12 suites: perf-analyzer/tests`',
+    });
+    expect(marked.checks[0]?.baseOutput).toBeUndefined();
+    expect(brokenEnvironment(marked.checks)).toBeUndefined();
+  });
+
+  test('a change that adds a failing line to a failure already on the base is its own failure, not a broken environment', async () => {
+    const added = 'AssertionError: expected the widget to render';
+    const marked = await judgedOn(
+      [...summary(13), added, ...missing],
+      [...summary(12), ...missing],
+    );
+    expect(marked.verdict).toBe('failed');
+    expect(marked.checks[0]?.failsOnBase).toBeUndefined();
+    expect(marked.checks[0]?.baseOutput).toBeUndefined();
+    expect(marked.checks[0]?.baseLines).toStartWith('`ℹ fail 0 / acme-tests: ERROR:');
+    expect(brokenEnvironment(marked.checks)).toBeUndefined();
+  });
+
+  test('lines that differ from the base only in their numbers are another failure, the broken environment', async () => {
+    const marked = await judgedOn(
+      ['ℹ tests 13', 'ℹ fail 1', 'FAILED (failures=2)', 'Error: refused at port 4101'],
+      ['ℹ tests 13', 'ℹ fail 0', 'FAILED (failures=1)', 'Error: refused at port 4102'],
+    );
+    expect(marked.verdict).toBe('failed');
+    expect(marked.checks[0]?.failsOnBase).toBeUndefined();
+    expect(marked.checks[0]?.baseOutput).toBeDefined();
+    expect(brokenEnvironment(marked.checks)?.code).toBe('error_checks_environment');
+  });
+
+  test('a base line the change does not show at all is another failure, the broken environment', async () => {
+    const marked = await judgedOn(
+      ['Error: suite perf/tests is missing', 'AssertionError: expected the widget to render'],
+      ['Error: suite perf/tests is missing', 'Error: connect ECONNREFUSED'],
+    );
+    expect(marked.checks[0]?.baseOutput).toBe(
+      'Error: suite perf/tests is missing\nError: connect ECONNREFUSED',
+    );
+    expect(brokenEnvironment(marked.checks)?.code).toBe('error_checks_environment');
+  });
+
+  test('a duration, a clock time, a timestamp or a hex id in a failing line does not tell the two runs apart', async () => {
+    const marked = await judgedOn(
+      [
+        'Error: suite timed out after 1532 ms',
+        'FAIL tests/widget.test.ts (3.2 s)',
+        'error at 2026-12-08T03:10:00Z in run 9f8e7d6c5b4a, failed at 03:10:04',
+      ],
+      [
+        'Error: suite timed out after 1611 ms',
+        'FAIL tests/widget.test.ts (2.9 s)',
+        'error at 2026-12-07T19:31:12Z in run 0a1b2c3d4e5f, failed at 19:31:16',
+      ],
+    );
+    expect(marked.checks[0]?.failsOnBase).toBe(true);
+    expect(marked.verdict).toBe('passed');
+  });
+
+  test('an output with no line that says an error or a failure must match the base whole', async () => {
+    const marked = await judgedOn(['listening on port 4101'], ['listening on port 4102']);
+    expect(marked.checks[0]?.failsOnBase).toBeUndefined();
+    expect(marked.verdict).toBe('failed');
+  });
+
+  test('a check whose failing lines share nothing with the base keeps the verdict it had', async () => {
+    const marked = await judgedOn(
+      ['Error: cannot find module ./widget'],
+      ['Error: connect ECONNREFUSED 127.0.0.1:5432'],
+    );
+    expect(marked.verdict).toBe('failed');
+    expect(marked.checks[0]).toMatchObject({
+      baseOutput: 'Error: connect ECONNREFUSED 127.0.0.1:5432',
+      baseLines: '`Error: connect ECONNREFUSED 127.0.0.1:5432`',
+    });
+    expect(marked.checks[0]?.failsOnBase).toBeUndefined();
+    expect(brokenEnvironment(marked.checks)?.code).toBe('error_checks_environment');
+  });
+});

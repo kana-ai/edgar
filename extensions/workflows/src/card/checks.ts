@@ -223,12 +223,13 @@ async function judged(
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Reviewable> | z.infer<typeof Refused>, CallFailure>> {
   const checks = outcome.checks.map(
-    ({ name, verdict, exitCode, failsOnBase, baseOutput, advisory, seconds }) => ({
+    ({ name, verdict, exitCode, failsOnBase, baseOutput, baseLines, advisory, seconds }) => ({
       name,
       verdict,
       exitCode,
       ...(failsOnBase === true ? { failsOnBase } : {}),
       ...(baseOutput === undefined ? {} : brokenOnBase),
+      ...(baseLines === undefined ? {} : { baseLines }),
       ...(advisory === true ? { advisory } : {}),
       ...(seconds === undefined ? {} : { seconds }),
     }),

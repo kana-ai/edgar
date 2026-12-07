@@ -224,6 +224,7 @@ export interface RanFacts {
       readonly name: string;
       readonly verdict: string;
       readonly failsOnBase?: true | undefined;
+      readonly baseLines?: string | undefined;
       readonly advisory?: true | undefined;
     }[];
   };
@@ -239,7 +240,11 @@ export interface RanFacts {
  * @param facts What ran.
  * @returns The sentence, and whether any check ran on the change.
  */
-export function ranOf(facts: RanFacts): { readonly text: string; readonly any: boolean } {
+export function ranOf(facts: RanFacts): {
+  readonly text: string;
+  readonly any: boolean;
+  readonly onBase: string;
+} {
   const ran = facts.verify.checks
     .filter((check) => check.verdict !== 'unavailable')
     .map(
@@ -267,11 +272,25 @@ export function ranOf(facts: RanFacts): { readonly text: string; readonly any: b
     facts.proof === 'fails_on_base' && facts.test !== null
       ? ` The test written for the fault, ${plain(facts.test.name)}, failed on the base commit, as it must.`
       : '';
-  return { text: `${checks}${fault}`, any: ran.length > 0 };
+  return { text: `${checks}${fault}`, any: ran.length > 0, onBase: onBaseOf(facts) };
 }
 
 /**
- * The comment a card gets once its pull request is ready for review, never while it is a draft: what Edgar's checks ran, in the words the body and the verifier read, then what CI said, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
+ * Quotes the first lines each check failing on the base commit too fails with there, for the card comment and the pull request's body; no prompt reads it, since a check's output is not fenced here.
+ * @param facts What ran.
+ * @returns The sentence, or an empty text when no such check kept its lines.
+ */
+function onBaseOf(facts: RanFacts): string {
+  const quoted = facts.verify.checks.flatMap((check) =>
+    check.failsOnBase === true && check.baseLines !== undefined
+      ? [`${plain(check.name)} prints ${check.baseLines}`]
+      : [],
+  );
+  return quoted.length === 0 ? '' : `On the base commit, ${quoted.join('; ')}.`;
+}
+
+/**
+ * The comment a card gets once its pull request is ready for review, never while it is a draft: what Edgar's checks ran, in the words the body and the verifier read, with the lines a check failing on the base commit too fails with there, then what CI said, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
  * @param link The pull request's link.
  * @param ran What Edgar's checks ran, from `ranOf`.
  * @param ci What CI said: passed, shown on the pull request, or none for a repository with no CI.
@@ -281,7 +300,7 @@ export function ranOf(facts: RanFacts): { readonly text: string; readonly any: b
  */
 export function openedText(
   link: string,
-  ran: { readonly text: string; readonly any: boolean },
+  ran: { readonly text: string; readonly any: boolean; readonly onBase?: string },
   ci: 'passed' | 'shown' | 'none',
   behalf: string | undefined,
   images = 0,
@@ -300,7 +319,8 @@ export function openedText(
     images === 0
       ? ''
       : ` It shows ${images} ${images === 1 ? 'image' : 'images'} of the change at the top.`;
-  return `I opened a pull request for this${forWhom}: ${link}. ${ran.text} ${after}${shows} It needs a review and a merge.`;
+  const onBase = ran.onBase === undefined || ran.onBase === '' ? '' : ` ${ran.onBase}`;
+  return `I opened a pull request for this${forWhom}: ${link}. ${ran.text}${onBase} ${after}${shows} It needs a review and a merge.`;
 }
 
 /** What a hold says of a pull request kept a draft, so nobody reads it as asking for a review. */
