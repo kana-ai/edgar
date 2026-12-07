@@ -144,6 +144,27 @@ describe('openedText', () => {
   const ran = { text: 'My checks ran on this change: unit passed.', any: true };
   const none = { text: 'No check of mine ran on this change: the project lists none.', any: false };
 
+  test('quotes the lines a check failing on the base commit too fails with there', () => {
+    const checks = [
+      { name: 'unit', verdict: 'passed' },
+      {
+        name: 'suites',
+        verdict: 'failed',
+        failsOnBase: true,
+        baseLines: '`FAILED 1 of 12 suites`',
+      },
+    ] as const;
+    const facts = {
+      verify: { checks },
+      project: { checks: [{}] },
+      proof: 'not_a_bug',
+      test: null,
+    } as const;
+    expect(openedText('link', ranOf(facts), 'passed', undefined)).toBe(
+      'I opened a pull request for this: link. My checks ran on this change: unit passed; suites failed, and fails the same way on the base commit. On the base commit, suites prints `FAILED 1 of 12 suites`. CI passed. It needs a review and a merge.',
+    );
+  });
+
   test('names whose request the card is, by name, when a person asked for it', () => {
     expect(openedText('[acme/web#7](https://example.com/7)', ran, 'none', 'Ada Lovelace')).toBe(
       'I opened a pull request for this on behalf of Ada Lovelace: [acme/web#7](https://example.com/7). My checks ran on this change: unit passed. This repository has no CI. It needs a review and a merge.',
@@ -202,6 +223,7 @@ describe('ranOf', () => {
     expect(ranOf({ ...facts, verify: { checks } })).toEqual({
       text: 'My checks ran on this change: unit passed; lint failed, and fails the same way on the base commit.',
       any: true,
+      onBase: '',
     });
   });
 
@@ -212,6 +234,7 @@ describe('ranOf', () => {
     expect(ranOf({ ...facts, verify: { checks: [] }, project: { checks } })).toEqual({
       text: `No check of mine ran on this change: ${why}.`,
       any: false,
+      onBase: '',
     });
   });
 
@@ -230,6 +253,7 @@ describe('ranOf with a check that could not run', () => {
     expect(ranOf({ ...facts, verify: { checks } })).toEqual({
       text: 'No check of mine ran on this change: lint, advisory, so it does not block the change, could not run.',
       any: false,
+      onBase: '',
     });
   });
 

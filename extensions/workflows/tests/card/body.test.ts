@@ -415,6 +415,14 @@ describe('pullText', () => {
     expect(pullText(input).body).not.toContain('no CI');
   });
 
+  test('quotes the lines a check failing on the base commit too fails with there, after what ran', () => {
+    const ran =
+      'My checks ran on this change: suites failed, and fails the same way on the base commit.';
+    const onBase = 'On the base commit, suites prints `FAILED 1 of 12 suites`.';
+    const { body } = pullText({ ...input, ran: { text: ran, any: true, onBase } });
+    expect(body).toContain(`${ran} ${onBase}`);
+  });
+
   test('with no CI and no checks, never points at checks listed above', () => {
     const { body } = pullText({
       ...input,

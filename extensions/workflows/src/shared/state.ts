@@ -530,13 +530,14 @@ const CheckOutput = z.strictObject({
   seconds: z.int().nonnegative().optional(),
 });
 
-/** One check's verdict, exit code and seconds, whether it fails the same way on the base commit, or fails there another way, so its environment is broken, and whether it is advisory. */
+/** One check's verdict, exit code and seconds, whether it fails the same way on the base commit, or fails there another way, so its environment is broken, the first lines that fail there quoted, which a result stored before they were kept lacks, and whether it is advisory. */
 const CheckResult = z.strictObject({
   name: z.string(),
   verdict: checkVerdict,
   exitCode: z.int().nullable(),
   failsOnBase: z.literal(true).optional(),
   failsOnBaseDifferently: z.literal(true).optional(),
+  baseLines: z.string().max(400).optional(),
   advisory: z.literal(true).optional(),
   seconds: z.int().nonnegative().optional(),
 });

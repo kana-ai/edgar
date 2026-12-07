@@ -25,7 +25,7 @@ export type RunCheck = (
   signal: AbortSignal,
 ) => Promise<Result<CheckExit, Problem>>;
 
-/** One check's verdict, its exit code, the end of its output when it failed, how long it ran, the port's problem when it could not run, and how its run on the base commit ended: the same failure, a pass, or another failure with the end of its output there. */
+/** One check's verdict, its exit code, the end of its output when it failed, how long it ran, the port's problem when it could not run, and how its run on the base commit ended: the same failure, a pass, or another failure with the end of its output there, with the first lines that fail there quoted for either failure. */
 export interface CheckOutcome {
   readonly name: string;
   readonly verdict: CheckVerdict;
@@ -36,6 +36,7 @@ export interface CheckOutcome {
   readonly failsOnBase?: true | undefined;
   readonly passesOnBase?: true | undefined;
   readonly baseOutput?: string | undefined;
+  readonly baseLines?: string | undefined;
   readonly advisory?: true | undefined;
 }
 
@@ -236,9 +237,96 @@ function worstOf(outcomes: readonly CheckOutcome[]): CheckVerdict {
   }, 'passed');
 }
 
+/** How many lines of a check's output on the base commit are quoted. */
+const quotedLines = 3;
+
+/** What makes a line of a check's output say an error or a failure. */
+const failingLine = /error|fail/i;
+
 /**
- * Runs one failed check on the base commit and marks how it ended there: the same exit code and output, a pass, or another failing exit, with the end of its output there; a run on the base that could not finish leaves the check as it was.
- * shortcut: the redacted end of each output is compared whole, with the checkout's folder written as `.` by the port; a check whose output holds times or random values fails there another way, and a new failure above the kept end of a long output goes unseen.
+ * Quotes the first lines of an output that say an error or a failure, or its first lines when none do, as one line of code.
+ * @param output The end of the check's output on the base commit.
+ * @returns The quote.
+ */
+function firstLines(output: string): string {
+  const lines = output
+    .split('\n')
+    .map((line) => line.trim())
+    .filter((line) => line !== '');
+  const failing = lines.filter((line) => failingLine.test(line));
+  const quoted = (failing.length > 0 ? failing : lines).slice(0, quotedLines).join(' / ');
+  return quoted === '' ? 'no output' : `\`${quoted.replaceAll('`', "'").slice(0, 300)}\``;
+}
+
+/** The values that change between two runs of the same code, each with the placeholder it is read as: a timestamp, a clock time with its seconds, a duration with its unit, such as `12ms`, `3.2 s` or `1m30s`, and a hex id of 8 characters or more; every other number is kept, so a count of failures still tells two runs apart. */
+const volatile: readonly (readonly [RegExp, string])[] = [
+  [/\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?/g, '<time>'],
+  [/\b\d{1,2}:\d{2}:\d{2}(?:\.\d+)?\b/g, '<time>'],
+  [
+    /\b(?:\d+(?:\.\d+)?\s?(?:ns|µs|us|ms|s|secs?|seconds?|m|mins?|minutes?|h|hrs?|hours?))+\b/gi,
+    '<duration>',
+  ],
+  [/\b[0-9a-f]{8,}\b/gi, '<id>'],
+];
+
+/**
+ * The failure signature of an output: each line that says an error or a failure, trimmed, with the values that change between two runs of the same code, such as a duration, read as one, so a time does not tell two runs apart while a count does.
+ * @param output The end of a check's output.
+ * @returns The lines.
+ */
+function signature(output: string): ReadonlySet<string> {
+  return new Set(
+    output
+      .split('\n')
+      .map((line) => line.trim())
+      .filter((line) => failingLine.test(line))
+      .map((line) =>
+        volatile.reduce(
+          (read, [pattern, placeholder]) => read.replaceAll(pattern, placeholder),
+          line,
+        ),
+      ),
+  );
+}
+
+/** How a check's failure on the base commit compares with its failure on the change: the same, the same with more failing lines on the change, or another failure. */
+type BaseComparison = 'same' | 'added' | 'other';
+
+/**
+ * Writes every run of digits in a signature line as `#`, so a line whose count moved still matches; used only to tell whether a base line is still there on the change and whether a change line is new, never to call two failures the same.
+ * @param line The signature line.
+ * @returns The line with its numbers collapsed.
+ */
+function countless(line: string): string {
+  return line.replaceAll(/\d+/g, '#');
+}
+
+/**
+ * Compares how a check failed on the change and on the base commit. It is the same failure with the same exit code, and the same output or a signature on the change whose every line the base's holds exactly. The change added failures when every base line is still there on the change, exactly or with only its numbers moved, such as a count of failed tests, and the change has a new line, one that matches no base line even with its numbers set aside. Anything else is another failure, such as a change whose output says no error or failure, a base line the change does not show at all, or lines that differ only in their numbers, such as a port, which may be noise between runs.
+ * shortcut: only the redacted end of each output is read, with the checkout's folder written as `.` by the port, so a new failure above the kept end of a long output goes unseen, and a value that changes between runs other than a duration, a clock time, a timestamp or a long hex id, such as a port or a temporary path, tells two runs apart, which reads as another failure; add it to `volatile` when a check's output holds another such value.
+ * @param change How the check ended on the change.
+ * @param base How it ended on the base commit.
+ * @returns How the two compare.
+ */
+function compared(
+  change: { readonly exitCode: number | null; readonly output: string },
+  base: { readonly exitCode: number | null; readonly output: string },
+): BaseComparison {
+  if (change.exitCode === base.exitCode && change.output === base.output) return 'same';
+  const changed = signature(change.output);
+  const known = signature(base.output);
+  if (changed.size === 0) return 'other';
+  const extra = !changed.isSubsetOf(known);
+  if (change.exitCode === base.exitCode && !extra) return 'same';
+  const loose = new Set([...changed].map(countless));
+  const looseKnown = new Set([...known].map(countless));
+  const kept = [...looseKnown].every((line) => loose.has(line));
+  const fresh = [...loose].some((line) => !looseKnown.has(line));
+  return known.size > 0 && kept && fresh ? 'added' : 'other';
+}
+
+/**
+ * Runs one failed check on the base commit and marks how it ended there: the same failure, a pass, or another failing exit, with the end of its output there; a change that only adds failing lines to a failure already there stays the change's own failure, unmarked; a failure there keeps its first failing lines quoted, and a run on the base that could not finish leaves the check as it was.
  * @param outcome The check's outcome on the change.
  * @param check The check.
  * @param runOnBase Runs a check on the base commit.
@@ -262,13 +350,24 @@ async function againstBaseOne(
   if (!exit.ok || exit.value.timedOut || exit.value.exitCode === null) return outcome;
   const { exitCode, output = '' } = exit.value;
   if (exitCode === 0) return { ...outcome, passesOnBase: true };
-  if (exitCode === outcome.exitCode && output === (outcome.output ?? ''))
-    return { ...outcome, failsOnBase: true };
-  return { ...outcome, baseOutput: output };
+  const baseLines = firstLines(output);
+  const change = { exitCode: outcome.exitCode, output: outcome.output ?? '' };
+  const comparison = compared(change, { exitCode, output });
+  switch (comparison) {
+    case 'same':
+      return { ...outcome, failsOnBase: true, baseLines };
+    case 'added':
+      return { ...outcome, baseLines };
+    case 'other':
+      return { ...outcome, baseOutput: output, baseLines };
+    default:
+      comparison satisfies never;
+      throw new Error('unreachable');
+  }
 }
 
 /**
- * Re-runs each failed check on the base commit once, so a check that was already failing there the same way no longer counts against the change, and one that fails there another way shows the check environment is broken; a check that passed on the base earlier in the run is not run there again.
+ * Re-runs each failed check on the base commit once, so a check that was already failing there the same way, by the lines that fail, no longer counts against the change, and one that fails there another way shows the check environment is broken; a check that passed on the base earlier in the run is not run there again.
  * @param outcome The checks' outcome on the change.
  * @param checks The project's checks.
  * @param runOnBase Runs a check on the base commit as it is.
@@ -291,24 +390,6 @@ export async function againstBase(
     marked.push(await againstBaseOne(each, check, runOnBase, signal));
   }
   return { verdict: worstOf(marked), checks: marked };
-}
-
-/** How many lines of a check's output on the base commit the environment problem quotes. */
-const quotedLines = 3;
-
-/**
- * Quotes the first lines of an output that say an error or a failure, or its first lines when none do, as one line of code.
- * @param output The end of the check's output on the base commit.
- * @returns The quote.
- */
-function firstLines(output: string): string {
-  const lines = output
-    .split('\n')
-    .map((line) => line.trim())
-    .filter((line) => line !== '');
-  const failing = lines.filter((line) => /error|fail/i.test(line));
-  const quoted = (failing.length > 0 ? failing : lines).slice(0, quotedLines).join(' / ');
-  return quoted === '' ? 'no output' : `\`${quoted.replaceAll('`', "'").slice(0, 300)}\``;
 }
 
 /**
