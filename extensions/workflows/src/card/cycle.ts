@@ -48,8 +48,10 @@ import { carried } from '../shared/reply';
 import { retaken } from './collect';
 import { isPremise, siblingsOf, withOutcomes } from './parts';
 import { partHeld } from './vetting';
+import { everyRound } from '../verdicts/review';
 import {
   Drafted,
+  handedRoundLimit,
   keptName,
   keptNames,
   later,
@@ -1223,7 +1225,7 @@ function takes(state: DraftedState, pushed: z.infer<typeof PullPushed>): boolean
 }
 
 /**
- * Takes a push a revision or a review handed over: the run goes on at the pushed head, with CI waited for afresh, and for a while for each check the head before reported, the verdicts joined, what Edgar's own checks ran on the pushed tree, or that none did, so every later word about what ran describes that head, the CI repairs and catch-ups counted afresh, so the push gets its own, what Edgar last left the pull request as, which a state from before it kept that is read from its decision, so a person's change since is seen, and no judgment with CI yet on that head.
+ * Takes a push a revision or a review handed over: the run goes on at the pushed head, with the revision's review rounds kept for the second look, CI waited for afresh, and for a while for each check the head before reported, the verdicts joined, what Edgar's own checks ran on the pushed tree, or that none did, so every later word about what ran describes that head, the CI repairs and catch-ups counted afresh, so the push gets its own, what Edgar last left the pull request as, which a state from before it kept that is read from its decision, so a person's change since is seen, and no judgment with CI yet on that head.
  * @param ports The ports, for the time.
  * @param state The drafted state the merge wait kept.
  * @param pushed What the revision handed over.
@@ -1253,7 +1255,25 @@ function handedOver(
     catchUp: { ...state.catchUp, count: 0 },
     marked: state.marked ?? decisionOf(state),
     handed: (state.handed ?? 0) + 1,
+    ...roundsHanded(state, pushed),
   };
+}
+
+/**
+ * The review rounds of revisions a drafted state keeps once a push is handed over: those kept before, then the push's, numbered after every earlier round, the newest kept; a push that handed none over changes nothing.
+ * @param state The drafted state the merge wait kept.
+ * @param pushed What the revision handed over.
+ * @returns The rounds to keep, or nothing new.
+ */
+function roundsHanded(
+  state: DraftedState,
+  pushed: z.infer<typeof PullPushed>,
+): Pick<DraftedState, 'handedRounds'> {
+  const added = pushed.rounds ?? [];
+  if (added.length === 0) return {};
+  const last = Math.max(0, ...everyRound(state).map((round) => round.round));
+  const numbered = added.map((round, index) => ({ ...round, round: last + index + 1 }));
+  return { handedRounds: [...(state.handedRounds ?? []), ...numbered].slice(-handedRoundLimit) };
 }
 
 /** What Edgar's own checks ran on a head pushed with none of them run on it. */

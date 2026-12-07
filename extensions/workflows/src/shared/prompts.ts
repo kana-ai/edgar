@@ -11,7 +11,7 @@ import {
 } from '../verdicts/triage';
 import { partStatus, siblingsOf } from '../card/parts';
 import { planWaitDays } from '../card/plan';
-import { rerunnable, type Finding, type RoundFacts } from '../verdicts/review';
+import { everyRound, rerunnable, type Finding, type RoundFacts } from '../verdicts/review';
 import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../verdicts/verify';
 import type { Posted } from '../pull/state';
 import {
@@ -376,63 +376,100 @@ function earlierChanges(rounds: readonly RoundFacts[]): string[] {
   ];
 }
 
-/** The most bytes of the review rounds one prompt carries; when they hold more, the newest rounds are kept and the oldest left out. */
+/** The most bytes of the review rounds one prompt carries; when they hold more, the upheld findings' evidence goes first, then the oldest rounds. */
 const historyLimit = 16_000;
 
 /** The most characters of one upheld finding's evidence, or of why one was dropped, that the review rounds carry. */
 const historyReasonLimit = 1000;
 
 /**
- * Lists one review round: each finding upheld with the bouncer's evidence, each check left for a person, and each finding dropped with why the bouncer dropped it, every reason cut at a word.
+ * Lists one review round, what must not be raised again first: each finding dropped with why the bouncer dropped it, each check left for a person, then each finding upheld, with the bouncer's evidence when it is carried, every reason cut at a word.
  * @param round The round.
+ * @param evidence Whether the upheld findings carry their evidence.
  * @returns The round's lines, joined.
  */
-function roundText(round: RoundFacts): string {
+function roundText(round: RoundFacts, evidence: boolean): string {
   const cut = (text: string) => cutAtWord(text, historyReasonLimit);
   return [
     `Round ${round.round}:`,
-    ...round.upheld.flatMap((finding) => [
-      `- upheld ${findingLine(finding)}`,
-      ...(finding.evidence === undefined ? [] : [`  Evidence: ${cut(finding.evidence)}`]),
-    ]),
-    ...(round.personChecks ?? []).map((finding) => `- for a person ${findingLine(finding)}`),
     ...round.dropped.map(
       ({ finding, reason }) => `- dropped ${findingLine(finding)} Why: ${cut(reason)}`,
     ),
+    ...(round.personChecks ?? []).map((finding) => `- for a person ${findingLine(finding)}`),
+    ...round.upheld.flatMap((finding) => [
+      `- upheld ${findingLine(finding)}`,
+      ...(!evidence || finding.evidence === undefined
+        ? []
+        : [`  Evidence: ${cut(finding.evidence)}`]),
+    ]),
   ].join('\n');
 }
 
 /**
- * Keeps the newest review rounds that fit in the history's limit, oldest first, and says how many older ones were left out; the newest round is always kept, and the fence cuts it when it alone is too long.
+ * Keeps the newest review rounds that fit in the history's limit, oldest first; the newest round is always kept, and the fence cuts it when it alone is too long.
  * @param rounds The review rounds so far.
- * @returns The text of the rounds kept.
+ * @param evidence Whether the upheld findings carry their evidence.
+ * @returns The text of each round kept.
  */
-function keptRounds(rounds: readonly RoundFacts[]): string {
+function fitted(rounds: readonly RoundFacts[], evidence: boolean): string[] {
   const kept: string[] = [];
   let room = historyLimit - 64;
   for (const round of [...rounds].reverse()) {
-    const text = roundText(round);
+    const text = roundText(round, evidence);
     const size = Buffer.byteLength(text, 'utf8') + 1;
     if (kept.length > 0 && size > room) break;
     kept.unshift(text);
     room -= size;
   }
+  return kept;
+}
+
+/**
+ * The review rounds a prompt carries: every round whole when they fit, then every round with the upheld findings' evidence left out, since what was dropped matters most, and only then the newest rounds that fit, saying how many older ones were left out.
+ * @param rounds The review rounds so far.
+ * @returns The text of the rounds kept.
+ */
+function keptRounds(rounds: readonly RoundFacts[]): string {
+  const whole = fitted(rounds, true);
+  const kept = whole.length === rounds.length ? whole : fitted(rounds, false);
   const left = rounds.length - kept.length;
   return [...(left === 0 ? [] : [`Older rounds left out: ${left}.`]), ...kept].join('\n');
 }
 
 /**
- * The review history every agent that judges the change reads, the reviewer, the bouncer and the verifier on both looks: each round with its upheld findings and the bouncer's evidence, the checks left for a person, and the dropped findings with why, newest rounds first when they do not all fit, so no claim a round disproved is raised again without new evidence.
+ * The note before the review rounds, true of what they hold: the bouncer's evidence only when a round carries some, the rule for dropped findings only when a round dropped one, and the rule for checks left for a person only when there are some.
+ * @param rounds The review rounds so far.
+ * @returns The note.
+ */
+function historyNote(rounds: readonly RoundFacts[]): string {
+  const evidence = rounds.some((round) =>
+    round.upheld.some((finding) => finding.evidence !== undefined),
+  );
+  const dropped = rounds.some((round) => round.dropped.length > 0);
+  const waiting = rounds.some((round) => (round.personChecks ?? []).length > 0);
+  return [
+    'The review rounds so far, oldest first.',
+    `An upheld finding went to the fixer${evidence ? ", with the bouncer's evidence when it fits" : ''}.`,
+    ...(dropped
+      ? [
+          'A dropped finding was disproved or could not be reproduced, with why: do not raise it again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.',
+        ]
+      : []),
+    ...(waiting
+      ? ['Findings for a person wait for a person to run them; do not raise them again.']
+      : []),
+  ].join(' ');
+}
+
+/**
+ * The review history every agent that judges the change reads, the reviewer, the bouncer and the verifier on both looks: each round with its dropped findings and why, the checks left for a person, and its upheld findings with the bouncer's evidence, bounded as keptRounds says, so no claim a round disproved is raised again without new evidence.
  * @param rounds The review rounds so far.
  * @returns The note and the fenced rounds, or nothing before the first round.
  */
 function history(rounds: readonly RoundFacts[]): string[] {
   if (rounds.length === 0) return [];
-  const waiting = rounds.some((round) => (round.personChecks ?? []).length > 0)
-    ? ' Findings for a person wait for a person to run them; do not raise them again.'
-    : '';
   return [
-    `The review rounds so far, oldest first: an upheld finding went to the fixer with the bouncer's evidence, and a dropped one was disproved or could not be reproduced, with why. Do not raise a dropped finding again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.${waiting}`,
+    historyNote(rounds),
     fence(untrusted(keptRounds(rounds)), 'earlier review rounds', { maxBytes: historyLimit }),
   ];
 }
@@ -1544,7 +1581,7 @@ export function revetPrompt(state: z.infer<typeof Drafted>): string {
     'Your earlier verdict:',
     fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
     ...heldByEdgar(state),
-    ...history(state.rounds),
+    ...history(everyRound(state)),
     ...(forge ? ciParts(state) : []),
     ...instructed(state.instructions),
     'Remove every claim CI disproved, such as "no check ran" or "the tests did not run" when a CI check ran them, and lower the risk it no longer holds. Keep "hold" only for a risk no CI check covers, such as an image no check builds or real data no test reads, and then write "question" and "recommendation" again. Otherwise choose "ship"; what is still untested goes into the pull request.',

@@ -101,6 +101,18 @@ export function personFindings(state: {
     .slice(0, personCheckLimit);
 }
 
+/**
+ * Every review round a drafted change had, which its verifier's second look reads: its own, then those of each revision that handed a push over to it, numbered after them.
+ * @param state The change's own rounds and the rounds handed over.
+ * @returns The rounds, oldest first.
+ */
+export function everyRound(state: {
+  readonly rounds: readonly RoundFacts[];
+  readonly handedRounds?: readonly RoundFacts[];
+}): RoundFacts[] {
+  return [...state.rounds, ...(state.handedRounds ?? [])];
+}
+
 /** The size of the change's whole diff against the base. */
 export type DiffStat = z.infer<typeof DiffStatSchema>;
 

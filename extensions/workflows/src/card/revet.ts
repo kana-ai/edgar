@@ -6,12 +6,13 @@ import { carried, type Reply, reread } from '../shared/reply';
 import { type CiEvidence, Drafted, type Vetting } from '../shared/state';
 import { withOutcomes } from './parts';
 import { forgeOf } from './push';
-import { partHeld, stillHeld, VetReply } from './vetting';
+import { onlyEdgarHolds, partHeld, stillHeld, VetReply } from './vetting';
+import { everyRound } from '../verdicts/review';
 
 type DraftedState = z.infer<typeof Drafted>;
 
 /**
- * Sends a change the verifier held to its second look once the repository's CI passed on the head, or, for a push a revision or a review handed over to a repository with no CI, once Edgar's own checks passed on it, so a hold carried by a hand-over has a way out there too; at most once per head. A hold for what review left open, for checks only a person can run, or for another part of the change that was declined is judged again too, so a claim CI or the review disproved leaves the pull request, while the hold itself stays, as `revetted` keeps it; any other change, a head nothing passed or a head already judged again goes straight on to ready, with no session.
+ * Sends a change the verifier held to its second look once the repository's CI passed on the head, or, for a push a revision or a review handed over to a repository with no CI, once Edgar's own checks passed on it, so a hold carried by a hand-over has a way out there too; at most once per head. A hold for what review left open, for checks only a person can run, or for another part of the change that was declined is judged again too, so a claim CI or the review disproved leaves the pull request, while the hold itself stays, as `revetted` keeps it; a hold only Edgar's own holds give, as onlyEdgarHolds says, has nothing of the verifier's to judge again, so it goes on with no session, as does any other change, a head nothing passed or a head already judged again goes straight on to ready, with no session.
  * @param state The drafted state after CI decided.
  * @returns The state for the verifier, or the jump to ready.
  */
@@ -24,7 +25,11 @@ function revetDue(
       ? ready.checks !== undefined
       : ready?.basis === 'edgar_verify' && state.handed !== undefined;
   const due =
-    state.vetting.verdict === 'hold' && stopped === null && passed && state.revetted !== state.head;
+    state.vetting.verdict === 'hold' &&
+    stopped === null &&
+    passed &&
+    state.revetted !== state.head &&
+    !onlyEdgarHolds(state.vetting);
   return ok(due ? state : new Jump('ready', state));
 }
 
@@ -162,7 +167,8 @@ export async function revetted(
     ...read.value.value,
     changed: read.value.value.changed ?? state.vetting.changed,
   };
-  return ok({ ...judged, vetting: partHeld(stillHeld(vetting, state.vetting, state), judged) });
+  const rounds = { ...state, rounds: everyRound(state) };
+  return ok({ ...judged, vetting: partHeld(stillHeld(vetting, state.vetting, rounds), judged) });
 }
 
 /** The verdict a push to a run's pull request carries when no verifier judged it, as from a review or a revision stored before the gates: held, so the run that opened the pull request has the verifier judge it with CI. */

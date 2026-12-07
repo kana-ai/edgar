@@ -564,6 +564,14 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
   });
 
+  test('a revision hands its review rounds over with its push, without the lines each changed', async () => {
+    const state = await revisable();
+    await drive(flow(state), state, comment);
+    const { rounds = [] } = PullPushed.parse(state.handed[0]?.pushed);
+    expect(rounds.length).toBeGreaterThan(0);
+    expect(rounds.map((round) => 'hunks' in round)).toEqual(rounds.map(() => false));
+  });
+
   test('a revision whose review came out clean hands over an empty left-open list, so it clears a hold an earlier revision left open', async () => {
     const state = await revisable();
     await drive(flow(state), state, comment);
