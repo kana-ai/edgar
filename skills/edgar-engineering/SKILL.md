@@ -93,7 +93,7 @@ Database tests:
 - A database test file ends in `.database.test.ts`. The `bunfig.toml` of each package that has them keeps them out of `bun test`.
 - Run them with `bun run test:database` in that package, with `EDGAR_DATABASE_OWNER_URL` set to the owner URL of a test server, such as the compose database on `127.0.0.1:54329`.
 - Each file opens its own database with `const fresh = await freshDatabase();` and drops it with `afterAll(fresh.drop);` (`packages/database/src/harness/fresh.ts`).
-- The fresh database signs in as a login of its own that is a member of `edgar_application`, as the server does, so a query the role may not run fails the test. Setup that needs the owner, such as deleting rows, ending a session or reading other sessions in `pg_stat_activity`, says so with `asOwner(database, (open) => ...)`, which runs on the owner's pool. Never grant the role a right only a test needs.
+- The fresh database signs in as a login of its own that is a member of `edgar_application`, as the server does, so a query the role may not run fails the test. Setup that needs the owner, such as deleting rows, ending a session or reading other sessions in `pg_stat_activity`, says so with `asOwner(database, (open) => ...)`, which runs on the owner's pool. A connection, engine or server a test starts itself signs in with `fresh.applicationURL`; `fresh.url` is the owner's, only for migrations and role changes. Never grant the role a right only a test needs.
 - Test grants by running a statement as the application role with `runStatement(database, statement, 'application')`.
 - Test a race with `race` from `@edgar/database/harness`: it holds two transactions at a meeting point, with no sleeps.
 

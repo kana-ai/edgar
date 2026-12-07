@@ -31,7 +31,7 @@ describe('a pooled connection', () => {
     const closed = Promise.withResolvers<Error>();
     const solo = createDatabase({
       ...defaultSessionLimits,
-      url: fresh.url,
+      url: fresh.applicationURL,
       poolSize: 1,
       idleFailure: closed.resolve,
     });

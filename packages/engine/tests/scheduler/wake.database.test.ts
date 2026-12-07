@@ -137,7 +137,7 @@ describe('wakeDue', () => {
 
 describe('openWaker', () => {
   test('wakes at once on a notification, long before the fallback', async () => {
-    const opened = await openWaker(fresh.current?.url ?? fail(), 60_000);
+    const opened = await openWaker(fresh.current?.applicationURL ?? fail(), 60_000);
     const waker = opened.ok ? opened.value : fail();
     const woken = waker.next(new AbortController().signal);
     await transaction(database(), async (open) => {
@@ -150,7 +150,7 @@ describe('openWaker', () => {
   });
 
   test('listens again after its connection is lost, and wakes on the next notification', async () => {
-    const opened = await openWaker(fresh.current?.url ?? fail(), 60_000);
+    const opened = await openWaker(fresh.current?.applicationURL ?? fail(), 60_000);
     const waker = opened.ok ? opened.value : fail();
     const before = await listeners();
     await asOwner(database(), (open) =>

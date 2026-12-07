@@ -161,7 +161,7 @@ async function startRuns(project: ProjectId, count: number): Promise<readonly Ru
 async function engineOn(database: Database, signal: AbortSignal): Promise<Engine> {
   const started = await startEngine({
     database,
-    url: current().url,
+    url: current().applicationURL,
     release,
     workflows: [workflow()],
     slots: 2,
@@ -222,7 +222,7 @@ describe('two engines in one database', () => {
   test('never claim a run twice while racing on the same queue', async () => {
     const runs = await startRuns(await seedProject('race-many'), 12);
     const pools = [0, 1].map(() =>
-      createDatabase({ ...defaultSessionLimits, url: current().url, poolSize: 8 }),
+      createDatabase({ ...defaultSessionLimits, url: current().applicationURL, poolSize: 8 }),
     );
     const controller = new AbortController();
     const engines = await Promise.all(pools.map((pool) => engineOn(pool, controller.signal)));

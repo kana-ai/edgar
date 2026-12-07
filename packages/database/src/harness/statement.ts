@@ -3,7 +3,7 @@ import type { QueryResult, RawBuilder } from 'kysely';
 import type { DatabaseFailure } from '../postgres/failure';
 import type { Database, DatabaseTransaction } from '../postgres/pool';
 import { transaction } from '../transaction/execute';
-import { ownerOf } from './fresh';
+import { ownerPoolOf } from './fresh';
 
 /** Who runs the statement: the schema owner, or the application role every other query of a test database runs as. */
 export type StatementRole = 'owner' | 'application';
@@ -20,7 +20,7 @@ export async function runStatement(
   statement: RawBuilder<unknown>,
   role: StatementRole = 'owner',
 ): Promise<Result<QueryResult<unknown>, DatabaseFailure>> {
-  return transaction(role === 'owner' ? ownerOf(database) : database, async (open) =>
+  return transaction(role === 'owner' ? ownerPoolOf(database) : database, async (open) =>
     ok(await statement.execute(open)),
   );
 }
@@ -35,5 +35,5 @@ export async function asOwner<T>(
   database: Database,
   work: (open: DatabaseTransaction) => Promise<T>,
 ): Promise<T> {
-  return ownerOf(database).transaction().execute(work);
+  return ownerPoolOf(database).transaction().execute(work);
 }
