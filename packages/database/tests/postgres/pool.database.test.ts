@@ -79,4 +79,17 @@ describe('a pooled connection', () => {
     );
     expect(stored.rows).toEqual([{ value: { outer: { inner: 'y' } } }]);
   });
+
+  test('drops a NUL from the strings of a bound array and of an in list', async () => {
+    const stored = await sql<{
+      tags: string[];
+    }>`SELECT ${['a\u0000b', 'c']}::text[] AS tags`.execute(fresh.database);
+    expect(stored.rows).toEqual([{ tags: ['ab', 'c'] }]);
+    const found = await fresh.database
+      .selectFrom('projects')
+      .select('name')
+      .where('name', 'in', ['x\u0000y', 'z'])
+      .execute();
+    expect(found).toEqual([]);
+  });
 });

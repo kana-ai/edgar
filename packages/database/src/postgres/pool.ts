@@ -109,36 +109,49 @@ function storableJson(_key: string, value: unknown): unknown {
 }
 
 /**
- * Drops the NUL character from every string a query binds: Postgres refuses it in text, so one NUL in text a tool or person wrote would fail the whole write. A half character needs nothing here, since the driver encodes it as U+FFFD; jsonb text from `jsonb` carries its NUL already escaped and is cleaned there.
+ * Whether a bound value holds a NUL, in a string or in any string of an array.
+ * @param value The bound value.
+ * @returns True when it holds one.
+ */
+function holdsNul(value: unknown): boolean {
+  if (typeof value === 'string') return value.includes('\u0000');
+  return Array.isArray(value) && value.some(holdsNul);
+}
+
+/**
+ * Drops the NUL from a bound string, or from each string of an array, as a text[] column binds them.
+ * @param value The bound value.
+ * @returns The value without a NUL.
+ */
+function withoutNul(value: unknown): unknown {
+  if (typeof value === 'string') return value.replaceAll('\u0000', '');
+  return Array.isArray(value) ? value.map(withoutNul) : value;
+}
+
+/**
+ * Drops the NUL character from every string a query binds, alone or in an array: Postgres refuses it in text, so one NUL in text a tool or person wrote would fail the whole write. A half character needs nothing here, since the driver encodes it as U+FFFD; jsonb text from `jsonb` carries its NUL already escaped and is cleaned there.
  */
 class StorableStrings extends OperationNodeTransformer {
   /**
    * Cleans one bound value.
    * @param node The value node.
-   * @returns The node, with a string's NUL dropped.
+   * @returns The node, without a NUL in its strings.
    */
   protected override transformValue(node: ValueNode): ValueNode {
-    const value = node.value;
-    if (typeof value !== 'string' || !value.includes('\u0000')) return super.transformValue(node);
-    return { ...node, value: value.replaceAll('\u0000', '') };
+    if (!holdsNul(node.value)) return super.transformValue(node);
+    return { ...node, value: withoutNul(node.value) };
   }
 
   /**
-   * Cleans a list of bound values, as an insert of many rows binds them.
+   * Cleans a list of bound values, as an insert of many rows or an `in` binds them.
    * @param node The list node.
-   * @returns The node, with each string's NUL dropped.
+   * @returns The node, without a NUL in its strings.
    */
   protected override transformPrimitiveValueList(
     node: PrimitiveValueListNode,
   ): PrimitiveValueListNode {
-    if (!node.values.some((value) => typeof value === 'string' && value.includes('\u0000')))
-      return super.transformPrimitiveValueList(node);
-    return {
-      ...node,
-      values: node.values.map((value) =>
-        typeof value === 'string' ? value.replaceAll('\u0000', '') : value,
-      ),
-    };
+    if (!node.values.some(holdsNul)) return super.transformPrimitiveValueList(node);
+    return { ...node, values: node.values.map(withoutNul) };
   }
 }
 
