@@ -1,0 +1,3 @@
+### Fixed
+
+- A card EDGAR files on a tracker for a feed's item, such as a log incident, a scanner finding or an application report, now carries the item's whole text, as earlier versions did. Before, its text was one line naming where the item came from, so the card did not say what was wrong. The text now starts with that same line, followed by the item as people read it, without the lines that fence outside text for agents. Text past the 60,000 characters a card takes is cut at the last whole line that fits and ends with a line saying the rest of the item is in EDGAR. See [Configuration](docs/reference/configuration.md#feeders).

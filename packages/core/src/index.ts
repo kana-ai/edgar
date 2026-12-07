@@ -122,7 +122,14 @@ export {
   type LinkedChatAccounts,
   type LiveQuestions,
 } from './sources/chat';
-export { codeBlock, fence, untrusted, type Fenced, type UntrustedText } from './sources/fence';
+export {
+  codeBlock,
+  fence,
+  readable,
+  untrusted,
+  type Fenced,
+  type UntrustedText,
+} from './sources/fence';
 export {
   bareName,
   defaultLabel,

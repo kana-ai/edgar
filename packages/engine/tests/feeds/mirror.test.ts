@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { upstreamId, type Notice } from '@edgar/core';
+import { fence, untrusted, upstreamId, type Notice } from '@edgar/core';
 import { z } from 'zod';
 import type { CardName } from '../../src/delivery/public';
 import {
@@ -43,9 +43,19 @@ function planned(mirror: Mirror | 'held' | undefined): Mirror | undefined {
   return typeof mirror === 'object' ? mirror : undefined;
 }
 
+/**
+ * Reads the text of the card a plan files.
+ * @param mirror The plan.
+ * @returns The card's text, or an empty text when it files none.
+ */
+function desiredBody(mirror: Mirror | undefined): string {
+  return z.object({ body: z.string() }).parse(JSON.parse(mirror?.desired ?? '{"body":""}')).body;
+}
+
 describe('mirrorOf', () => {
   const report = {
     title: 'The export button does nothing',
+    body: 'Clicking Export on the reports page does nothing.',
     url: 'https://app.example.com/reports/7',
     machine: false,
   };
@@ -60,6 +70,47 @@ describe('mirrorOf', () => {
     expect(desired.key).toBe('project-1:reports:7');
     expect(desired.title).toBe('The export button does nothing');
     expect(desired.body).toContain('https://app.example.com/reports/7');
+  });
+
+  test("carries the item's whole text under the line naming where it came from, without the lines that fence the text for agents", () => {
+    const body = [
+      'Error rate rose on the export service.',
+      fence(untrusted('TypeError: rows is undefined\n  at export (export.ts:12)'), 'logs'),
+      'Seen 14 times in the last hour.',
+    ].join('\n');
+    const filed = planned(mirrorOf(reports, { ...report, body }, 'k'));
+    expect(desiredBody(filed)).toBe(
+      [
+        'EDGAR is working on this item from reports: https://app.example.com/reports/7',
+        '',
+        'Error rate rose on the export service.',
+        'TypeError: rows is undefined',
+        '  at export (export.ts:12)',
+        'Seen 14 times in the last hour.',
+      ].join('\n'),
+    );
+    expect(desiredBody(planned(mirrorOf(reports, { ...report, body: ' ' }, 'k')))).toBe(
+      'EDGAR is working on this item from reports: https://app.example.com/reports/7',
+    );
+  });
+
+  test('cuts text past what a card takes at the last whole line that fits, and says the rest is in EDGAR', () => {
+    const lead = 'EDGAR is working on this item from reports: https://app.example.com/reports/7';
+    const rest = '\n\nThe rest of this item is in EDGAR: https://app.example.com/reports/7';
+    const fits = 60_000 - lead.length - 2;
+    const exact = desiredBody(
+      planned(mirrorOf(reports, { ...report, body: 'x'.repeat(fits) }, 'k')),
+    );
+    expect(exact).toBe(`${lead}\n\n${'x'.repeat(fits)}`);
+    const line = 'y'.repeat(60_000 - lead.length - 2 - rest.length - 1);
+    const over = `${line}\n${'z'.repeat(100)}\n${'w'.repeat(100)}`;
+    const cut = desiredBody(planned(mirrorOf(reports, { ...report, body: over }, 'k')));
+    expect(cut).toBe(`${lead}\n\n${line}${rest}`);
+    expect(cut.length).toBe(60_000 - 1);
+    const edge = `${line}z\n${'w'.repeat(100)}`;
+    const atEdge = desiredBody(planned(mirrorOf(reports, { ...report, body: edge }, 'k')));
+    expect(atEdge).toBe(`${lead}\n\n${line}z${rest}`);
+    expect(atEdge.length).toBe(60_000);
   });
 
   test("files nothing for a person's card read through one mount of a system and written back through another of the same system", () => {
