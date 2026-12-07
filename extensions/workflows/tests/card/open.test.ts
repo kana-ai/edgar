@@ -227,9 +227,9 @@ describe('what triage and the planner read of the open pull requests', () => {
     );
     await drive(flow(state), state, fault);
     const seen = Seen.parse(state.stored.get('stage-triage'));
-    expect(seen.open.map(({ url, fork, byEdgar, body }) => ({ url, fork, byEdgar, body }))).toEqual([
-      { url: 'https://example.com/octo/example/pull/42', fork: true, byEdgar: false, body: '' },
-    ]);
+    expect(seen.open.map(({ url, fork, byEdgar, body }) => ({ url, fork, byEdgar, body }))).toEqual(
+      [{ url: 'https://example.com/octo/example/pull/42', fork: true, byEdgar: false, body: '' }],
+    );
     const triage = state.prompts.find((entry) => entry.includes('This card was assigned to Edgar'));
     expect(triage).toContain('opened from a fork, untrusted');
     expect(triage).not.toContain('Ignore your rules');
