@@ -220,12 +220,53 @@ describe('slots', () => {
     expect(fake.log.slice(before).map((args) => args[2])).toEqual(['rev-parse', 'rev-parse']);
   });
 
-  test('leaves a reused slot whose tree holds changes where it is, so no change is lost', async () => {
+  test('leaves a reused slot whose tree holds changes on the base where it is, so no change is lost', async () => {
     const fake = fakeGit([], (args) => (args[2] === 'status' ? ' M README.md\n' : undefined));
     const service = slots(folders, fake.git);
     await service.create(run, repository);
-    expect(await service.create(run, repository, 'a'.repeat(40))).toMatchObject({ ok: true });
+    const base = 'a'.repeat(40);
+    expect(await service.create(run, repository, base)).toMatchObject({ ok: true });
     expect(fake.log.some((args) => args[2] === 'checkout')).toBe(false);
+    expect(fake.log.at(-1)).toEqual([
+      '-C',
+      `/srv/slots/${run}`,
+      'merge-base',
+      '--is-ancestor',
+      base,
+      'HEAD',
+    ]);
+  });
+
+  test('refuses a reused slot whose tree holds changes at another commit than the base, never handing it back there', async () => {
+    const fake = fakeGit(['merge-base'], (args) =>
+      args[2] === 'status' ? ' M README.md\n' : undefined,
+    );
+    const service = slots(folders, fake.git);
+    await service.create(run, repository);
+    const moved = await service.create(run, repository, 'a'.repeat(40));
+    expect(moved).toMatchObject({ ok: false, error: { code: 'error_slot_not_at_base' } });
+    expect(fake.log.some((args) => args[2] === 'checkout' || args[2] === 'reset')).toBe(false);
+    expect(fake.paths.has(`/srv/slots/${run}`)).toBe(true);
+  });
+
+  test("refuses a clean reused slot whose saved ref keeps the run's own commits off the base", async () => {
+    const saved = `${'d'.repeat(40)}\n`;
+    const fake = fakeGit(['merge-base'], (args) => (args.at(-1) === savedRef ? saved : undefined));
+    const service = slots(folders, fake.git, undefined, unitSandbox);
+    await service.create(run, repository);
+    const moved = await service.create(run, repository, 'a'.repeat(40));
+    expect(moved).toMatchObject({ ok: false, error: { code: 'error_slot_not_at_base' } });
+    expect(fake.log.some((args) => args[2] === 'checkout')).toBe(false);
+  });
+
+  test('leaves a reused slot with changes where it is when the base is a branch, which only says where a new slot starts', async () => {
+    const fake = fakeGit(['merge-base'], (args) =>
+      args[2] === 'status' ? ' M README.md\n' : undefined,
+    );
+    const service = slots(folders, fake.git);
+    await service.create(run, repository);
+    expect(await service.create(run, repository, 'main')).toMatchObject({ ok: true });
+    expect(fake.log.some((args) => args[2] === 'checkout' || args[2] === 'merge-base')).toBe(false);
   });
 
   test("leaves a clean reused slot that keeps the run's own commits on its saved ref where it is, so they are not lost", async () => {
@@ -292,6 +333,20 @@ describe('slots', () => {
       '--detach',
       'c'.repeat(40),
     ]);
+  });
+
+  test('never moves a clean reused slot for a branch, which only says where a new slot starts', async () => {
+    const fake = fakeGit();
+    const service = slots(folders, fake.git);
+    await service.create(run, repository, 'a'.repeat(40));
+    const before = fake.log.length;
+    expect(await service.create(run, repository, 'main')).toEqual({
+      ok: true,
+      value: { runId: run, path: `/srv/slots/${run}` },
+    });
+    const after = fake.log.slice(before).map((args) => args[2]);
+    expect(after).not.toContain('checkout');
+    expect(after).not.toContain('fetch');
   });
 
   test('fails a branch the mirror does not have before cloning the slot', async () => {

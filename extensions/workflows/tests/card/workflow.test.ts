@@ -267,7 +267,7 @@ describe('cardToPr', () => {
       'agent:triage',
       'owe:status',
       'agent:plan',
-      `slot:${base}`,
+      `place:${base}`,
       'agent:implement',
       'base:test',
       'agent:review',
@@ -565,7 +565,7 @@ describe('cardToPr', () => {
     const state = world();
     const older = 'c'.repeat(40);
     await drive(flow(state), state, { ...team, base: older });
-    expect(state.log).toContain(`slot:${older}`);
+    expect(state.log).toContain(`place:${older}`);
     expect(state.log).not.toContain('forge:head:main');
     expect(state.commits[0]?.expectedHead).toBe(older);
   });
@@ -917,7 +917,7 @@ describe('cardToPr', () => {
     expect(driven.failure?.code).toBe('error_flow_answer_invalid');
     expect(JSON.stringify(driven.failure)).toContain('title');
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
-    expect(state.log).not.toContain(`slot:${base}`);
+    expect(state.log).not.toContain(`place:${base}`);
   });
 
   test('a long plan summary of 4000 characters is kept', async () => {
@@ -1382,7 +1382,7 @@ describe('frozen inputs', () => {
     state.drift = { from: 'slot', configuration: { checks: ['unit', 'lint'] } };
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log.some((entry) => entry.startsWith('slot:'))).toBe(true);
+    expect(state.log.some((entry) => entry.startsWith('place:'))).toBe(true);
     expect(state.log).toContain('forge:branch');
   });
 
@@ -1661,7 +1661,7 @@ describe('who may push', () => {
     expect(driven.reached).not.toContain('slot');
     expect([driven.failure, driven.cancelled?.code]).toEqual([undefined, 'error_flow_read_only']);
     expect(
-      state.log.filter((entry) => entry.startsWith('forge:') || entry.startsWith('slot:')),
+      state.log.filter((entry) => entry.startsWith('forge:') || entry.startsWith('place:')),
     ).toEqual([]);
     expect(state.owed.map((write) => [write.slot, write.desired])).toEqual([
       ['reaction:seen', 'eyes'],
@@ -2702,6 +2702,7 @@ describe('implementer retry', () => {
       kind: 'unavailable',
       retry: 'temporary',
       progress: 'not_sent',
+      queued: true,
     });
     expect(driven.reached.at(-1)).toBe('verify');
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
@@ -2822,7 +2823,7 @@ describe('agents can say no', () => {
         "I looked into this and won't change any code. The change belongs in another repository.",
       ],
     ]);
-    expect(state.log.some((entry) => entry.startsWith('slot:'))).toBe(false);
+    expect(state.log.some((entry) => entry.startsWith('place:'))).toBe(false);
   });
 
   test('an implementer that finds the plan wrong sends it back to planning once, in the same checkout', async () => {
@@ -2838,7 +2839,7 @@ describe('agents can say no', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
-    expect(state.log.filter((entry) => entry.startsWith('slot:'))).toEqual([`slot:${base}`]);
+    expect(state.log.filter((entry) => entry.startsWith('place:'))).toEqual([`place:${base}`]);
     const plans = state.prompts.filter((prompt) => prompt.includes('Plan the change.'));
     expect(plans[0]).not.toContain('src/form.ts');
     expect(plans[1]).toContain('The button lives in src/form.ts, not src/button.ts');
@@ -5155,7 +5156,7 @@ describe('every obstacle in the review loop leads on', () => {
       'plan-overlap',
       'slot',
     ]);
-    expect(state.log.filter((entry) => entry.startsWith('slot:'))).toEqual([`slot:${base}`]);
+    expect(state.log.filter((entry) => entry.startsWith('place:'))).toEqual([`place:${base}`]);
     expect(state.log).toContain('forge:ready');
     expect(state.drafts[0]?.body).not.toContain('as a draft');
     const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
@@ -5280,7 +5281,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(state.asked).toEqual([]);
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(3);
-    expect(state.log.filter((entry) => entry.startsWith('slot:'))).toEqual([`slot:${base}`]);
+    expect(state.log.filter((entry) => entry.startsWith('place:'))).toEqual([`place:${base}`]);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
       'I stopped without a pull request after planning the change again twice, the most a run may. My fixer could not fix every finding: f4 needs src/managed.ts, a file outside the plan.\n\nEach finding my review still upholds:\n- Double submit on Enter (src/button.ts)\n\nI did not push my edits, which change src/button.ts and tests/button.test.ts.\n\nTo go on, fix what is listed by hand, or say on this card how to settle it and start a new run.',

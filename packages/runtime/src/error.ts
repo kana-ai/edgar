@@ -207,6 +207,12 @@ export const errors = {
     description: 'The slot of run #{run} at #{path} is no longer a checkout.',
     fix: 'Remove the slot and create it again from the mirror.',
   },
+  error_slot_not_at_base: {
+    kind: 'conflict',
+    description:
+      'The slot of run #{run} holds work at #{head}, not on the base #{base} asked for, so it was left as it is.',
+    fix: 'Retry the run from the start, which makes a fresh checkout.',
+  },
   error_slot_home_failed: {
     kind: 'unavailable',
     description: 'The session home folder #{path} could not be made a real folder.',

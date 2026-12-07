@@ -4,7 +4,7 @@ import type { Workflow } from '@edgar/engine';
 import { changeHash, likeness } from '../../src/card/claim';
 import { patchLines } from '../../src/card/landed';
 import { cardToPr } from '../../src/card/workflow';
-import { Seen, Vetted, type ChangedLines } from '../../src/shared/state';
+import { Implemented, Seen, Vetted, type ChangedLines } from '../../src/shared/state';
 import { base, drive, ports, run, unexpected, world, type World } from '../shared/world';
 
 const team = {
@@ -551,6 +551,63 @@ describe('a run that waited for an open run changing the same lines differently'
     ]);
     expect(driven.reached.filter((step) => step === 'review')).toHaveLength(1);
     expect(state.drafts[0]?.body).toContain(mergedNear);
+  });
+
+  test('starts again from its checkout reset to the new base, and records that base as the one it diffs against', async () => {
+    const state = waitingOn(otherVersion);
+    const newBase = 'e'.repeat(40);
+    const merged = state.effects['overlap-wait']?.[0];
+    state.effects['overlap-wait'] = [
+      (now) => {
+        merged?.(now);
+        now.heads.set('main', newBase);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled).toBeUndefined();
+    expect(
+      state.log.filter((line) => line.startsWith('slot:') || line.startsWith('place:')),
+    ).toEqual([`place:${base}`, `place:${newBase}`]);
+    expect(Implemented.parse(state.stored.get('base')).slot.base).toBe(newBase);
+  });
+
+  test('a run stored with a checkout that does not hold its recorded base goes back once to a fresh checkout of the base, and goes on', async () => {
+    const before = waitingOn(otherVersion);
+    const stale = 'e'.repeat(40);
+    const fresh = 'f'.repeat(40);
+    await drive(flow(before), before, team);
+    const stored = Implemented.parse(before.stored.get('base'));
+    const state = world();
+    state.heads.set('main', fresh);
+    state.offBase.push(stale);
+    const input = { ...stored, slot: { ...stored.slot, base: stale } };
+    const driven = await drive(flow(state), state, input, 'base');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.slice(0, 5)).toEqual([
+      'base',
+      'verify',
+      'checked',
+      'slot',
+      'stage-implement',
+    ]);
+    expect(state.log.filter((line) => line.startsWith('place:'))).toEqual([`place:${fresh}`]);
+    expect(Implemented.parse(state.stored.get('base')).slot.base).toBe(fresh);
+    expect(state.drafts).toHaveLength(1);
+  });
+
+  test('a run whose fresh checkout still does not hold its base fails with why, never going back a second time', async () => {
+    const before = waitingOn(otherVersion);
+    await drive(flow(before), before, team);
+    const stored = Implemented.parse(before.stored.get('base'));
+    const state = world();
+    const stale = 'e'.repeat(40);
+    state.heads.set('main', stale);
+    state.offBase.push(stale);
+    const input = { ...stored, slot: { ...stored.slot, base: stale } };
+    const driven = await drive(flow(state), state, input, 'base');
+    expect(driven.failure).toMatchObject({ code: 'error_checkout_off_base' });
+    expect(driven.reached.filter((step) => step === 'slot')).toHaveLength(1);
   });
 
   test('a run pinned to a base commit never starts again from a fresh checkout, and goes on', async () => {

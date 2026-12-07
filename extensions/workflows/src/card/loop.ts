@@ -24,6 +24,7 @@ import {
   Reviewed,
   Slotted,
   type Triaged,
+  type Planned,
   Reviewable,
   type Halt,
   type ParkAnswer,
@@ -34,7 +35,7 @@ import {
   FixLine,
   upheldLimit,
 } from '../shared/state';
-import { replanOf } from './implement';
+import { offBaseCode, replanOf, reslotOf } from './implement';
 import { planPathLimit, repositoryPath } from './plan';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
@@ -47,7 +48,7 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a change that asks for a dependency version no registry has goes back to the implementer once with the facts, and a second such refusal in a row ends the run declined with them; any other refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
+ * Decides after verify: a checkout that did not hold its base commit goes back to a fresh checkout of the base, keeping the plan; an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a change that asks for a dependency version no registry has goes back to the implementer once with the facts, and a second such refusal in a row ends the run declined with them; any other refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -60,8 +61,9 @@ export async function checked(
 ): Promise<
   Result<
     Jump<
-      'early-landed' | 'stage-review' | 'implement' | 'plan' | 'ended',
+      'early-landed' | 'stage-review' | 'implement' | 'plan' | 'ended' | 'slot',
       | z.infer<typeof Reviewable>
+      | z.infer<typeof Planned>
       | z.infer<typeof Slotted>
       | z.infer<typeof Triaged>
       | z.infer<typeof Halt>
@@ -72,6 +74,7 @@ export async function checked(
   if (!('refusal' in state))
     return ok(new Jump(state.rounds.length === 0 ? 'early-landed' : 'stage-review', state));
   const { refusal, outputs, verify: _verify, ...slotted } = state;
+  if (refusal.code === offBaseCode) return ok(reslotOf(slotted));
   if (refusal.code === 'error_change_empty') return ok(await emptied(ports, context, slotted));
   const unfixed = await unfixable(ports, context, slotted, refusal);
   if (unfixed !== undefined) return unfixed;

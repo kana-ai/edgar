@@ -244,7 +244,7 @@ function gitFailure(found: Problem): Problem & CallFailure {
 }
 
 /**
- * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run, and for a retry from the checks it is the checkout of the run it retried, refused with `error_retry_checkout_gone` once that checkout is gone. A checkout whose setup did not finish is kept: the setup logged why, and the checks that need it fail and say so.
+ * Builds the port that makes the run's checkout at a full commit id, from the mirror of the run's repository; idempotent per run; a checkout that holds work at another commit is refused for good with `error_slot_not_at_base`; for a retry from the checks it is the checkout of the run it retried, refused with `error_retry_checkout_gone` once that checkout is gone. A checkout whose setup did not finish is kept: the setup logged why, and the checks that need it fail and say so.
  * @param context The slot service and the run's repository.
  * @returns The port.
  */
@@ -354,7 +354,7 @@ async function mergedIn(
 }
 
 /**
- * Builds the port that puts the run's checkout at the pull request's head and merges the base commit into it, never a rebase, from the run's mirror fetched fresh, and readies it only then, so it has what the merged tree needs; the merged change is recorded against the base, so the agent, the checks and the forge's merge commit read it against the commit it merges.
+ * Builds the port that puts the run's checkout at the pull request's head and merges the base commit into it, never a rebase, from the run's mirror fetched fresh, taking the checkout as it is first, since the merge resets it to the head over anything it held, and readies it only then, so it has what the merged tree needs; the merged change is recorded against the base, so the agent, the checks and the forge's merge commit read it against the commit it merges.
  * shortcut: the abort signal is not passed to git, which reads local folders only.
  * @param context The slot service, git, the run's repository and the runs folder.
  * @returns The port.
@@ -366,7 +366,7 @@ export function mergeOf(context: CheckoutContext): CardPorts['merge'] {
     if (!found.ok) return err(failure(found.error));
     const fetched = await context.slots.fetchMirror(found.value.repository);
     if (!fetched.ok) return err(gitFailure(fetched.error));
-    const path = await slotOf(unready)(step, repository, commits.head, signal);
+    const path = await slotted(unready, step, repository, undefined, signal);
     if (!path.ok) return path;
     const merged = await mergedIn(context.git, path.value, commits);
     if (!merged.ok) return err(gitFailure(merged.error));
@@ -474,6 +474,26 @@ function hunksOf(
 }
 
 /**
+ * Tells why a diff of the slot failed: a checkout git reaches that does not hold its base commit, as one a reused slot left at an older commit, is refused for good with `error_checkout_off_base`, since no attempt brings the commit there; any other failure, a checkout git cannot reach at all included, is git's own.
+ * @param git The git port.
+ * @param slot The slot.
+ * @param found The diff's failure.
+ * @returns The failure.
+ */
+async function diffFailure(
+  git: GitPort,
+  slot: SlotFacts,
+  found: Problem,
+): Promise<Problem & CallFailure> {
+  const at = ['-C', slot.path];
+  const reached = await git.run([...at, 'rev-parse', '--git-dir']);
+  if (!reached.ok) return gitFailure(found);
+  const held = await git.run([...at, 'cat-file', '-e', `${slot.base}^{commit}`]);
+  if (held.ok) return gitFailure(found);
+  return failure(problem(errors, 'error_checkout_off_base', { base: slot.base }));
+}
+
+/**
  * Builds the port that reads the slot's tree against its base, with the base lines each pushed file replaces and a hash of the lines each range adds. With no changes file no check has run yet, so nothing but the agents wrote the tree and every changed path counts as recorded.
  * shortcut: the abort signal is not passed to git, which reads a local checkout only.
  * @param context Git and the runs folder.
@@ -482,7 +502,7 @@ function hunksOf(
 export function treeOf(context: CheckoutContext): CardPorts['tree'] {
   return async (slot) => {
     const diff = await diffOf(context.git, slot);
-    if (!diff.ok) return err(gitFailure(diff.error));
+    if (!diff.ok) return err(await diffFailure(context.git, slot, diff.error));
     const recorded = await recordedOf(context.runsRoot, slot);
     if (!recorded.ok) return err(failure(recorded.error));
     const changed = diff.value.files.map((file) => file.path);
