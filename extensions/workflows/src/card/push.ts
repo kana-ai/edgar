@@ -37,6 +37,7 @@ import {
   Drafted,
   keptNames,
   noCatchUp,
+  proofOnly,
   stop,
   type Halt,
   type ProjectFacts,
@@ -144,7 +145,7 @@ function picturedOf(state: Texted): { readonly pictured?: Pictured } {
 }
 
 /**
- * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives why it stays a draft when the verifier held it, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, the checks only a person can run, the other pull requests closed or open that make the same change or change some of the same lines, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
+ * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives what a reviewer must check for a hold that asks only for proof, or why it stays a draft for any other hold, as `heldLine` says, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, the checks only a person can run, the other pull requests closed or open that make the same change or change some of the same lines, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
  * @param state A vetted state, with its pull request once one is open, and its head with the newest head its pictures show once committed.
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
@@ -196,11 +197,21 @@ export function textOf(
     near: (state.waiting?.near ?? []).flatMap((change) =>
       change.url === undefined ? [] : [{ title: untrusted(change.title), url: change.url }],
     ),
-    held:
-      state.vetting.verdict === 'hold'
-        ? `I chose to open this as a draft ${heldBecause(state.vetting.riskReason, state.vetting.question)}`
-        : null,
+    held: heldLine(state.vetting),
   });
+}
+
+/**
+ * The body's line for a held change: what a reviewer must check, for a hold that asks only for proof, as `proofOnly` says, since its pull request is marked ready; why it is a draft for any other hold; none for a change the verifier shipped.
+ * @param vetting The verdict.
+ * @returns The line, or null.
+ */
+function heldLine(vetting: z.infer<typeof Vetted>['vetting']): string | null {
+  if (vetting.verdict !== 'hold') return null;
+  const because = heldBecause(vetting.riskReason, vetting.question);
+  return proofOnly(vetting)
+    ? `A reviewer must check what no check here could prove, ${because}`
+    : `I chose to open this as a draft ${because}`;
 }
 
 /**

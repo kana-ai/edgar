@@ -11,9 +11,11 @@ import {
   Reviewed,
   moveLimit,
   movesLeft,
+  proofOnly,
   RoundFacts,
   RunInput,
   Slotted,
+  Vetting,
 } from '../../src/shared/state';
 
 describe('person answers', () => {
@@ -326,5 +328,30 @@ describe('Reviewed', () => {
     const many = Array.from({ length: 101 }, (_, index) => `src/f${index}.ts`);
     for (const wrong of [[''], ['a'.repeat(501)], many, undefined])
       expect(RoundFacts.safeParse({ ...round, fixedPaths: wrong }).success).toBe(false);
+  });
+});
+
+describe('proofOnly', () => {
+  const held: z.infer<typeof Vetting> = {
+    untested: [{ what: 'The e2e journey', why: 'Only a full test deployment runs it' }],
+    risk: 'medium',
+    riskReason: 'My session cannot run the journey',
+    verdict: 'hold',
+    question: 'Can a person run the journey',
+    recommendation: 'ship',
+    personChecks: ['The journey has no deployment result (e2e/specs/journey/spec.yaml)'],
+  };
+  const left = { what: 'Double submit', why: 'Upheld', path: 'src/button.ts' };
+
+  test('a hold with nothing left open, no push nobody judged and no part declined asks only for proof', () => {
+    expect(proofOnly(held)).toBe(true);
+    expect(proofOnly({ ...held, leftOpen: [], partEndings: [] })).toBe(true);
+  });
+
+  test('a hold for what review left open, a push nobody judged or a declined part asks for more than proof, and a ship holds nothing', () => {
+    expect(proofOnly({ ...held, leftOpen: [left] })).toBe(false);
+    expect(proofOnly({ ...held, unjudged: true })).toBe(false);
+    expect(proofOnly({ ...held, partEndings: ['octo/other: declined: not needed'] })).toBe(false);
+    expect(proofOnly({ ...held, verdict: 'ship' })).toBe(false);
   });
 });
