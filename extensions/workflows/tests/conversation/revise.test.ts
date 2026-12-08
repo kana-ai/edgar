@@ -1144,17 +1144,27 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.handed).toEqual([]);
   });
 
-  test('a reviser that keeps asking replies with nothing done once Edgar answered its questions as often as it may, with its last question', async () => {
+  test('a reviser that keeps asking, once Edgar answered it as often as it may, has what it did gated and pushed, and nobody is asked', async () => {
     const state = await revisable();
     state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), question: 'Which delay?' });
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
-    const reply = replyOf(state);
-    expect(reply.split('\n')[0]).toBe(
-      'I did not push my edits: I still had a question: Which delay?',
-    );
-    expect(reply).not.toContain('Done:');
-    expect(reply).toContain('Not done:\n- Moved the delay into a named constant, not pushed.');
+    expect(driven.waiting).toBeUndefined();
+    expect(state.log).toContain('agent:review');
+    expect(state.log).toContain('forge:commit');
+    expect(state.handed).toHaveLength(1);
+    expect(replyOf(state)).toContain('Which delay?');
+  });
+
+  test('a reviser that keeps asking with no edit made replies with nothing pushed, and nobody is asked', async () => {
+    const state = await revisable();
+    const nothing = { ...JSON.parse(doneReply), done: [], question: 'Which delay?' };
+    state.replies.revise = JSON.stringify(nothing);
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.log).not.toContain('forge:commit');
+    expect(state.handed).toEqual([]);
   });
 
   test('a change to a protected path is reviewed and pushed like any other, never refused', async () => {

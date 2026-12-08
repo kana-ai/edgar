@@ -388,7 +388,7 @@ export function revisePrompt(state: z.infer<typeof Ready>): string {
 }
 
 /**
- * Reads the reviser's reply: a question is answered by Edgar, who tells it to decide; edits go on to card.to-pr's gates, and a reply with none goes straight to the thread.
+ * Reads the reviser's reply: a question is answered by Edgar, who tells it to decide, up to `ownAnswerLimit` times; past that, edits it made go on to card.to-pr's gates with the open point stated in the reply as decided, and a reply with no edit goes to the thread saying what was unclear; edits go on to the gates, and a reply with none goes straight to the thread. Nobody is asked.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The reviser's reply.
@@ -415,7 +415,9 @@ async function revised(
   const next = { ...state, said, verify: null, head: null };
   if (question !== null) {
     if (state.talk.length >= ownAnswerLimit)
-      return ok(new Jump('replied', { ...next, asked: question }));
+      return ok(
+        new Jump(said.done.length === 0 ? 'replied' : 'gated', { ...next, asked: question }),
+      );
     const talk = [...state.talk, { question, answer: decideYourself }];
     return ok(new Jump('revise', { ...state, talk, pending: null }));
   }
@@ -1054,7 +1056,7 @@ function heldFor(vetting: z.infer<typeof Vetting> | undefined): HeldFor {
 }
 
 /**
- * What happened to the edits: pushed, with why it is held for a person and why no check of Edgar's ran on it when none did; a question the reviser still had; nothing to push; failing checks, with those that fail on the base commit too and advisory ones kept apart; or another refusal, such as a protected path or a broken check environment.
+ * What happened to the edits: pushed, with why it is held for a person, why no check of Edgar's ran on it when none did, and the open point the reviser decided itself; a point the reviser could not settle, with no edit; nothing to push; failing checks, with those that fail on the base commit too and advisory ones kept apart; or another refusal, such as a protected path or a broken check environment.
  * @param state The revised state.
  * @returns The outcome.
  */
@@ -1068,6 +1070,7 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
       standing: standingOf(state.draft),
       ...(state.verify?.verdict === 'no_checks' ? { noneRan: noneRanWhy(state.project) } : {}),
       ...(state.verify?.verdict === 'unproved' ? { unproved: true } : {}),
+      ...(state.asked === undefined ? {} : { assumed: state.asked }),
     };
   }
   if (state.asked !== undefined) return { kind: 'asked', question: state.asked };

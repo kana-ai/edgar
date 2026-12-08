@@ -940,7 +940,7 @@ function leftLine(point: LeftPoint): string {
   }
 }
 
-/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check, how the pull request stands after the push, and why none of Edgar's own checks ran on the edits when none did, or that those that ran proved nothing; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
+/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check, how the pull request stands after the push, and why none of Edgar's own checks ran on the edits when none did, or that those that ran proved nothing; nothing to push; a point the reviser could not settle, with no edit; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
   | {
       readonly kind: 'pushed';
@@ -949,6 +949,7 @@ export type RevisedOutcome =
       readonly standing: PullStanding;
       readonly noneRan?: string;
       readonly unproved?: true;
+      readonly assumed?: string;
     }
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'asked'; readonly question: string }
@@ -1032,13 +1033,18 @@ function revisedHead(outcome: RevisedOutcome): string {
           ? []
           : [`No check of mine ran on these edits: ${outcome.noneRan}.`]),
         ...(outcome.unproved === true ? [unprovedText] : []),
+        ...(outcome.assumed === undefined
+          ? []
+          : [
+              `I settled one open point myself, by the reading my edits follow: ${sentence(outcome.assumed)}`,
+            ]),
         ...heldSentences(outcome.held),
         standingText[outcome.standing],
       ].join(' ');
     case 'unchanged':
       return 'I made no change to the code.';
     case 'asked':
-      return `I did not push my edits: I still had a question: ${sentence(outcome.question)}`;
+      return `I made no change: the comment reads two ways that would ship different code, and I could not settle which: ${sentence(outcome.question)}`;
     case 'failed':
       return `I made the change but did not push it, because these checks did not pass: ${outcome.checks.join(', ')}.${outcome.onBase.length === 0 ? '' : ` ${outcome.onBase.join(', ')} also fail on the base commit, so they did not count against it.`}`;
     case 'refused':

@@ -357,9 +357,9 @@ describe('revisedText', () => {
       'I did not push my edits: The change touches paths the project marks protected: a.ts.',
     ],
     [
-      'a question the reviser still had',
+      'a point the reviser could not settle, with no edit',
       { kind: 'asked', question: 'Which delay' } as const,
-      'I did not push my edits: I still had a question: Which delay.',
+      'I made no change: the comment reads two ways that would ship different code, and I could not settle which: Which delay.',
     ],
   ])('lists nothing as done when nothing was pushed: %s', (_name, outcome, head) => {
     expect(revisedText(said, outcome)).toBe(
