@@ -38,6 +38,7 @@ import {
   world,
   type World,
 } from '../shared/world';
+import { pushSeconds } from '../../src/shared/define';
 
 /** The head of the pull request under review. */
 const head = 'c'.repeat(40);
@@ -1056,6 +1057,14 @@ describe('pullReview', () => {
       expectStopped(state, 'F1 is still open.');
     },
   );
+
+  test('the push of the fixes gets minutes, since a push sends every file and commit one request after another', () => {
+    const push = flow(world()).steps.find((step) => step.name === 'push');
+    expect(push?.kind === 'remote' ? [push.delivery, push.runSeconds] : []).toEqual([
+      'lookup',
+      pushSeconds,
+    ]);
+  });
 
   test('an unanswered question closes after 24 hours, and the review ends with what it asked still open', async () => {
     const state = world();
