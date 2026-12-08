@@ -29,6 +29,8 @@ import {
   personFindings,
   recordedRuns,
   type RecordedRuns,
+  findingKey,
+  leftOf,
   settled,
 } from '../verdicts/review';
 import { halted, moved } from './tracker';
@@ -168,7 +170,7 @@ export async function vetted(
 }
 
 /**
- * Holds a card run's verdict for what its review left open when the loop stopped short of clean with no blocker left, as heldOpen says, so the pull request stays a draft that names each finding: the verdict keeps what is left open, so the hold is never read as one only for proof; a run whose loop came out clean keeps its verdict.
+ * Holds a card run's verdict for what its review left open when the loop stopped short of clean with no blocker left, or when its fixer left a blocker or a major, as heldOpen says, so the pull request stays a draft that names each finding: the verdict keeps what is left open, so the hold is never read as one only for proof; a run whose loop came out clean keeps its verdict.
  * @param vetting The verifier's verdict, or the one with the vet stage off.
  * @param state The reviewed state.
  * @returns The verdict.
@@ -177,7 +179,8 @@ export function stoppedHeld(
   vetting: z.infer<typeof Vetting>,
   state: z.infer<typeof Reviewed>,
 ): z.infer<typeof Vetting> {
-  return state.stopped === undefined ? vetting : heldOpen(vetting, state, state.stopped);
+  if (state.stopped === undefined && leftOf(state.rounds).length === 0) return vetting;
+  return heldOpen(vetting, state, state.stopped);
 }
 
 /**
@@ -279,7 +282,7 @@ const leftRisks: Record<z.infer<typeof Vetting>['risk'], z.infer<typeof Vetting>
 };
 
 /**
- * Holds a verdict on a change pushed with findings the review still upholds and would send to the fixer, never a minor one left for later, or with a review loop that stopped short of clean: each such finding, with its path, or the stop, is left open, listed as untested and kept apart, so the pull request stays a draft that names them whatever a second look says, at a risk of at least medium; a review that left nothing open says so with an empty list, so a hold it once left can lift; checks only a person can run hold it too, as personHeld says.
+ * Holds a verdict on a change pushed with findings the review still upholds and would send to the fixer, or the blockers and majors a fixer left, never a minor one left for later, or with a review loop that stopped short of clean: each such finding, with its path, or the stop, is left open, listed as untested and kept apart, so the pull request stays a draft that names them whatever a second look says, at a risk of at least medium; a review that left nothing open says so with an empty list, so a hold it once left can lift; checks only a person can run hold it too, as personHeld says.
  * @param vetting The verifier's verdict, or the one with the vet stage off.
  * @param state The reviewed state, whose last round holds the findings.
  * @param stopped Why the review loop stopped short of clean, if it did.
@@ -290,7 +293,12 @@ export function heldOpen(
   state: z.infer<typeof Reviewed>,
   stopped: string | undefined,
 ): z.infer<typeof Vetting> {
-  const upheld = settled(state.rounds, state.rounds.length - 1).fix;
+  const sent = settled(state.rounds, state.rounds.length - 1).fix;
+  const keys = new Set(sent.map(findingKey));
+  const upheld = [
+    ...sent,
+    ...leftOf(state.rounds).filter((finding) => !keys.has(findingKey(finding))),
+  ];
   const placed = upheld.map((finding) => ({
     what: cutAtWord(`${finding.summary.replace(/[.!?]+$/, '')} (${finding.path})`, 300),
     why: 'My review still upholds this finding.',

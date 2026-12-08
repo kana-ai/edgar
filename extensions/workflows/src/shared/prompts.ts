@@ -19,6 +19,7 @@ import {
   rerunnable,
   reviewedTree,
   settled,
+  budgetOf,
   type Finding,
   type RoundFacts,
 } from '../verdicts/review';
@@ -1336,15 +1337,28 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
   return [
     'Fix each review finding listed below in the checkout, most severe first. These are the only findings sent to you: any other the review raised is left for later, so do not fix it. Change only what the findings need; when a blocker or a major needs a file outside the plan, such as code the change calls or depends on, change it too, and Edgar adds it to the plan. A minor or a suggestion is fixed only in the files the change already touches: when one cannot be fixed there, leave it and say so in "changed". Refuse only when a blocker or a major cannot be fixed.',
     planned(state),
+    budgetText(state),
     whole(findings.join('\n'), 'the reviewer'),
     ...earlierChanges(state.rounds),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     dependencyVersions,
     voice,
-    'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
+    'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}], "left": [{"id": string, "cause": "budget" | "design", "reason": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, and each finding you left in "left", or leave "left" out; or {"refusal": string} with the reason when a blocker or a major cannot or should not be fixed for any other cause; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
     card(state),
   ].join('\n\n');
+}
+
+/**
+ * Tells the fixer what the change may still grow by before the loop stops for growth, and when it may leave a finding instead of refusing.
+ * @param state The reviewed state.
+ * @returns The paragraph.
+ */
+function budgetText(state: z.infer<typeof Reviewed>): string {
+  const { growthRatio, extraFiles } = state.project.knobs;
+  const limits = { maxGrowthRatio: growthRatio, maxExtraFiles: extraFiles };
+  const budget = budgetOf(state.rounds, limits, state.plan.paths);
+  return `Budget: the whole change may still grow by ${budget.lines} diff lines and ${budget.files} files beyond the plan, not counting tests, before the review loop stops for growth. Make the smallest fix that removes each finding. When a finding does not fit that budget, or needs a change to the approved design, leave it: name it in "left" with cause "budget" or "design" and why in one sentence, and fix the rest. Leaving a finding for any other cause, such as it being hard or risky, is a refusal. A blocker or a major you leave keeps the pull request a draft that names it.`;
 }
 
 /**

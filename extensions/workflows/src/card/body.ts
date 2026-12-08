@@ -6,6 +6,7 @@ import type { Plan } from './plan';
 import {
   findingKey,
   laterOf,
+  leftOf,
   outsideFindings,
   settled,
   type DropKind,
@@ -371,8 +372,10 @@ function fixedOf(rounds: readonly RoundFacts[]): Finding[] {
   const fixed = new Map<string, Finding>();
   rounds.slice(0, -1).forEach((_round, index) => {
     const again = new Set((rounds[index + 1]?.upheld ?? []).map(findingKey));
+    const left = new Set(rounds[index]?.left ?? []);
     for (const finding of settled(rounds, index).fix)
-      if (!again.has(findingKey(finding))) fixed.set(findingKey(finding), finding);
+      if (!again.has(findingKey(finding)) && !left.has(finding.id))
+        fixed.set(findingKey(finding), finding);
   });
   const open = rounds.at(-1)?.upheld ?? [];
   for (const finding of open) fixed.delete(findingKey(finding));
@@ -398,7 +401,9 @@ function overlaps(one: Finding, other: Finding): boolean {
 function reviewFacts(input: Pick<BodyInput, 'rounds' | 'outsideDefects'>): ReviewFacts {
   const { rounds } = input;
   const fixed = fixedOf(rounds);
-  const open = settled(rounds, rounds.length - 1).fix;
+  const sent = settled(rounds, rounds.length - 1).fix;
+  const keys = new Set(sent.map(findingKey));
+  const open = [...sent, ...leftOf(rounds).filter((finding) => !keys.has(findingKey(finding)))];
   const answered = new Set([...fixed, ...open].map(findingKey));
   return {
     fixed,

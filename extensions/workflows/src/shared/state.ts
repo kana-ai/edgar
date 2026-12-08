@@ -511,6 +511,7 @@ export const RoundFacts = z.strictObject({
   risk: BouncerRisk.exactOptional(),
   changed: prose(roundChangedLimit).exactOptional(),
   fixes: z.array(FixLine).exactOptional(),
+  left: z.array(z.string().min(1).max(100)).max(100).exactOptional(),
   hunks: z.array(ChangedLines).max(changedFilesLimit).exactOptional(),
   personChecks: z.array(Finding).exactOptional(),
   fixedPaths: FixedPaths.exactOptional(),
