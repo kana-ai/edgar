@@ -89,21 +89,71 @@ function expand(word: string): readonly string[] {
 }
 
 /**
- * Reads a command substitution, `$( )` or backticks, and keeps the commands it runs.
- * @param cursor The cursor at the `$` or the backtick.
+ * Reads a command substitution, `$( )` or backticks, or a process substitution, `<( )` or `>( )`, and keeps the commands it runs.
+ * @param cursor The cursor at the `$`, the backtick, or the `<` or `>`.
  * @param nested Where the inner commands go.
  * @returns The substitution's source text.
  */
 function readSubstitution(cursor: Cursor, nested: ShellCommand[]): Lexed<string> {
   const start = cursor.at;
   const backtick = cursor.text[start] === '`';
-  if (!backtick && cursor.text[start + 2] === '(') return refuse(cursor, 'arithmetic expansion');
+  if (!backtick && cursor.text.startsWith('$((', start)) return readArithmetic(cursor, nested);
   cursor.at += backtick ? 1 : 2;
   const inner = lexCommands(cursor, backtick ? '`' : ')');
   if (!inner.ok) return inner;
   cursor.at += 1;
   nested.push(...inner.value);
   return ok(cursor.text.slice(start, cursor.at));
+}
+
+/**
+ * Reads an arithmetic expansion, `$(( ))`, as text; the substitutions inside it still run, so their commands are kept.
+ * @param cursor The cursor at the `$`.
+ * @param nested Where the commands of substitutions go.
+ * @returns The expansion's source text.
+ */
+function readArithmetic(cursor: Cursor, nested: ShellCommand[]): Lexed<string> {
+  const start = cursor.at;
+  let depth = 0;
+  cursor.at += 3;
+  for (;;) {
+    const char = cursor.text[cursor.at];
+    if (char === undefined || depth < 0)
+      return refuse({ at: start }, 'an arithmetic expansion is not closed');
+    if (depth === 0 && cursor.text.startsWith('))', cursor.at)) {
+      cursor.at += 2;
+      return ok(cursor.text.slice(start, cursor.at));
+    }
+    if ((char === '$' && cursor.text[cursor.at + 1] === '(') || char === '`') {
+      const inner = readSubstitution(cursor, nested);
+      if (!inner.ok) return inner;
+      continue;
+    }
+    if (char === '(') depth += 1;
+    if (char === ')') depth -= 1;
+    cursor.at += 1;
+  }
+}
+
+/**
+ * Reads a subshell, `( )`, or a group, `{ ...; }`, at the start of a command, and keeps the commands it runs.
+ * shortcut: inside a group every `}` ends a word, so `${name}` there is refused; read parameter expansions if a project's lines need them.
+ * @param cursor The cursor at the start of a command.
+ * @param commands Where the inner commands go.
+ * @returns True when one was read, false when none starts here.
+ */
+function readGroup(cursor: Cursor, commands: ShellCommand[]): Lexed<boolean> {
+  const char = cursor.text[cursor.at];
+  const after = cursor.text[cursor.at + 1] ?? '';
+  const brace = char === '{' && (blanks.has(after) || after === '\n');
+  if (char !== '(' && !brace) return ok(false);
+  cursor.at += 1;
+  const inner = lexCommands(cursor, brace ? '}' : ')');
+  if (!inner.ok) return inner;
+  if (inner.value.length === 0) return refuse(cursor, 'a subshell or group runs nothing');
+  cursor.at += 1;
+  commands.push(...inner.value);
+  return ok(true);
 }
 
 /**
@@ -162,11 +212,11 @@ function readPiece(cursor: Cursor, nested: ShellCommand[]): Lexed<string> {
   const next = cursor.text[cursor.at + 1];
   if (char === "'") return readSingle(cursor);
   if (char === '"') return readDouble(cursor, nested);
-  if ((char === '$' && next === '(') || char === '`') return readSubstitution(cursor, nested);
-  if (char === '(' || char === ')') return refuse(cursor, 'a subshell or group');
+  if ((char === '$' || char === '<' || char === '>') && next === '(')
+    return readSubstitution(cursor, nested);
+  if (char === '`') return readSubstitution(cursor, nested);
+  if (char === '(' || char === ')') return refuse(cursor, 'a subshell or group inside a word');
   if (char === '<' && next === '<') return refuse(cursor, 'a here-document');
-  if ((char === '<' || char === '>') && next === '(')
-    return refuse(cursor, 'a process substitution');
   if (char === '\\') {
     if (next === undefined) return refuse(cursor, 'the line ends with a backslash');
     cursor.at += 2;
@@ -192,7 +242,7 @@ function readWord(
   for (;;) {
     const char = cursor.text[cursor.at];
     if (char === undefined || blanks.has(char) || char === closer) return ok(word);
-    if (char === '<' || char === '>') return ok(word);
+    if ((char === '<' || char === '>') && cursor.text[cursor.at + 1] !== '(') return ok(word);
     if (operatorAt(cursor) !== undefined) return ok(word);
     const piece = readPiece(cursor, nested);
     if (!piece.ok) return piece;
@@ -278,7 +328,7 @@ function readRedirect(
   if (/^\d*<<</.test(rest)) return refuse(cursor, 'a here-string');
   const heredoc = /^\d*<<-?/.exec(rest);
   if (heredoc !== null) return readHeredoc(cursor, heredoc[0], closer, nested);
-  if (/^[<>]\(/.test(rest)) return refuse(cursor, 'a process substitution');
+  if (/^[<>]\(/.test(rest)) return ok(undefined);
   const match = redirection.exec(rest);
   if (match?.[1] === undefined) return ok(undefined);
   cursor.at += match[0].length;
@@ -289,52 +339,103 @@ function readRedirect(
   return ok({ operator: match[1], target: target.value });
 }
 
+/** What `lexCommands` holds of the command it is reading. */
+interface Pending {
+  words: string[];
+  redirects: Redirect[];
+  grouped: boolean;
+  dangling: string | undefined;
+}
+
+/**
+ * Ends the command being read at an operator: it joins the list, and what follows starts a new one.
+ * @param cursor The cursor at the operator.
+ * @param operator The operator.
+ * @param pending The command being read, reset here.
+ * @param commands The list.
+ * @returns Nothing, or why the operator cannot stand there.
+ */
+function endCommand(
+  cursor: Cursor,
+  operator: string,
+  pending: Pending,
+  commands: ShellCommand[],
+): Lexed<undefined> {
+  const empty = pending.words.length === 0 && pending.redirects.length === 0;
+  if (empty && !pending.grouped && operator !== '\n')
+    return refuse(cursor, `nothing comes before ${operator}`);
+  if (!empty) commands.push({ words: pending.words, redirects: pending.redirects });
+  pending.words = [];
+  pending.redirects = [];
+  pending.grouped = false;
+  pending.dangling = ['&&', '||', '|'].includes(operator) ? operator : undefined;
+  cursor.at += operator.length;
+  return operator === '\n' ? skipBodies(cursor) : ok(undefined);
+}
+
+/**
+ * Ends the list at the end of the line or at the closer; a group's `}` must follow an operator or a newline.
+ * @param cursor The cursor at the end or the closer.
+ * @param closer The character that ends the enclosing substitution or group, if any.
+ * @param pending The command being read.
+ * @param commands The list.
+ * @returns Every command, or why the list cannot end here.
+ */
+function endList(
+  cursor: Cursor,
+  closer: string | undefined,
+  pending: Pending,
+  commands: ShellCommand[],
+): Lexed<ShellCommand[]> {
+  const char = cursor.text[cursor.at];
+  if (char === undefined && closer !== undefined) return refuse(cursor, `${closer} is not closed`);
+  if (cursor.heredocs.length > 0) return refuse(cursor, 'a here-document has no body');
+  const open = pending.words.length > 0 || pending.redirects.length > 0;
+  if (open && closer === '}') return refuse(cursor, 'a } that does not follow ; or a newline');
+  if (open) commands.push({ words: pending.words, redirects: pending.redirects });
+  else if (pending.dangling !== undefined && !pending.grouped)
+    return refuse(cursor, `nothing follows ${pending.dangling}`);
+  return ok(commands);
+}
+
 /**
  * Lexes a list of commands joined by operators, up to the end or the closer.
  * @param cursor The cursor.
- * @param closer The character that ends the enclosing substitution, if any.
- * @returns Every command, substitutions first, in reading order.
+ * @param closer The character that ends the enclosing substitution or group, if any.
+ * @returns Every command, substitutions and groups first, in reading order.
  */
 function lexCommands(cursor: Cursor, closer: string | undefined): Lexed<ShellCommand[]> {
   const commands: ShellCommand[] = [];
-  let words: string[] = [];
-  let redirects: Redirect[] = [];
-  let dangling: string | undefined;
+  const pending: Pending = { words: [], redirects: [], grouped: false, dangling: undefined };
   for (;;) {
     skipBlanks(cursor);
     const char = cursor.text[cursor.at];
-    if (char === undefined && closer !== undefined)
-      return refuse(cursor, `${closer} is not closed`);
-    if (char === undefined || char === closer) {
-      if (cursor.heredocs.length > 0) return refuse(cursor, 'a here-document has no body');
-      if (words.length > 0 || redirects.length > 0) commands.push({ words, redirects });
-      else if (dangling !== undefined) return refuse(cursor, `nothing follows ${dangling}`);
-      return ok(commands);
-    }
+    if (char === undefined || char === closer) return endList(cursor, closer, pending, commands);
     const redirect = readRedirect(cursor, closer, commands);
     if (!redirect.ok) return redirect;
     if (redirect.value !== undefined) {
-      redirects.push(redirect.value);
-      dangling = undefined;
+      pending.redirects.push(redirect.value);
+      pending.dangling = undefined;
       continue;
     }
     const operator = operatorAt(cursor);
-    if (operator === undefined) {
-      const word = readWord(cursor, closer, commands);
-      if (!word.ok) return word;
-      words.push(...expand(word.value));
-      dangling = undefined;
+    if (operator !== undefined) {
+      const ended = endCommand(cursor, operator, pending, commands);
+      if (!ended.ok) return ended;
       continue;
     }
-    const empty = words.length === 0 && redirects.length === 0;
-    if (empty && operator !== '\n') return refuse(cursor, `nothing comes before ${operator}`);
-    if (!empty) commands.push({ words, redirects });
-    words = [];
-    redirects = [];
-    dangling = operator === '&&' || operator === '||' || operator === '|' ? operator : undefined;
-    cursor.at += operator.length;
-    const bodies = operator === '\n' ? skipBodies(cursor) : ok(undefined);
-    if (!bodies.ok) return bodies;
+    const fresh = pending.words.length === 0 && pending.redirects.length === 0;
+    if (pending.grouped) return refuse(cursor, 'a word follows a subshell or group');
+    const group = fresh ? readGroup(cursor, commands) : ok(false);
+    if (!group.ok) return group;
+    pending.dangling = undefined;
+    if (group.value) {
+      pending.grouped = true;
+      continue;
+    }
+    const word = readWord(cursor, closer, commands);
+    if (!word.ok) return word;
+    pending.words.push(...expand(word.value));
   }
 }
 

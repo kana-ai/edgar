@@ -277,6 +277,17 @@ describe('the guard', () => {
     expect(reasons.get('c-rule')).toBe(answer.reason);
   });
 
+  test('a denied command inside a subshell is denied', async () => {
+    const options = guardWith(person);
+    const answer = await askGuard(
+      options.socket,
+      { callId: 'c-sub', tool: 'shell', input: { command: '(git status && git reset --hard)' } },
+      1_000,
+    );
+    expect(answer).toMatchObject({ decision: 'deny', clearedBy: 'policy' });
+    expect(answer.reason).toContain('git reset');
+  });
+
   test('names the call no rule allows', async () => {
     const options = guardWith(person);
     const answer = await judge(options, {
