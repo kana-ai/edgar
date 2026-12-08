@@ -226,9 +226,25 @@ describe('runs a second look may cite', () => {
     expect(kept(attempted, 'verify:unit')).toEqual([]);
   });
 
-  test('lift the check with a passed check it names by its command', () => {
+  test('never lift a check that needs an environment with the command its evidence says failed without it', () => {
     const named = { ...attempted, evidence: 'Needs ./run-tests against a real server.' };
+    expect(kept(named, 'verify:unit')).toEqual([]);
+    expect(kept({ ...attempted, why: 'Run ./run-tests on a real server.' }, 'verify:unit')).toEqual(
+      [],
+    );
+  });
+
+  test('lift a check that needs an environment with a passed check its summary names by its command', () => {
+    const named = { ...attempted, summary: 'No ./run-tests run against a real database server.' };
     expect(kept(named, 'verify:unit')).toEqual([{ finding: 'f1', run: 'verify:unit' }]);
+  });
+
+  test('never lift with a short command found only inside an ordinary word', () => {
+    const short = { checks: [{ name: 'unit', run: 'test' }] };
+    const named = { ...attempted, summary: 'No live run of the latest database server.' };
+    expect(kept(named, 'verify:unit', short)).toEqual([]);
+    const whole = { ...attempted, summary: 'No live test against a real database server.' };
+    expect(kept(whole, 'verify:unit', short)).toEqual([{ finding: 'f1', run: 'verify:unit' }]);
   });
 
   test("lift the check with a passed check whose command covers the check's path", () => {

@@ -2487,6 +2487,12 @@ describe('a check only a person can run', () => {
     evidence: 'Needs `bun test` against a real server, which the session has none of.',
   };
 
+  /** The check only a person can run, its summary naming the command of Edgar's unit check. */
+  const namedRun = {
+    ...liveRun,
+    summary: 'No live `bun test` run against a real database server.',
+  };
+
   /**
    * A second look that ships, citing a recorded run for f1.
    * @param run The run it cites.
@@ -2504,7 +2510,7 @@ describe('a check only a person can run', () => {
 
   test("a verifier that cites a check of Edgar's that passed on the same tree and that the check names lifts the check, and the pull request is marked ready", async () => {
     const state = world();
-    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    state.replies.review = JSON.stringify({ findings: [namedRun] });
     state.replies.bounce = JSON.stringify({ upheld: [ran], dropped: [], ...rated });
     state.replies.vet = lifting('verify:unit');
     const driven = await drive(flow(state), state, team);
@@ -2519,7 +2525,7 @@ describe('a check only a person can run', () => {
   test("a run whose loop stopped short of clean ships the tree its last round read, so a verifier citing a check of Edgar's that passed there lifts the check, and the draft stays held for what review left open", async () => {
     const state = world();
     const minor = { ...defect, severity: 'minor' };
-    state.replies.review = JSON.stringify({ findings: [liveRun, minor] });
+    state.replies.review = JSON.stringify({ findings: [namedRun, minor] });
     const bounce = JSON.stringify({ upheld: [ran, twice], dropped: [], ...rated });
     state.replies.bounce = bounce;
     state.effects.fix = [fixTo('tree-1', bounce), fixTo('tree-1', bounce), fixTo('tree-1', bounce)];

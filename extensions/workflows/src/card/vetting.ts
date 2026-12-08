@@ -79,7 +79,7 @@ export function vouched<T extends z.infer<typeof Vetting>>(vetting: T, runs: Rec
 }
 
 /**
- * Tells whether a lift's run covers the check it lifts: the run is a check of Edgar's own that passed, every check only a person can run under that id names its command in its text or evidence or has its path in that command, and none needs a person's access, which no run in the session has.
+ * Tells whether a lift's run covers the check it lifts: the run is a check of Edgar's own that passed, and every check only a person can run under that id has its path in that command or names the command as a whole token in its text; a check that needs an environment names it only in its summary, since its why and evidence name the command that failed for want of that environment, and none needs a person's access, which no run in the session has.
  * @param lift The lift.
  * @param runs The runs recorded on the tree judged.
  * @returns Whether the lift is kept.
@@ -91,12 +91,26 @@ function covers(
   const command = runs.commands.get(lift.run);
   const checks = runs.checks.filter((check) => check.id === lift.finding);
   if (command === undefined || checks.length === 0) return false;
-  return checks.every(
-    (check) =>
-      check.personNeeds !== 'access' &&
-      ([check.summary, check.why, check.evidence].some((text) => text?.includes(command)) ||
-        command.includes(check.path)),
-  );
+  return checks.every((check) => {
+    if (check.personNeeds === 'access') return false;
+    const texts =
+      check.personNeeds === 'environment'
+        ? [check.summary]
+        : [check.summary, check.why, check.evidence];
+    return command.includes(check.path) || texts.some((text) => names(text, command));
+  });
+}
+
+/**
+ * Tells whether a text names a command as a whole token, so a short command never matches inside an ordinary word.
+ * @param text The text, if any.
+ * @param command The command.
+ * @returns Whether the text names it.
+ */
+function names(text: string | undefined, command: string): boolean {
+  if (text === undefined || command.trim() === '') return false;
+  const pattern = command.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\w-])${pattern}(?![\\w-])`).test(text);
 }
 
 /**

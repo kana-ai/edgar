@@ -900,7 +900,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     ],
   });
 
-  /** A bouncer that upholds both, f1 as a check only a person can run that names the unit check's command. */
+  /** A bouncer that upholds both, f1 as a check only a person can run whose evidence names the unit check's command as the one that failed without the server. */
   const liveUpheld = JSON.stringify({
     upheld: [
       {
@@ -925,9 +925,14 @@ describe("a revision passes the first change's gates, then hands its push to the
     lifted: [{ finding: 'f1', run: 'verify:unit' }],
   });
 
-  test('a verifier lifting a check only a person can run with a passed check on the tree the last round read pushes with the check lifted', async () => {
+  /**
+   * Readies a revision whose reviewer and bouncer hold f1 for a person, whose fix leaves the review clean, and whose verifier lifts f1 with the unit check.
+   * @param review The reviewer's first reply.
+   * @returns The state.
+   */
+  async function liftedRevision(review: string) {
     const state = await revisable();
-    state.replies.review = liveAndMajor;
+    state.replies.review = review;
     state.replies.bounce = liveUpheld;
     state.effects.fix = [
       (next) => {
@@ -941,6 +946,21 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     ];
     state.replies.vet = liftedByUnit;
+    return state;
+  }
+
+  test('a verifier lifting a check that needs an environment with the passed check its evidence names as the one that failed keeps the check held', async () => {
+    const state = await liftedRevision(liveAndMajor);
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed[0]?.pushed).toMatchObject({
+      vetting: { verdict: 'hold', lifted: [], personChecks: ['No live run (src/store.ts)'] },
+    });
+  });
+
+  test('a verifier lifting a check only a person can run with a passed check its summary names, on the tree the last round read, pushes with the check lifted', async () => {
+    const named = liveAndMajor.replace('No live run.', 'No live `bun test` run.');
+    const state = await liftedRevision(named);
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
     expect(state.handed[0]?.pushed).toMatchObject({ vetting: { verdict: 'ship' } });

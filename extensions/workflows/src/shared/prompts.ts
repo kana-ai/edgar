@@ -1583,7 +1583,7 @@ function liftLines(
       untrusted(passed.map(([id, text]) => `- ${id}: ${text}`).join('\n')),
       'the passed checks',
     ),
-    'A check stays held unless one of these passed checks already did what it asks on this tree: the person check\'s summary, why or evidence names that check or its command, or that check\'s command contains the path the person check is about. Then lift it: add {"finding": its id, "run": the passed check\'s id} to "lifted", in your reply\'s JSON object as "lifted"?: [{"finding": string, "run": string}]. Never lift a check that needs a person\'s access, never lift one by a bouncer\'s attempt or any run not listed here, and never lift one no listed check covers; Edgar keeps a lift only when it cites one of these passed checks that way.',
+    'A check stays held unless one of these passed checks already did what it asks on this tree: that check\'s command contains the path the person check is about, or the person check\'s summary names that command as a whole word, never its why or evidence, which name the command that failed for want of the environment it needs. Then lift it: add {"finding": its id, "run": the passed check\'s id} to "lifted", in your reply\'s JSON object as "lifted"?: [{"finding": string, "run": string}]. Never lift a check that needs a person\'s access, never lift one by a bouncer\'s attempt or any run not listed here, and never lift one no listed check covers; Edgar keeps a lift only when it cites one of these passed checks that way.',
   ];
 }
 
