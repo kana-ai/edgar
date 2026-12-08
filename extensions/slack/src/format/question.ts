@@ -91,18 +91,14 @@ function tagged(person: NoticePerson, mention: string | undefined): string {
  * Writes what became of a question, said in its thread in the words earlier versions used.
  * @param update What became of it.
  * @param mention The Slack user id of whoever answered before, for a question asked again, when Slack knows them.
- * @returns The reply text, or undefined for a question asked again of nobody.
+ * @returns The reply text.
  */
-export function updateText(
-  update: QuestionUpdate,
-  mention: string | undefined,
-): string | undefined {
+export function updateText(update: QuestionUpdate, mention: string | undefined): string {
   switch (update.kind) {
     case 'asked_again': {
       const who = update.by === undefined ? mention && `<@${mention}>` : tagged(update.by, mention);
-      return who === undefined
-        ? undefined
-        : `Requires a human again (${who}): ${decided(update.brief, update.question)}`;
+      const named = who === undefined ? '' : ` (${who})`;
+      return `Requires a human again${named}: ${decided(update.brief, update.question)}`;
     }
     case 'answered':
       return update.answer === undefined

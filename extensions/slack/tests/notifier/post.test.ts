@@ -363,35 +363,18 @@ describe('post', () => {
       expect(warned).toEqual([[unnamed, { email: 'ada@example.com', kind: 'ask' }]]);
     });
 
-    test('asked first mentions each person by the account they linked, or else by the account their address finds', async () => {
+    test('asked first tags nobody and looks nobody up, as in the first version', async () => {
       const people = [
         { name: 'Ada', email: 'ada@example.com', chatUser: 'U0ADA00009' },
         { name: 'Grace', email: 'grace@example.com' },
       ];
-      const { sent } = await post({ ...findings, people }, [
-        await fixture('lookup'),
-        await fixture('posted'),
-      ]);
+      const { sent, warned } = await post({ ...findings, people }, [await fixture('posted')]);
       expect(sent.map((request) => request.url)).toEqual([
-        'https://slack.com/api/users.lookupByEmail?email=grace%40example.com',
         'https://slack.com/api/chat.postMessage',
       ]);
-      const { text } = z.object({ text: z.string() }).parse(sent[1]?.body);
-      expect(text).toContain('\nRequires a human (<@U0ADA00009>, <@U0ADA00001>): ');
-    });
-
-    test('asked first logs one warning for each person shown by name only', async () => {
-      const people = [
-        { name: 'Ada', email: 'ada@example.com', chatUser: 'U0ADA00009' },
-        { name: 'Grace', email: 'grace@example.com' },
-      ];
-      const { sent, warned } = await post({ ...findings, people }, [
-        await fixture('nobody'),
-        await fixture('posted'),
-      ]);
-      const { text } = z.object({ text: z.string() }).parse(sent[1]?.body);
-      expect(text).toContain('\nRequires a human (<@U0ADA00009>, *Grace*): ');
-      expect(warned).toEqual([[unnamed, { email: 'grace@example.com', kind: 'ask' }]]);
+      const { text } = z.object({ text: z.string() }).parse(sent[0]?.body);
+      expect(text).toContain('\nRequires a human: ');
+      expect(warned).toEqual([]);
     });
 
     test('asked first is the full card in the thread, with its buttons', async () => {
@@ -447,23 +430,18 @@ describe('post', () => {
     expect(warned).toEqual([[unnamed, { email: by.email ?? null, kind: 'question_update' }]]);
   });
 
-  test.each([['nobody answered before', undefined, []]])(
-    'posts nothing when asking again and %s, as a typed nothing to post',
-    async (_case, by, fixtures) => {
-      const update: Notice = {
-        kind: 'question_update',
-        thread,
-        update: { kind: 'asked_again', question: 'Still?', by },
-      };
-      const answers = await Promise.all(fixtures.map((name) => fixture(name)));
-      const { result, sent } = await post(update, answers);
-      expect(result).toMatchObject({
-        ok: false,
-        error: { code: 'error_slack_nobody_to_ask', progress: 'not_sent', retry: 'permanent' },
-      });
-      expect(sent.filter((request) => request.url.endsWith('chat.postMessage'))).toHaveLength(0);
-    },
-  );
+  test('asks again naming nobody when nobody answered before', async () => {
+    const update: Notice = {
+      kind: 'question_update',
+      thread,
+      update: { kind: 'asked_again', question: 'Still?', by: undefined },
+    };
+    const { result, sent } = await post(update, [await fixture('posted')]);
+    expect(result.ok).toBe(true);
+    expect(sent).toMatchObject([
+      { body: { text: 'Requires a human again: Still?', thread_ts: '1795701157.992089' } },
+    ]);
+  });
 
   test.each([
     'C0QUESTION1',
@@ -482,25 +460,6 @@ describe('post', () => {
       error: { code: 'error_slack_thread_invalid', progress: 'not_sent' },
     });
     expect(sent).toHaveLength(0);
-  });
-
-  test('looks up at most twenty of the people an ask names', async () => {
-    const people = Array.from({ length: 25 }, (_unused, index) => ({
-      name: `Person ${index}`,
-      email: `person${index}@example.com`,
-    }));
-    const notice: Notice = {
-      kind: 'ask',
-      card: { id: 'ENG-1', url: undefined, title: 'Fix it', source: undefined },
-      question: 'Which way?',
-      ask: { kind: 'approval', approvalId: 'deploy-7', version: 3 },
-      people,
-      thread,
-    };
-    const lookups = await Promise.all(Array.from({ length: 20 }, () => fixture('lookup')));
-    const { result, sent } = await post(notice, [...lookups, await fixture('posted')]);
-    expect(result).toEqual({ ok: true, value: { thread } });
-    expect(sent).toHaveLength(21);
   });
 
   test('refuses a notice for a channel the mount does not name', async () => {
@@ -713,7 +672,7 @@ describe('a question and a ready pull request read as the first version wrote th
     const said = JSON.stringify([question.sent[0]?.body, pulls.sent[0]?.body]);
     for (const phrase of removed) expect(said).not.toContain(phrase);
     expect(textOf(question.sent[0]?.body)).toBe(
-      'ENG-7 - Fix it\nRequires a human (<@U0ADA00009>): My change failed twice. Should I try once more, or stop?',
+      'ENG-7 - Fix it\nRequires a human: My change failed twice. Should I try once more, or stop?',
     );
     expect(textOf(pulls.sent[0]?.body)).toBe(`Bug-fix: Stop the crash\n• <${url}|PR web/pull/7>`);
   });

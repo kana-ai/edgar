@@ -1,10 +1,4 @@
-import {
-  answerWhere,
-  type ChangeKind,
-  type NoticeCard,
-  type NoticePerson,
-  type NoticePull,
-} from '@edgar/core';
+import { type ChangeKind, type NoticeCard, type NoticePerson, type NoticePull } from '@edgar/core';
 import type { QueuedNotice } from '@edgar/engine';
 import { z } from 'zod';
 import type { Plan } from '../card/plan';
@@ -14,27 +8,6 @@ import { advisoryText, failsOnBaseText } from '../verdicts/verify';
 
 /** Every notice but the ready notice, which only an announcement carries. */
 type OtherNotice = Exclude<QueuedNotice, { readonly kind: 'pulls_ready' }>;
-
-/**
- * Adds sentences to a question, just before where to answer.
- * @param prompt The question.
- * @param said The sentences.
- * @returns The question with the sentences.
- */
-function added(prompt: string, said: string): string {
-  const at = prompt.lastIndexOf(answerWhere);
-  return at === -1 ? `${prompt} ${said}` : `${prompt.slice(0, at)}${said} ${prompt.slice(at)}`;
-}
-
-/**
- * Adds Edgar's recommended answer to a question, just before where to answer.
- * @param prompt The question.
- * @param label The recommended answer's label.
- * @returns The question with the recommendation.
- */
-export function recommended(prompt: string, label: string): string {
-  return added(prompt, `I recommend: ${label}.`);
-}
 
 /** A question a person is asked: the full text the card and the web app show, and the one sentence a chat channel shows instead. */
 export interface Asking {
@@ -791,7 +764,7 @@ export function holdQuestion(riskReason: string): Asking {
   const opening = 'Before opening a pull request, I found a risk a person should judge';
   const risk = briefOf(choice, `${opening}: ${riskReason}`, opening);
   return {
-    prompt: `${opening}. ${sentence(clip(riskReason, 160))} ${choice} ${answerWhere}`,
+    prompt: `${opening}. ${sentence(clip(riskReason, 160))} ${choice}`,
     brief: risk,
   };
 }
@@ -824,7 +797,7 @@ export function withEvidence(asking: Asking, evidence: readonly EvidenceEntry[] 
       ? []
       : [`The evidence from ${clip(missing.join(', '), 200)} could not be collected.`]),
   ];
-  return said.length === 0 ? asking : { ...asking, prompt: added(asking.prompt, said.join(' ')) };
+  return said.length === 0 ? asking : { ...asking, prompt: `${asking.prompt} ${said.join(' ')}` };
 }
 
 /**
@@ -835,7 +808,7 @@ export function withEvidence(asking: Asking, evidence: readonly EvidenceEntry[] 
 export function approveQuestion(stage: string): Asking {
   const opening = `This project asks a person to approve before I start the ${stage} stage.`;
   const choice = 'Should I go on, or stop?';
-  return { prompt: `${opening} ${choice} ${answerWhere}`, brief: briefOf(choice, opening) };
+  return { prompt: `${opening} ${choice}`, brief: briefOf(choice, opening) };
 }
 
 /** Triage's reason on a run whose project turns triage off: every card is worked. */
@@ -849,7 +822,7 @@ export const triageOffReason =
  */
 export function approvalQuestion(ran: string): Asking {
   return {
-    prompt: `My change is ready and the review is done. ${ran} This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`,
+    prompt: `My change is ready and the review is done. ${ran} This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop?`,
     brief: briefOf(
       'Should I open the pull request, or stop?',
       'My change is ready, and this project asks a person to approve before I open a pull request',
@@ -1211,7 +1184,7 @@ const closeChoice = 'Should I close it in the scanner, work on it, or stop?';
 export function closeQuestion(reason: string, note: string): Asking {
   const keeps = `If you close it, the scanner keeps this note, or your own words when you add some: "${plain(note)}"`;
   return {
-    prompt: `${sentence(plain(reason))} ${keeps} ${closeChoice} ${answerWhere}`,
+    prompt: `${sentence(plain(reason))} ${keeps} ${closeChoice}`,
     brief: briefOf(closeChoice, note, 'I think this finding needs no code change'),
   };
 }
@@ -1314,7 +1287,7 @@ export function ciFailingQuestion(check: string, fixes: number, refusal?: string
   const opening =
     refusal === undefined ? `${failed}.` : `${failed}. ${sentence(clip(refusal, 120))}`;
   return {
-    prompt: `${opening} ${onceMoreChoice} ${answerWhere}`,
+    prompt: `${opening} ${onceMoreChoice}`,
     brief: briefOf(onceMoreChoice, failed, 'CI still fails on my pull request'),
   };
 }
@@ -1337,7 +1310,7 @@ export function ciStoppedAskedText(link: string): string {
  */
 export function catchUpQuestion(link: string, branch: string, reason: string): Asking {
   return {
-    prompt: `My pull request ${link} conflicts with ${branch}, and I could not merge ${branch} into it twice. ${sentence(clip(reason, 200))} ${onceMoreChoice} ${answerWhere}`,
+    prompt: `My pull request ${link} conflicts with ${branch}, and I could not merge ${branch} into it twice. ${sentence(clip(reason, 200))} ${onceMoreChoice}`,
     brief: briefOf(
       onceMoreChoice,
       `My pull request conflicts with ${branch}, and I could not merge ${branch} into it twice`,

@@ -404,16 +404,12 @@ describe('withEvidence', () => {
     );
   });
 
-  test('says what there is to see before where to answer, and leaves the brief alone', () => {
+  test('says what there is to see after the question, and leaves the brief alone', () => {
     const asked = withEvidence(asking, [
       shown,
       { ...shown, mount: 'more', files: ['b.png', 'c.png'] },
     ]);
-    const [question, where] = asked.prompt.split(
-      "The run's page has 3 files that show the change. ",
-    );
-    expect(`${question}${where}`).toBe(asking.prompt);
-    expect(where).not.toBe('');
+    expect(asked.prompt).toBe(`${asking.prompt} The run's page has 3 files that show the change.`);
     expect(asked.brief).toBe(asking.brief);
   });
 
@@ -425,7 +421,7 @@ describe('withEvidence', () => {
     const [first, second] = many;
     if (first === undefined || second === undefined) throw new Error('the list is empty');
     expect(withEvidence(asking, [first, second]).prompt).toContain(
-      `The evidence from ${first.mount}, ${second.mount} could not be collected. `,
+      `The evidence from ${first.mount}, ${second.mount} could not be collected.`,
     );
     expect(withEvidence(asking, many).prompt.length - asking.prompt.length).toBeLessThan(260);
   });

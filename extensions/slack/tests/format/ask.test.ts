@@ -27,16 +27,9 @@ describe('buttons', () => {
 });
 
 describe('askText and askBlocks', () => {
-  test('shows the card, then one line that requires a human, tagging who can act, and the question', () => {
-    const people = [
-      [{ name: 'Ada', email: 'ada@example.com' }, 'U0ADA00001'],
-      [{ name: 'bob@example.com', email: undefined }, undefined],
-    ] as const;
-    expect(askText(card, 'Ship <it>?', 'The long question.', people)).toBe(
-      'ENG-1 - Fix it\nRequires a human (<@U0ADA00001>, *bob*): Ship &lt;it&gt;?',
-    );
-    expect(askText(card, 'Ship it?', 'The long question.', [])).toBe(
-      'ENG-1 - Fix it\nRequires a human: Ship it?',
+  test('shows the card, then one line that requires a human, tagging nobody, and the question', () => {
+    expect(askText(card, 'Ship <it>?', 'The long question.')).toBe(
+      'ENG-1 - Fix it\nRequires a human: Ship &lt;it&gt;?',
     );
   });
 

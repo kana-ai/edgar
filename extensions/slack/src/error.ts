@@ -62,12 +62,6 @@ export const errors = {
     description: 'The slack mount names no #{option} channel to post #{notice} in.',
     fix: 'Set the #{option} option of the slack mount to a channel id, such as C0123456789.',
   },
-  error_slack_nobody_to_ask: {
-    kind: 'not_found',
-    description:
-      'Slack knows nobody to ask the question again in its thread, so nothing was posted.',
-    fix: 'Nothing to post: put the question to the channel as a new question instead.',
-  },
   error_slack_ask_unrecorded: {
     kind: 'unavailable',
     description:

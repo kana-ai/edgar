@@ -156,9 +156,9 @@ describe('updateText, in the words earlier versions said in a thread', () => {
     expect(updateText(update, undefined)).toBe('Requires a human again (Ada Lovelace): Still?');
   });
 
-  test('says nothing when nobody Slack knows can be asked again', () => {
+  test('asks again naming nobody when nobody Slack knows answered before', () => {
     const update: QuestionUpdate = { kind: 'asked_again', question: 'Still?', by: undefined };
-    expect(updateText(update, undefined)).toBeUndefined();
+    expect(updateText(update, undefined)).toBe('Requires a human again: Still?');
   });
 
   test('says who answered, with the answer they chose, and who took it, by name, never by address', () => {

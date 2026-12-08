@@ -24,7 +24,7 @@ import {
 } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { approvalQuestion, recommended } from '../../src/shared/messages';
+import { approvalQuestion } from '../../src/shared/messages';
 import { Committed, Drafted, Reviewed, Seen, Triaged, Vetted } from '../../src/shared/state';
 import {
   cardAgents,
@@ -4692,9 +4692,7 @@ describe('verify', () => {
     expect(state.log).not.toContain('forge:branch');
     const said =
       'My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must.';
-    expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      recommended(approvalQuestion(said).prompt, 'Open the pull request'),
-    ]);
+    expect(state.asked.map((entry) => entry.prompt)).toEqual([approvalQuestion(said).prompt]);
     expect(state.asked.map((entry) => entry.recommendation)).toEqual(['ship']);
   });
 
@@ -5491,7 +5489,7 @@ describe('evidence', () => {
     expect(state.drafts[0]?.body).toContain(section);
     expect(state.kept).toHaveLength(1);
     expect(state.asked.find((entry) => entry.waitStep === 'hold')?.prompt).toContain(
-      "The run's page has 1 file that shows the change. I recommend:",
+      "The run's page has 1 file that shows the change.",
     );
   });
 
@@ -5537,7 +5535,7 @@ describe('evidence', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.asked.find((entry) => entry.waitStep === 'hold')?.prompt).toContain(
-      'The evidence from screens could not be collected. I recommend:',
+      'The evidence from screens could not be collected.',
     );
   });
 

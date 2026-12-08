@@ -1,7 +1,7 @@
-import type { ChatAsk, NoticeCard, NoticePerson } from '@edgar/core';
+import type { ChatAsk, NoticeCard } from '@edgar/core';
 import { z } from 'zod';
 import { noticeLabels, questionText } from './question';
-import { shortened, shownName } from './markup';
+import { shortened } from './markup';
 
 /** The most answers shown as buttons; a person can always reply in the thread instead. */
 const maximumOptions = 5;
@@ -69,29 +69,14 @@ export function buttons(ask: ChatAsk): object[] {
 }
 
 /**
- * Writes an ask's text in the first version's shape: the card, then one line that it requires a human, tagging who it is for, and the question.
+ * Writes an ask's text in the first version's shape: the card, then one line that it requires a human, and the question; a first ask tags nobody, and only an ask made again in its thread names who answered last.
  * @param card The card it is about.
  * @param brief The question in one sentence, if the ask has one.
  * @param question The full question, shown only when there is no brief.
- * @param people Who can act, each with their Slack user id when Slack knows them.
  * @returns The text, also the fallback of the blocks.
  */
-export function askText(
-  card: NoticeCard,
-  brief: string | undefined,
-  question: string,
-  people: readonly (readonly [NoticePerson, string | undefined])[],
-): string {
-  const names = people.map(([person, id]) =>
-    id === undefined ? `*${shownName(person)}*` : `<@${id}>`,
-  );
-  const label = noticeLabels.question;
-  return questionText(
-    card,
-    brief,
-    question,
-    names.length === 0 ? label : `${label} (${names.join(', ')})`,
-  );
+export function askText(card: NoticeCard, brief: string | undefined, question: string): string {
+  return questionText(card, brief, question, noticeLabels.question);
 }
 
 /**
