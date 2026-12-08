@@ -1,12 +1,13 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ProjectFile } from '@edgar/configuration';
-import { runId } from '@edgar/core';
-import type { HostFacts } from '@edgar/runtime';
-import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { err, ok, problem, runId, type Problem, type Result } from '@edgar/core';
+import type { GitPort, HostFacts } from '@edgar/runtime';
+import { mkdtemp, readFile, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { UnitContext } from '../../src/cards/checks';
-import { prepareOf, setupOf } from '../../src/cards/setup';
+import { errors } from '../../src/error';
+import { excludeLine, prepareOf, setupOf } from '../../src/cards/setup';
 
 const root = await mkdtemp(join(tmpdir(), 'edgar-setup-'));
 
@@ -86,10 +87,39 @@ function contextWith(
 
 const signal = new AbortController().signal;
 
+/**
+ * Builds a git port that answers each verb from a list, one answer per call, and logs every call; a verb with no answer left prints nothing.
+ * @param answers The outputs of each verb, in order.
+ * @returns The port and its calls.
+ */
+function gitWith(answers: Readonly<Record<string, readonly Result<string, Problem>[]>> = {}): {
+  readonly git: GitPort;
+  readonly calls: string[];
+} {
+  const calls: string[] = [];
+  const used = new Map<string, number>();
+  const git: GitPort = {
+    run: async (args) => {
+      calls.push(args.join(' '));
+      const verb = args.find((arg) => ['status', 'ls-files', 'rev-parse'].includes(arg)) ?? '';
+      const at = used.get(verb) ?? 0;
+      used.set(verb, at + 1);
+      return answers[verb]?.[at] ?? ok('');
+    },
+    exists: async () => false,
+    remove: async () => undefined,
+    folder: async () => ok(undefined),
+    lock: (_path, work) => work(),
+  };
+  return { git, calls };
+}
+
+const quiet = gitWith().git;
+
 describe('setupOf', () => {
   test("runs each setup step in a unit with the slot read-only and the project's cache writable, and says the checkout is ready", async () => {
     const { context, asked } = contextWith([]);
-    expect(await setupOf(context, [web])(slot, 'web', signal)).toBe(true);
+    expect(await setupOf(context, [web], quiet)(slot, 'web', signal)).toBe(true);
     const cache = join(root, 'projects', 'web');
     expect((await stat(cache)).isDirectory()).toBe(true);
     expect(asked.log).toEqual([
@@ -103,7 +133,7 @@ describe('setupOf', () => {
 
   test('logs a failed step with the end of its output, goes on to the next, and says the checkout is not ready', async () => {
     const { context, asked } = contextWith([2]);
-    expect(await setupOf(context, [web])(slot, 'web', signal)).toBe(false);
+    expect(await setupOf(context, [web], quiet)(slot, 'web', signal)).toBe(false);
     expect(asked.log).toHaveLength(2);
     expect(asked.logged).toEqual([
       'warn project setup failed {"project":"web","step":"lancedb","code":2,"output":"error: linker cc not found"}',
@@ -113,27 +143,113 @@ describe('setupOf', () => {
 
   test('logs a step the launcher refuses, and runs nothing once the signal fired; neither checkout is ready', async () => {
     const refused = contextWith([64, 0]);
-    expect(await setupOf(refused.context, [web])(slot, 'web', signal)).toBe(false);
+    expect(await setupOf(refused.context, [web], quiet)(slot, 'web', signal)).toBe(false);
     expect(refused.asked.logged[0]).toBe(
       'warn project setup failed {"project":"web","step":"lancedb","reason":"error_check_refused"}',
     );
     const stopped = contextWith([]);
     const controller = new AbortController();
     controller.abort();
-    expect(await setupOf(stopped.context, [web])(slot, 'web', controller.signal)).toBe(false);
+    expect(await setupOf(stopped.context, [web], quiet)(slot, 'web', controller.signal)).toBe(
+      false,
+    );
     expect(stopped.asked.log).toEqual([]);
   });
 
   test('runs nothing for a project with no setup steps, which is ready, and skips them with no cache folder, which is not', async () => {
     const plain = contextWith([]);
-    expect(await setupOf(plain.context, [web])(slot, 'api', signal)).toBe(true);
+    expect(await setupOf(plain.context, [web], quiet)(slot, 'api', signal)).toBe(true);
     expect(plain.asked.log).toEqual([]);
     const uncached = contextWith([], false);
-    expect(await setupOf(uncached.context, [web])(slot, 'web', signal)).toBe(false);
+    expect(await setupOf(uncached.context, [web], quiet)(slot, 'web', signal)).toBe(false);
     expect(uncached.asked.log).toEqual([]);
     expect(uncached.asked.logged).toEqual([
       'warn project setup skipped {"project":"web","reason":"no cache folder is set"}',
     ]);
+  });
+});
+
+describe('a setup step that writes the checkout', () => {
+  const api = {
+    folder: '/w/projects/api',
+    file: ProjectFile.parse({
+      project: { name: 'api' },
+      repositories: [{ url: 'https://github.com/octo/api.git' }],
+      setup: [
+        {
+          name: 'install',
+          run: 'yarn install',
+          writes: 'checkout',
+          timeout_seconds: 900,
+          cwd: 'web',
+        },
+      ],
+    }),
+  };
+
+  test('runs read-write with the cache mount, its own timeout and its folder', async () => {
+    const { context, asked } = contextWith([]);
+    const { git, calls } = gitWith();
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(true);
+    const cache = join(root, 'projects', 'api');
+    expect(asked.log[0]).toEndWith(
+      ` rw ${slot} 6442450944 1024 900 --cache ${cache} -- /bin/sh -c cd 'web' && yarn install`,
+    );
+    expect(calls).toEqual([
+      `-C ${slot} status --porcelain --untracked-files=no`,
+      `-C ${slot} ls-files -z --others --exclude-standard --directory`,
+      `-C ${slot} status --porcelain --untracked-files=no`,
+    ]);
+  });
+
+  test('fails and names the path when it changed a tracked file', async () => {
+    const { context, asked } = contextWith([]);
+    const { git } = gitWith({ status: [ok(''), ok(' M package.json\n')] });
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(false);
+    expect(asked.logged.at(-1)).toContain('"reason":"error_setup_changed_tracked_files"');
+    expect(asked.logged.at(-1)).toContain('package.json');
+  });
+
+  test('fails and names the path when it put back a file a merge had changed', async () => {
+    const { context, asked } = contextWith([]);
+    const { git } = gitWith({ status: [ok('M  src/a.ts\n'), ok('')] });
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(false);
+    expect(asked.logged.at(-1)).toContain('src/a.ts');
+  });
+
+  test('after a merge that left tracked files changed, does not fail when it leaves them as they were', async () => {
+    const { context } = contextWith([]);
+    const merged = ok('M  src/a.ts\nUU src/b.ts\n');
+    const { git } = gitWith({ status: [merged, merged] });
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(true);
+  });
+
+  test('fails when git cannot read the checkout', async () => {
+    const { context, asked } = contextWith([]);
+    const broken = problem(errors, 'error_setup_exclude_unwritable', { path: 'x', reason: 'y' });
+    const { git } = gitWith({ status: [err(broken)] });
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(false);
+    expect(asked.log).toEqual([]);
+    expect(asked.logged.at(-1)).toContain('"reason":"error_setup_exclude_unwritable"');
+  });
+
+  test("files a setup step creates are not part of the run's change: each goes into the exclude file, anchored, a folder once", async () => {
+    const { context } = contextWith([]);
+    const exclude = join(root, 'api-git', 'info', 'exclude');
+    const { git } = gitWith({
+      'ls-files': [ok('node_modules/\0generated/x.txt\0')],
+      'rev-parse': [ok(`${exclude}\n`)],
+    });
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(true);
+    expect(await readFile(exclude, 'utf8')).toBe('/node_modules/\n/generated/x.txt\n');
+  });
+
+  test('an exclude line matches its path alone', () => {
+    expect(excludeLine('a*b?[c].txt')).toBe('/a\\*b\\?\\[c].txt');
+    expect(excludeLine('back\\slash')).toBe('/back\\\\slash');
+    expect(excludeLine('name  ')).toBe('/name\\ \\ ');
+    expect(excludeLine('two\nlines')).toBe('/two?lines');
+    expect(excludeLine('#hash/!bang')).toBe('/#hash/!bang');
   });
 });
 

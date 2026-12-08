@@ -42,13 +42,13 @@ export interface ChecksContext {
 /** What a project command's unit runs with: the checks context without the checkout. */
 export type UnitContext = Omit<ChecksContext, 'checkout'>;
 
-/** One command for a unit: its name and shell line, or its arguments when no shell reads it, the checkout it runs on, its project, whether it is a setup step, which reads the checkout and writes the project's cache, where a check writes the checkout and reads the cache, and, for a check, how many seconds it may run, the repository folder it runs in and its variables, such as its run's slot environment. */
+/** One command for a unit: its name and shell line, or its arguments when no shell reads it, the checkout it runs on, its project, for a setup step what it writes, the project's cache alone or the checkout too, where a check writes the checkout and reads the cache, how many seconds it may run, the repository folder it runs in and its variables, such as its run's slot environment. */
 export interface UnitCommand {
   readonly name: string;
   readonly run: string | readonly string[];
   readonly folder: string;
   readonly project: string;
-  readonly setup: boolean;
+  readonly setup?: { readonly writes: 'cache' | 'checkout' } | undefined;
   readonly timeoutSeconds?: number | undefined;
   readonly cwd?: string | undefined;
   readonly variables?: RunVariables | undefined;
@@ -161,9 +161,9 @@ export async function runInUnit(
     {
       sessionId: sessionId.parse(crypto.randomUUID()),
       slot: folder,
-      ...(command.setup && cache !== undefined ? { cache } : {}),
+      ...(command.setup !== undefined && cache !== undefined ? { cache } : {}),
       sessionRoot: context.sessionRoot,
-      access: command.setup ? 'read-only' : 'read-write',
+      access: command.setup?.writes === 'cache' ? 'read-only' : 'read-write',
       limits: { ...checkLimits, runtimeMaxSeconds: limitOf(command) },
       environment,
       command: argvOf(command),
@@ -280,7 +280,6 @@ export function checksOf(context: ChecksContext): CardPorts['checks'] {
         ...check,
         folder: slot.path,
         project,
-        setup: false,
         variables: acquired.value,
         changed: recorded.value,
       };
@@ -370,7 +369,7 @@ async function onCopy(
   if (!filled.ok) return filled;
   return await runInUnit(
     context,
-    { ...command, folder: copy.path, project, setup: false, variables: acquired.value },
+    { ...command, folder: copy.path, project, variables: acquired.value },
     signal,
   );
 }
