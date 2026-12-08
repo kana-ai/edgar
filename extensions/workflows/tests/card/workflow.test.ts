@@ -341,21 +341,24 @@ describe('cardToPr', () => {
     ]);
   });
 
-  test('names whose request the card is on the ready notice, and the opened comment is one line', async () => {
+  test('names whose request the card is on the ready notice and the opened comment', async () => {
     const state = world();
     const requestedBy = { name: 'Ada Lovelace', email: 'ada@example.com' };
     await drive(flow(state), state, { ...team, item: { ...team.item, requestedBy } });
     expect(state.notified).toMatchObject([
       { key: 'pulls_ready', notice: { kind: 'pulls_ready', behalf: requestedBy } },
     ]);
-    expect(comments(state)[0]?.[1]).toBe(`Opened ${pullLink}.`);
+    expect(comments(state)[0]?.[1]).toStartWith(`Opened ${pullLink} on behalf of Ada Lovelace.`);
   });
 
   test('tells the card when the pull request opens and when it is merged, and queues the ready notice', async () => {
     const state = world();
     await drive(flow(state), state, team);
     expect(comments(state)).toEqual([
-      [`comment:opened:${run}`, `Opened ${pullLink}.`],
+      [
+        `comment:opened:${run}`,
+        `Opened ${pullLink}. My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must. CI passed.`,
+      ],
       [`comment:merged:${run}`, `Merged in ${pullLink}.`],
     ]);
     expect(state.notified).toEqual([
@@ -395,19 +398,16 @@ describe('cardToPr', () => {
       { ci: 'none' } as const,
       'My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must. This repository has no CI.',
     ],
-  ])(
-    'with %s, the opened comment is one line and the body says what ran',
-    async (_name, project, said) => {
-      const state = world();
-      state.project = { ...state.project, ...project };
-      state.checks = project.ci === 'none' ? [[]] : state.checks;
-      await drive(flow(state), state, team);
-      expect(comments(state)[0]).toEqual([`comment:opened:${run}`, `Opened ${pullLink}.`]);
-      expect(state.drafts[0]?.body ?? '').toContain(
-        said.replace(/ (CI passed|This repository has no CI)\.$/, ''),
-      );
-    },
-  );
+  ])('with %s, the opened comment and the body say what ran', async (_name, project, said) => {
+    const state = world();
+    state.project = { ...state.project, ...project };
+    state.checks = project.ci === 'none' ? [[]] : state.checks;
+    await drive(flow(state), state, team);
+    expect(comments(state)[0]).toEqual([`comment:opened:${run}`, `Opened ${pullLink}. ${said}`]);
+    expect(state.drafts[0]?.body ?? '').toContain(
+      said.replace(/ (CI passed|This repository has no CI)\.$/, ''),
+    );
+  });
 
   test('records the bouncer dropping a finding it could not reproduce', async () => {
     const state = world();
@@ -5410,7 +5410,7 @@ describe('evidence', () => {
     expect(state.log.filter((entry) => order.includes(entry))).toEqual(order);
   });
 
-  test("an image the provider refers to is linked at the server's public address, its public name stays with the run, and the card hears only that the pull request opened", async () => {
+  test("an image the provider refers to is linked at the server's public address, its public name stays with the run, and the card hears the pull request shows it", async () => {
     const state = world();
     const name = `${'b'.repeat(32)}.png`;
     state.keep = ok({ 'desktop-light.png': name });
@@ -5421,7 +5421,7 @@ describe('evidence', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.drafts[0]?.body).toContain(`![desktop](https://edgar.example.com/pub/${name})`);
-    expect(comments(state)[0]?.[1]).toBe(`Opened ${pullLink}.`);
+    expect(comments(state)[0]?.[1]).toContain('It shows 1 image of the change at the top.');
     expect(state.stored.get('branch')).toMatchObject({
       evidence: [
         { mount: 'screens', files: ['desktop-light.png'], images: { 'desktop-light.png': name } },
@@ -6056,7 +6056,10 @@ describe('no question after implementation', () => {
         `comment:draft:${run}`,
         `My pull request ${pullLink} is ready for review. Open before merge: this repository has no CI, so nothing has tested it. No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must.`,
       ],
-      [`comment:opened:${run}`, `Opened ${pullLink}.`],
+      [
+        `comment:opened:${run}`,
+        `Opened ${pullLink}. No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must. This repository has no CI, so nothing has tested it.`,
+      ],
     ]);
     expect(state.notified.map((entry) => entry.key)).toEqual(['pulls_ready']);
   });
@@ -7618,20 +7621,27 @@ describe("one truth for Edgar's words about what ran", () => {
       [{ name: 'unit', run: 'bun test', paths: ['docs/**'] }],
       `No check of mine ran on this change: none of the project's checks covers the paths it changes. ${fault}`,
     ],
-  ])('when %s, the body and the verifier hear the same sentence', async (_name, checks, said) => {
-    const state = world();
-    if (checks !== undefined) state.project = { ...state.project, checks };
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    const body = state.drafts[0]?.body ?? '';
-    const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
-    expect({ body: body.includes(said), vet: vet.includes(said) }).toEqual({
-      body: true,
-      vet: true,
-    });
-    expect([body, vet].some((text) => text.includes('My checks passed'))).toBe(false);
-    expect(body).not.toContain('is gone after it');
-  });
+  ])(
+    'when %s, the opened comment, the body and the verifier hear the same sentence',
+    async (_name, checks, said) => {
+      const state = world();
+      if (checks !== undefined) state.project = { ...state.project, checks };
+      const driven = await drive(flow(state), state, team);
+      expect(driven.failure).toBeUndefined();
+      const opened =
+        comments(state).find(([slot]) => slot.startsWith('comment:opened:'))?.[1] ?? '';
+      const body = state.drafts[0]?.body ?? '';
+      const vet =
+        state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
+      expect({
+        opened: opened.includes(said),
+        body: body.includes(said),
+        vet: vet.includes(said),
+      }).toEqual({ opened: true, body: true, vet: true });
+      expect([opened, body, vet].some((text) => text.includes('My checks passed'))).toBe(false);
+      expect(body).not.toContain('is gone after it');
+    },
+  );
 
   const uncovered = [{ name: 'unit', run: 'bun test', paths: ['docs/**'] }];
 

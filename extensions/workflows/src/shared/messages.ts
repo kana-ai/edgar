@@ -264,12 +264,39 @@ function onBaseOf(facts: RanFacts): string {
 }
 
 /**
- * The comment a card gets once its pull request is ready for review, in the first version's shape: the pull request, which says the rest.
+ * The comment a card gets once its pull request is ready for review, opening as the first version did with the pull request, then what Edgar's checks ran, in the words the body and the verifier read, with the lines a check failing on the base commit too fails with there, then what CI said, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
  * @param link The pull request's link.
+ * @param ran What Edgar's checks ran, from `ranOf`.
+ * @param ci What CI said: passed, shown on the pull request, unran when every CI check skipped, or none for a repository with no CI.
+ * @param behalf The name of whoever the card is a request of, when the feeder named one.
+ * @param images How many images the run kept, such as screenshots, which the pull request shows at the top.
  * @returns The comment.
  */
-export function openedText(link: string): string {
-  return `Opened ${link}.`;
+export function openedText(
+  link: string,
+  ran: { readonly text: string; readonly any: boolean; readonly onBase?: string },
+  ci: 'passed' | 'shown' | 'none' | 'unran',
+  behalf: string | undefined,
+  images = 0,
+): string {
+  const after =
+    ci === 'passed'
+      ? 'CI passed.'
+      : ci === 'shown'
+        ? 'The pull request shows where its CI stands.'
+        : ci === 'unran'
+          ? 'No tests ran in CI: every check skipped.'
+          : ran.any
+            ? 'This repository has no CI.'
+            : 'This repository has no CI, so nothing has tested it.';
+  const shown = behalf?.split('@')[0]?.trim() ?? '';
+  const forWhom = shown === '' ? '' : ` on behalf of ${shown}`;
+  const shows =
+    images === 0
+      ? ''
+      : ` It shows ${images} ${images === 1 ? 'image' : 'images'} of the change at the top.`;
+  const onBase = ran.onBase === undefined || ran.onBase === '' ? '' : ` ${ran.onBase}`;
+  return `Opened ${link}${forWhom}. ${ran.text}${onBase} ${after}${shows}`;
 }
 
 /** One repository of a change across repositories as its card's comments list it: the repository, how it stands in a few words, such as its pull request's link, and what it changes there, when the plan says. */
