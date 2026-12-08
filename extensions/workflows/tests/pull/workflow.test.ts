@@ -1327,6 +1327,20 @@ describe('pullReview', () => {
     expect(reviewerPrompt(state)).toContain('- unit: failed\n');
   });
 
+  test('a check the pull request fails before any fix is stored as failed, never as passed, while the review goes on', async () => {
+    const state = world();
+    state.verifyExit = { exitCode: 1, timedOut: false, output: 'Error: refused at port 4101' };
+    await drive(flow(state), state, team);
+    expect(state.stored.get('passed')).toMatchObject({ verify: { verdict: 'failed' } });
+    expect(state.reviews).toHaveLength(1);
+  });
+
+  test('checks that all pass are stored as passed', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    expect(state.stored.get('passed')).toMatchObject({ verify: { verdict: 'passed' } });
+  });
+
   test('a lost answer to the review posts no second one, since its operation is the same', async () => {
     const state = world();
     reviewing(state, [onHunk]);

@@ -534,7 +534,7 @@ async function fixedFrom(
 }
 
 /**
- * Runs the project's checks as card.to-pr does, except that a check the pull request fails before any fix, also one that fails on the base commit too, goes on to the review with the diff, listed for the reviewer, since the review reads the change as its author wrote it; the state then reads as passed, since no such check blocks the review. A check that could not start, and a check a fix made fail, still refuse, so no fix that breaks a check is pushed. The dependency check judges none of the pull request's own lines, only those a fix added.
+ * Runs the project's checks as card.to-pr does, except that a check the pull request fails before any fix, also one that fails on the base commit too, goes on to the review with the diff, listed for the reviewer, since the review reads the change as its author wrote it; the state keeps the verdict failed, so nothing reads it as proof, though no such check blocks the review. A check that could not start, and a check a fix made fail, still refuse, so no fix that breaks a check is pushed. The dependency check judges none of the pull request's own lines, only those a fix added.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The proved or refused state.
@@ -565,7 +565,7 @@ async function pullVerified(
   return ok({
     ...state,
     context: { ...rest, checks, conversation, failing: fixed ? before : names },
-    verify: { verdict: 'passed', checks: verify.checks },
+    verify: { verdict: 'failed', checks: verify.checks },
     diff: bounded(tree.value.text),
   });
 }

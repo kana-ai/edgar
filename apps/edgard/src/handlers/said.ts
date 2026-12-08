@@ -61,13 +61,13 @@ const Proof = z.union([
 /** Each check's name and verdict, as verify stores them. */
 const Ran = z.array(z.object({ name: z.string(), verdict: z.string() }));
 
-/** The checks' state: their outcome with the checks the project lists, the refusal with each check's verdict once they were kept, or, after `checked` sent it back, the refusals so far. */
+/** The checks' state: the refusal with each check's verdict once they were kept, read first so a refusal that also carries verdicts keeps it, their outcome with the checks the project lists, failed for a pull request a review read with the checks it failed before any fix, or, after `checked` sent it back, the refusals so far. */
 const Checks = z.union([
+  z.object({ refusal: Failure, verify: z.object({ checks: Ran }).optional() }),
   z.object({
-    verify: z.object({ verdict: z.enum(['passed', 'no_checks']), checks: Ran }),
+    verify: z.object({ verdict: z.enum(['passed', 'no_checks', 'failed']), checks: Ran }),
     project: z.object({ checks: z.array(z.unknown()) }).optional(),
   }),
-  z.object({ refusal: Failure, verify: z.object({ checks: Ran }).optional() }),
   z.object({ failures: z.array(Failure).min(1) }),
 ]);
 
@@ -338,6 +338,7 @@ function verifyNote(step: Step): Note | undefined {
     return parsed.data.refusal.code === 'error_verify_failed' || parsed.data.verify !== undefined
       ? { text: 'Checks failed', tone: 'bad' }
       : { text: 'Skipped', tone: 'muted' };
+  if (parsed.data.verify.verdict === 'failed') return { text: 'Checks failed', tone: 'bad' };
   if (parsed.data.verify.verdict !== 'no_checks') return undefined;
   return nothingDue(parsed.data.project)
     ? { text: 'No check due', tone: 'muted' }
