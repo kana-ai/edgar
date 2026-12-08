@@ -28,7 +28,7 @@ export interface Board {
 export function boardOfStep(step: Step<unknown, unknown>): Board | undefined {
   const long =
     step.kind === 'agent' ||
-    (step.kind === 'remote' && 'runSeconds' in step && step.runSeconds !== undefined);
+    (step.kind === 'remote' && step.delivery === 'idempotent' && step.runSeconds !== undefined);
   return long ? { owner: 'working', stage: step.name } : undefined;
 }
 

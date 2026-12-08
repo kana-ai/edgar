@@ -39,7 +39,14 @@ import {
   retook,
   watched,
 } from './cycle';
-import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
+import {
+  agentStep,
+  carry,
+  checksSeconds,
+  idempotent,
+  personWait,
+  pushSeconds,
+} from '../shared/define';
 import { deployed } from './deploy';
 import { again, conflicted, resolved, unstuck } from './catchup';
 import { ciHalted, recycled, repaired, unparked } from './ci';
@@ -231,6 +238,7 @@ export function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       name: 'commit',
       stage: 6,
       display: 'commit',
+      runSeconds: pushSeconds,
       input: Branched,
       output: Committed,
       target: (state) => state.branch,
@@ -323,6 +331,7 @@ export function repairSteps(ports: CardPorts): readonly Step<unknown, unknown>[]
       name: 'ci-push',
       stage: 7,
       display: 'commit',
+      runSeconds: pushSeconds,
       input: Drafted,
       output: Drafted,
       target: (state) => state.branch,

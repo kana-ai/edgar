@@ -1,0 +1,5 @@
+### Fixed
+
+- A large change no longer fails at its push. A push sends every changed file and every commit one request after another, and one call was cut after 15 seconds whatever its size, so a change with many files or several rounds of commits failed three times and stopped with a fault that named no cause. Each push of a change now gets 15 minutes. The forge moves the branch only from the head the push expects, so a push sent again never lands twice. See [how a step survives a crash](docs/concepts/workflows.md#how-a-step-survives-a-crash).
+- A call that runs out of time now says so: the run stops with `error_step_call_timed_out`, which names the limit and what the call worked on, instead of a failure with no code. A push whose last try left nothing done stops with the reason of that try, or with `error_step_unanswered` when a crash cut it.
+- A push that an earlier, slow try already landed is no longer failed as a conflict: the run checks whether the branch already holds the push, and goes on when it does.

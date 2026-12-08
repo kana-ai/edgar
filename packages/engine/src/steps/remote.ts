@@ -7,15 +7,18 @@ import {
   type CallKey,
   type Problem,
   type Progress,
+  problem,
   type Result,
 } from '@edgar/core';
-import { jsonb, transaction, type DatabaseTransaction } from '@edgar/database';
+import { jsonb, transaction, type DatabaseTransaction, type JsonValue } from '@edgar/database';
 import { sql } from 'kysely';
+import { z } from 'zod';
 import { backoffSeconds } from '../budget/budget';
+import { errors } from '../error';
 import { decide, interruption, isCancelled, type Decision } from '../machine/decide';
 import type { Recovery } from '../machine/recover';
 import { tellEnded } from '../delivery/endings';
-import { commit } from '../store/guard';
+import { commit, failureJson, type FailureFacts } from '../store/guard';
 import { callCapSeconds, callMarginSeconds, leaseLost } from '../store/leases';
 import type { RemoteStep } from './define';
 import {
@@ -34,11 +37,17 @@ import {
 
 type Remote = RemoteStep<unknown, unknown>;
 
-const noAnswer: CallFailure = {
-  kind: 'unavailable',
-  retry: 'temporary',
-  progress: 'sent_without_answer',
-};
+/**
+ * The failure of a call that gave no answer within its limit: a temporary one, since the call may have landed, with a code and a reason a person reads.
+ * @param target The outside object the call works on.
+ * @param milliseconds The limit the call ran under.
+ * @returns The failure.
+ */
+function timedOut(target: string, milliseconds: number): Problem & CallFailure {
+  const seconds = String(Math.ceil(milliseconds / 1000));
+  const found = problem(errors, 'error_step_call_timed_out', { target, seconds });
+  return { ...found, retry: 'temporary', progress: 'sent_without_answer' };
+}
 
 /**
  * Runs a step's own call or lookup, turning a throw into that step's failure, so a defect in one step fails its run and not the worker.
@@ -72,6 +81,7 @@ function callOnce(
 ): Promise<Result<unknown, CallFailure> | undefined> {
   const call = {
     step: definition.name,
+    target: definition.target(input),
     key,
     runSeconds: runSecondsOf(definition),
     afterEarlier: definition.delivery === 'lookup',
@@ -84,7 +94,7 @@ function callOnce(
 }
 
 /**
- * How long one remote call may run. A short call stays well inside the lease. An idempotent step that declares a longer limit runs under the run's lease, which the holder renews and whose loss aborts the run's signal, up to that limit: running it again after a lost lease is safe.
+ * How long one remote call may run. A short call stays well inside the lease. A step that declares a longer limit runs under the run's lease, which the holder renews and whose loss aborts the run's signal, up to that limit: an idempotent step runs again safely after a lost lease, and a lookup step's target refuses a second effect.
  * @param remainingMilliseconds The lease left, less the margin.
  * @param runSeconds The step's own limit, if it declares one.
  * @returns The limit in milliseconds.
@@ -96,17 +106,18 @@ export function callLimit(remainingMilliseconds: number, runSeconds: number | un
 }
 
 /**
- * The limit a remote step declares for one call, which only an idempotent step may.
+ * The limit a remote step declares for one call: an idempotent step runs again safely, and a lookup step's target refuses a second effect.
  * @param definition The step.
  * @returns Its limit in seconds, or undefined for a short call.
  */
 function runSecondsOf(definition: Remote): number | undefined {
-  return definition.delivery === 'idempotent' ? definition.runSeconds : undefined;
+  return definition.runSeconds;
 }
 
-/** The step a call or lookup belongs to, its call key, the limit it declares, if any, and whether it waits for an earlier call under its key that outlived its limit; an idempotent step sends again at once, which its key makes safe. */
+/** The step a call or lookup belongs to, the outside object it works on, its call key, the limit it declares, if any, and whether it waits for an earlier call under its key that outlived its limit; an idempotent step sends again at once, which its key makes safe. */
 interface BoundedCall {
   readonly step: string;
+  readonly target: string;
   readonly key: CallKey;
   readonly runSeconds: number | undefined;
   readonly afterEarlier: boolean;
@@ -126,13 +137,11 @@ async function bounded<T>(
 ): Promise<Result<T, CallFailure> | undefined> {
   const remaining = execution.leaseUntil() - callMarginSeconds * 1000 - Date.now();
   if (remaining <= 0) return undefined;
-  const signal = AbortSignal.any([
-    execution.signal,
-    AbortSignal.timeout(callLimit(remaining, call.runSeconds)),
-  ]);
+  const limit = callLimit(remaining, call.runSeconds);
+  const signal = AbortSignal.any([execution.signal, AbortSignal.timeout(limit)]);
   const fields = { run: execution.fence.runId, step: call.step, key: call.key };
   return keyedCall(call.key, signal, () => run(signal), {
-    outcome: err(noAnswer),
+    outcome: err(timedOut(call.target, limit)),
     late: () => execution.log('warn', 'late answer dropped', fields),
     busy: () => execution.log('warn', 'earlier call still unsettled', fields),
     afterEarlier: call.afterEarlier,
@@ -287,7 +296,7 @@ async function apply(
         ...commitBase(execution),
         run: { from: 'running' },
         step: { id: row.id, from: 'running', to: 'unknown' },
-        event: { type: 'step_unknown', data: { attempt: row.attempt } },
+        event: { type: 'step_unknown', data: unknownData(row, decision.failure) },
       });
       return unknown.ok ? ok({ step: 'unknown', run: 'running' }) : unknown;
     }
@@ -366,7 +375,8 @@ async function resolveUnknown(
       ? runRemote(execution, definition, { ...row, status: 'running' }, 'rerun_same_key')
       : resent;
   }
-  const lookup = { step: definition.name, key, runSeconds: undefined, afterEarlier: true };
+  const target = targetOf(definition, row.input);
+  const lookup = { step: definition.name, target, key, runSeconds: undefined, afterEarlier: true };
   const found = await bounded(execution, lookup, (signal) =>
     contained(definition.name, 'not_sent', () =>
       definition.lookup({ runId: execution.fence.runId, step: definition.name }, key, signal),
@@ -426,14 +436,72 @@ async function lookedAbsent(
     event: { type: 'step_looked_up', data: { found: false } },
   });
   if (!absent.ok) return absent;
-  if (spent)
-    return failStep(
-      open,
-      execution,
-      { id: row.id, from: 'unknown' },
-      { kind: 'unavailable', retry: 'exhausted', progress: 'not_sent' },
-    );
-  return ok({ step: 'pending', run: 'running' });
+  if (!spent) return ok({ step: 'pending', run: 'running' });
+  const last = await lastUnanswered(open, execution, definition, row);
+  return failStep(open, execution, { id: row.id, from: 'unknown' }, last);
+}
+
+/** The failure a step_unknown event keeps of the call that left its effect unknown. */
+const Unanswered = z.object({
+  failure: z.object({
+    code: z.string().startsWith('error_'),
+    kind: z.string(),
+    message: z.string(),
+    fix: z.string().exactOptional(),
+  }),
+});
+
+/**
+ * The journal data of a step whose effect became unknown: its attempt, and the failure of the call behind it when a call failed, so a lookup that finds nothing on the last attempt fails with why.
+ * @param row The step row.
+ * @param failure The call's failure; none for a step a crash left running.
+ * @returns The event data.
+ */
+function unknownData(row: StepRow, failure: CallFailure | undefined): JsonValue {
+  return failure === undefined
+    ? { attempt: row.attempt }
+    : { attempt: row.attempt, failure: failureJson(failure) };
+}
+
+/**
+ * The failure a lookup that found nothing on the last attempt ends with: the failure of the call that left the effect unknown, as its step_unknown event kept it, or that no answer came and nothing was done, for a call a crash cut.
+ * @param open The transaction.
+ * @param execution The execution, for its run.
+ * @param definition The step definition.
+ * @param row The step row, unknown.
+ * @returns The failure facts, exhausted.
+ */
+async function lastUnanswered(
+  open: DatabaseTransaction,
+  execution: Execution,
+  definition: Remote,
+  row: StepRow,
+): Promise<FailureFacts> {
+  const event = await open
+    .selectFrom('step_events')
+    .select('data')
+    .where('run_id', '=', execution.fence.runId)
+    .where('step_id', '=', row.id)
+    .where('type', '=', 'step_unknown')
+    .orderBy('n', 'desc')
+    .executeTakeFirst();
+  const kept = Unanswered.safeParse(event?.data);
+  const progress = 'sent_without_answer';
+  if (kept.success) return { ...kept.data.failure, retry: 'exhausted', progress };
+  const target = targetOf(definition, row.input);
+  const found = problem(errors, 'error_step_unanswered', { target });
+  return { ...found, retry: 'exhausted', progress };
+}
+
+/**
+ * Names the outside object a step works on from its stored input, or the step itself when the input does not read.
+ * @param definition The step definition.
+ * @param input The stored input.
+ * @returns The target.
+ */
+function targetOf(definition: Remote, input: unknown): string {
+  const parsed = definition.input.safeParse(input);
+  return parsed.success ? definition.target(parsed.data) : definition.name;
 }
 
 /**

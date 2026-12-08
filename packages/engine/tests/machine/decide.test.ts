@@ -61,11 +61,23 @@ describe('decide', () => {
   test.each(['sent_without_answer', 'bad_answer'] as const)(
     'looks up a lookup step whose call got as far as %s, even when permanent',
     (progress) => {
-      expect(decide(lookupStep, err(failure('internal', 'permanent', progress)), open)).toEqual({
-        do: 'lookup',
-      });
+      const failed = failure('internal', 'permanent', progress);
+      expect(decide(lookupStep, err(failed), open)).toEqual({ do: 'lookup', failure: failed });
     },
   );
+
+  test("looks up a lookup step refused for a conflict on a later attempt, since an earlier attempt's late call may have landed the effect, and fails one on its first attempt", () => {
+    const refused = failure('conflict', 'permanent', 'refused');
+    expect(decide({ ...lookupStep, attempt: 2 }, err(refused), open)).toEqual({
+      do: 'lookup',
+      failure: refused,
+    });
+    expect(decide(lookupStep, err(refused), open)).toEqual({ do: 'fail', failure: refused });
+    expect(decide({ ...idempotentStep, attempt: 2 }, err(refused), open)).toEqual({
+      do: 'fail',
+      failure: refused,
+    });
+  });
 
   test.each(['permanent', 'exhausted'] as const)('fails a %s failure as it came', (retry) => {
     const failed = failure('rejected', retry, 'refused');

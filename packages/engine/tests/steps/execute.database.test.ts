@@ -496,6 +496,66 @@ describe('executeStep', () => {
     ]);
   });
 
+  test("runs a lookup step under the limit it declares instead of a short call's, and keeps why a cut call left its effect unknown", async () => {
+    const fence = await runningRun(database());
+    const step = slowPush('slow-push', { attempts: 3, baseSeconds: 1, capSeconds: 1 }, 'pushed');
+    const row = await stepOf(fence, step);
+    const outcome = await executeStep(execution(fence), step, row);
+    expect(outcome).toEqual(ok({ step: 'succeeded', run: 'running' }));
+    expect((await journal(fence)).slice(-3)).toEqual([
+      'step_intent',
+      'step_unknown',
+      'step_looked_up',
+    ]);
+    expect(await unknownFailure(fence)).toEqual({
+      code: 'error_step_call_timed_out',
+      message: 'Nothing answered within 1 s while working on issue-7.',
+    });
+  });
+
+  test('fails a lookup step whose last call ran out of time and left nothing with that reason, never with a failure that has no code', async () => {
+    const fence = await runningRun(database());
+    const step = slowPush('cut-push', { attempts: 1, baseSeconds: 1, capSeconds: 1 }, 'absent');
+    const outcome = await executeStep(execution(fence), step, await stepOf(fence, step));
+    expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
+    expect(await failureCode(fence)).toBe('error_step_call_timed_out');
+  });
+
+  test('fails a lookup step a crash cut on its last attempt, whose lookup finds nothing, with a code that says so', async () => {
+    const fence = await runningRun(database());
+    const step = slowPush('crashed-push', { attempts: 1, baseSeconds: 1, capSeconds: 1 }, 'absent');
+    const row = await stepOf(fence, step);
+    await database()
+      .updateTable('steps')
+      .set({ status: 'running', attempt: 1, possibly_sent: true })
+      .where('id', '=', row.id)
+      .execute();
+    const outcome = await executeStep(execution(fence), step, await readStep(row.id));
+    expect(outcome).toEqual(ok({ step: 'failed', run: 'failed' }));
+    expect(await failureCode(fence)).toBe('error_step_unanswered');
+  });
+
+  test("succeeds a lookup step whose later attempt the target refused as a conflict when the lookup finds an earlier attempt's effect", async () => {
+    const fence = await runningRun(database());
+    const refused: CallFailure = { kind: 'conflict', retry: 'permanent', progress: 'refused' };
+    const step = defineRemoteStep({
+      name: 'raced-push',
+      stage: 0,
+      kind: 'remote',
+      delivery: 'lookup',
+      retry: defaultRetryPolicy,
+      input: z.string(),
+      output: z.string(),
+      target: (input) => input,
+      call: async () => err(refused),
+      lookup: async () => ok('pushed'),
+    });
+    const row = await stepOf(fence, step);
+    await database().updateTable('steps').set({ attempt: 1 }).where('id', '=', row.id).execute();
+    const outcome = await executeStep(execution(fence), step, await readStep(row.id));
+    expect(outcome).toEqual(ok({ step: 'succeeded', run: 'running' }));
+  });
+
   test('runs a local step inside its outcome commit, so a failure rolls its writes back', async () => {
     const fence = await runningRun(database());
     const rename = (title: string, result: 'ok' | 'fail') =>
@@ -1623,6 +1683,50 @@ function lookupStep(
     call: async () => err(noAnswer),
     lookup: async () => err(failure),
   });
+}
+
+/**
+ * Builds a lookup step whose call outlives the one-second limit it declares, so the limit cuts it, and whose lookup answers as given.
+ * @param name The step name.
+ * @param retry The retry policy.
+ * @param found What the lookup answers.
+ * @returns The step.
+ */
+function slowPush(name: string, retry: RetryPolicy, found: string): Step<unknown, unknown> {
+  return defineRemoteStep({
+    name,
+    stage: 0,
+    kind: 'remote',
+    delivery: 'lookup',
+    retry,
+    runSeconds: 1,
+    input: z.string(),
+    output: z.string(),
+    target: (input) => input,
+    call: (_context, _input, _key, signal) =>
+      new Promise((resolve) => {
+        signal.addEventListener('abort', () => resolve(ok('late')), { once: true });
+      }),
+    lookup: async () => ok(found),
+  });
+}
+
+/**
+ * The failure code and message a run's latest step_unknown event keeps.
+ * @param fence The run's fence.
+ * @returns The code and the message, each null when the event keeps none.
+ */
+async function unknownFailure(fence: Fence): Promise<unknown> {
+  return database()
+    .selectFrom('step_events')
+    .select([
+      sql<unknown>`data->'failure'->>'code'`.as('code'),
+      sql<unknown>`data->'failure'->>'message'`.as('message'),
+    ])
+    .where('run_id', '=', fence.runId)
+    .where('type', '=', 'step_unknown')
+    .orderBy('n', 'desc')
+    .executeTakeFirstOrThrow();
 }
 
 /**
