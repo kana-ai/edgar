@@ -5,6 +5,7 @@ import { errors } from '../error';
 import {
   approvalQuestion,
   holdQuestion,
+  outsideText,
   ranOf,
   stoppedText,
   withEvidence,
@@ -22,7 +23,7 @@ import {
   type Halt,
   type HoldAnswer,
 } from '../shared/state';
-import { blocking, personFindings } from '../verdicts/review';
+import { blocking, outsideFindings, personFindings } from '../verdicts/review';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
@@ -183,7 +184,10 @@ export async function released(
   const found = problem(errors, 'error_flow_stopped', {
     question: 'the question about the unproven change',
   });
-  return ok(await halted(ports, context, state.value, stoppedText, found));
+  const outside = outsideText(outsideFindings(state.value.rounds));
+  return ok(
+    await halted(ports, context, state.value, [stoppedText, ...outside].join('\n\n'), found),
+  );
 }
 
 /**

@@ -1066,28 +1066,29 @@ export async function watched(
 ): Promise<Result<z.infer<typeof PullWatch> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
   const link = pullLink(state.project.repository, state.pull);
   const { stopped } = state.ci;
+  const outside = outsideText(outsideFindings(state.rounds));
   if (stopped !== null && stopped.reason !== 'unverified' && state.handed === undefined) {
     const checks = stopped.checks.join(', ') || 'none';
     const found = problem(errors, 'error_ci_stopped', { reason: stopped.reason, checks });
-    const text = ciStoppedText(link, stopped, ranOf(state).text);
+    const text = [ciStoppedText(link, stopped, ranOf(state).text), ...outside].join('\n\n');
     const ended = await halted(ports, context, state, text, found);
     const watch = state.unannounced === true ? { watch: watchOf(state) } : {};
     return ok(new Jump('ended', { ...ended.output, ...watch }));
   }
   const { vetting } = state;
   const event = state.handed === undefined ? 'draft' : (`draft-${state.handed}` as const);
-  if (stopped !== null)
-    await comment(ports, context, state, event, ciStoppedText(link, stopped, ranOf(state).text));
-  else if (vetting.verdict === 'hold')
+  if (stopped !== null) {
+    const text = [ciStoppedText(link, stopped, ranOf(state).text), ...outside].join('\n\n');
+    await comment(ports, context, state, event, text);
+  } else if (vetting.verdict === 'hold')
     await comment(
       ports,
       context,
       state,
       event,
-      [
-        heldText(link, vetting.riskReason, vetting.question, heldHow(state)),
-        ...outsideText(outsideFindings(state.rounds)),
-      ].join('\n\n'),
+      [heldText(link, vetting.riskReason, vetting.question, heldHow(state)), ...outside].join(
+        '\n\n',
+      ),
     );
   if (state.overrode !== undefined)
     await comment(

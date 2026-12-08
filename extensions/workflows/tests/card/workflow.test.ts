@@ -166,6 +166,7 @@ const loopOnly = new Set([
   'fixed',
   'park',
   'answered',
+  'restore',
   'hold',
   'released',
   'pace-wait',
@@ -1712,6 +1713,7 @@ describe('who may push', () => {
       'idempotent',
       'idempotent',
       'idempotent',
+      'idempotent',
       'lookup',
       'lookup',
       'lookup',
@@ -2302,8 +2304,46 @@ describe('the bouncer', () => {
     ]);
   });
 
+  test.each([
+    ['a finding the bouncer dropped', 'f1'],
+    ['an id no finding has', 'f9'],
+    ['itself', 'f2'],
+    ['nothing', null],
+  ])('a duplicate of %s goes back to the bouncer once, then is upheld', async (_what, of) => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' },
+        { id: 'f2', path: 'src/button.ts', summary: 'Enter submits twice.' },
+      ],
+    });
+    const disproved = { id: 'f1', kind: 'disproved', reason: 'The guard stops it.' };
+    const twin = { id: 'f2', kind: 'duplicate', reason: 'Same root cause.', of };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [disproved, twin], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const asked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('f2 is dropped without a kind');
+    expect(asked[0]).not.toContain('f1 is dropped without a kind');
+    const kept = Reviewed.parse(state.stored.get('fix'));
+    expect(kept.rounds[0]?.upheld.map(({ id }) => id)).toEqual(['f2']);
+    expect(kept.rounds[0]?.dropped.map(({ finding, kind }) => [finding.id, kind])).toEqual([
+      ['f1', 'disproved'],
+    ]);
+  });
+
   test('a real defect outside the change is kept with its kind, never fixed, and named on the card and in the body under its own heading', async () => {
     const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [{ id: 'f1', path: 'src/legacy/date.ts', summary: 'Double submit on Enter.' }],
+    });
     const elsewhere = {
       id: 'f1',
       kind: 'unrelated',
@@ -2316,15 +2356,35 @@ describe('the bouncer', () => {
     expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
     const opened = comments(state)[0]?.[1] ?? '';
     expect(opened).toContain('real defect outside this change');
-    expect(opened).toContain('- Double submit on Enter (src/button.ts)');
+    expect(opened).toContain('- Double submit on Enter (src/legacy/date.ts)');
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
       '<summary>Code review - 1 round: 0 fixed, 1 outside this change</summary>',
     );
     expect(body).toContain(
-      'Real defects found outside this change, not fixed here:\n- `src/button.ts`: Double submit on Enter.',
+      'Real defects found outside this change, not fixed here:\n- `src/legacy/date.ts`: Double submit on Enter.',
     );
     expect(body).not.toContain('Set aside');
+  });
+
+  test('a finding in a file the change touches is never dropped as unrelated: it goes back to the bouncer once, then is upheld and fixed', async () => {
+    const state = world();
+    const elsewhere = { id: 'f1', kind: 'unrelated', reason: 'An older bug in this file.' };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [elsewhere], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const asked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('f1 is dropped without a kind');
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld'));
+    expect(fix).toContain('src/button.ts: Double submit on Enter.');
+    expect(comments(state)[0]?.[1] ?? '').not.toContain('outside this change');
   });
 
   test('problems the bouncer found itself are upheld beside the reviewer findings and reach the fixer', async () => {
@@ -5068,6 +5128,71 @@ describe('no question after implementation', () => {
       expect(state.drafts[0]?.body).toContain(
         'Still open when the review stopped, not fixed:\n- `src/button.ts`: Double submit on Enter.',
       );
+      expect(state.drafts[0]?.body).not.toContain('Fixed after review');
+    },
+  );
+
+  test('a review loop that never gets clean with a rated blocker left plans again twice, then ends declined', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        {
+          id: 'f1',
+          path: 'src/button.ts',
+          severity: 'blocker',
+          summary: 'Double submit on Enter.',
+        },
+      ],
+    });
+    state.replies.bounce = upheld;
+    state.effects.fix = [fixTo('tree-1', upheld), fixTo('tree-1', upheld), fixTo('tree-1', upheld)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+    expect(state.drafts).toHaveLength(0);
+  });
+
+  test.each([
+    ['a minor finding', 'minor', true, true],
+    ['a blocker', 'blocker', true, false],
+    ['a minor finding under a sandbox that saves no commit', 'minor', false, false],
+  ])(
+    'a fixer that refuses %s after the run planned again twice ships the last reviewed tree held only when no blocker is left and a round saved it',
+    async (_what, severity, saves, ships) => {
+      const state = world();
+      state.protectsCheckoutHistory = saves;
+      state.replies.review = JSON.stringify({
+        findings: [
+          { id: 'f1', path: 'src/button.ts', severity, summary: 'Double submit on Enter.' },
+        ],
+      });
+      state.replies.bounce = upheld;
+      state.replies.fix = JSON.stringify({ refusal: 'The fix needs a change to the public API.' });
+      const driven = await drive(flow(state), state, team);
+      expect(driven.failure).toBeUndefined();
+      expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(3);
+      expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+      if (!ships) {
+        expect(driven.cancelled?.code).toBe('error_flow_declined');
+        expect(driven.reached).not.toContain('restore');
+        return;
+      }
+      expect(driven.cancelled).toBeUndefined();
+      const restoredAt = driven.reached.indexOf('restore');
+      expect(driven.reached.slice(restoredAt - 1, restoredAt + 2)).toEqual([
+        'fixed',
+        'restore',
+        'collect',
+      ]);
+      const saved = Reviewed.parse(state.stored.get('fix')).slot.saved;
+      expect(state.log).toContain(`place:${saved}`);
+      expect(state.drafts).toHaveLength(1);
+      expect(state.log).not.toContain('forge:ready');
+      const body = state.drafts[0]?.body ?? '';
+      expect(body).toContain(
+        'Still open when the review stopped, not fixed:\n- `src/button.ts`: Double submit on Enter.',
+      );
+      expect(body).not.toContain('Fixed after review');
     },
   );
 

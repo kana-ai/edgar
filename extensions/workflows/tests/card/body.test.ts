@@ -253,10 +253,11 @@ describe('pullText', () => {
     expect(clean).toContain(
       '<summary>Code review - 1 round, nothing to fix</summary>\n\n1 review round: 0 findings upheld, 0 fixed, 0 dropped.\n\nThe review found nothing to fix.\n\n</details>',
     );
+    const reset = { id: 'f3', path: 'src/form.ts', summary: 'The form resets early.' };
     const shipped = pullText({
       ...input,
       rounds: [
-        round(1, { upheld: [doubleSubmit] }),
+        round(1, { upheld: [reset, doubleSubmit] }),
         round(2, { upheld: [doubleSubmit], dropped: [{ finding: styling, reason: 'No.' }] }),
       ],
     }).body;
@@ -267,7 +268,7 @@ describe('pullText', () => {
         '2 review rounds: 2 findings upheld, 1 fixed, 1 dropped.',
         '',
         'Fixed after review:',
-        '- `src/button.ts`: Double submit on Enter.',
+        '- `src/form.ts`: The form resets early.',
         '',
         'Still open when the review stopped, not fixed:',
         '- `src/button.ts`: Double submit on Enter.',
@@ -275,6 +276,13 @@ describe('pullText', () => {
         'Set aside by a second reading, not fixed:',
         '- `src/button.css`: The colour is off.',
       ].join('\n'),
+    );
+    const unfixed = pullText({
+      ...input,
+      rounds: [round(1, { upheld: [doubleSubmit] }), round(2, { upheld: [doubleSubmit] })],
+    }).body;
+    expect(unfixed).toContain(
+      '<summary>Code review - 2 rounds: 0 fixed, 1 still open</summary>\n\n2 review rounds: 1 finding upheld, 0 fixed, 0 dropped.\n\nStill open when the review stopped, not fixed:',
     );
   });
 

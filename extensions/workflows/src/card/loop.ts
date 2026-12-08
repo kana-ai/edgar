@@ -1,5 +1,5 @@
 import { err, ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
-import { Jump, type LocalContext } from '@edgar/engine';
+import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import {
@@ -284,7 +284,7 @@ async function stuck(
 }
 
 /**
- * Tells whether a review round that stopped the loop short of clean still ships, since only a blocker blocks shipping: the run planned again as often as it may, and its last review read the change, the tree the checks ran on, and upholds no blocker, so what is left goes to the verifier listed as open on a held draft instead of ending the run. A fixer's refusal never ships this way, since no check saw its edits.
+ * Tells whether a loop that stopped short of clean still ships, since only a blocker blocks shipping: the run planned again as often as it may, and its last review read the change and upholds no blocker, so what is left goes to the verifier listed as open on a held draft instead of ending the run. A review round stops on the tree the checks ran on; a fixer's refusal ships only the tree the last round saved, as `restored` puts back.
  * @param state The reviewed state.
  * @returns Whether the change goes on to the evidence before the verifier.
  */
@@ -431,11 +431,11 @@ function oneMoreRound(state: z.infer<typeof Reviewed>): LoopNext {
 }
 
 /**
- * Reads the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review; a refusal keeps the fixer's edits and sends the plan back to the planner with the refusal, the findings upheld and the files the work changes, so a finding that needs another file or another approach gets a plan that covers it; nobody is asked.
+ * Reads the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review; a refusal keeps the fixer's edits and sends the plan back to the planner with the refusal, the findings upheld and the files the work changes, so a finding that needs another file or another approach gets a plan that covers it; once the run planned again as often as it may, a refusal with no blocker upheld puts the checkout back at the tree the last round saved and ships it held with those findings open, and any other ends the run; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The fixer's reply.
- * @returns A jump to verify with the proved state, the jump to the planner, the end of the run once the run planned again as often as it may, the jump back to the fixer for a reply that does not match, or the failure.
+ * @returns A jump to verify with the proved state, the jump to the planner, the jump that puts back the last reviewed tree, the end of the run once the run planned again as often as it may, the jump back to the fixer for a reply that does not match, or the failure.
  */
 export async function fixed(
   ports: CardPorts,
@@ -444,7 +444,7 @@ export async function fixed(
 ): Promise<
   Result<
     Jump<
-      'verify' | 'plan' | 'ended' | 'fix',
+      'verify' | 'plan' | 'ended' | 'fix' | 'restore',
       | z.infer<typeof Proved>
       | z.infer<typeof Reviewed>
       | z.infer<typeof Triaged>
@@ -460,7 +460,30 @@ export async function fixed(
   if (read.value instanceof Jump) return ok(read.value);
   const next = afterFix(read.value.state, read.value.value);
   if (next.kind === 'verify') return ok(new Jump('verify', next.state));
+  if (shipsOpen(next.state) && next.state.slot.saved !== undefined)
+    return ok(new Jump('restore', { ...next.state, stopped: next.reason }));
   return ok(await stuck(ports, context, next.state, next.reason));
+}
+
+/**
+ * Puts the checkout back at the tree the last review round saved, the one the checks and that review read, over the edits of a fixer that refused, so a change that ships with findings open never carries edits no check saw.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The reviewed state, whose checkout the last round saved.
+ * @param signal Stops the reset.
+ * @returns The state at the saved tree, or the failure.
+ */
+export async function restored(
+  ports: CardPorts,
+  context: StepContext,
+  state: z.infer<typeof Reviewed>,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof Reviewed>, CallFailure>> {
+  const { saved } = state.slot;
+  if (saved === undefined) throw new Error('only a checkout a round saved is put back');
+  const path = await ports.place(context, state.project.repository, saved, signal);
+  if (!path.ok) return path;
+  return ok({ ...state, slot: { ...state.slot, path: path.value } });
 }
 
 /**

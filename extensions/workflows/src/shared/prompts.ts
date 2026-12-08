@@ -1020,13 +1020,22 @@ const everyDefect =
 /** The kinds a bouncer may drop a finding with, as its JSON names them. */
 const dropKinds = DropKind.options.map((kind) => `"${kind}"`).join(' | ');
 
-/** What the bouncer upholds: every defect it showed, whatever its severity and wherever the change reaches it, a test that cannot fail included. */
-const upholdRule =
-  "Uphold every defect you reproduced, or showed from the code when you decide by reading, whatever its severity: in the change's own lines, in a file it touches, or in code it calls or depends on, which the fixer may change too. Never drop a finding because it is small: a minor defect is upheld and fixed. A test that cannot fail, one whose check you can remove while every test still passes, is a defect: uphold it.";
+/**
+ * What the bouncer upholds: every defect it showed, whatever its severity, wherever the change reaches, a test that cannot fail included. On a change Edgar made the fixer may change code the change calls too; on a person's pull request only the files it changes are fixed, and a defect elsewhere is reported to its author.
+ * @param person Whether the change is a person's pull request.
+ * @returns The rule.
+ */
+function upholdRule(person: boolean): string {
+  const reach = person
+    ? '. A defect in a file the pull request does not change is upheld too, and reported to its author as found and not fixed, since nothing outside the files they changed is pushed to their branch'
+    : ', which the fixer may change too';
+  const minor = person ? 'upheld' : 'upheld and fixed';
+  return `Uphold every defect you reproduced, or showed from the code when you decide by reading, whatever its severity: in the change's own lines, in a file it touches, or in code it calls or depends on${reach}. Never drop a finding because it is small: a minor defect is ${minor}. A test that cannot fail, one whose check you can remove while every test still passes, is a defect: uphold it.`;
+}
 
 /** The only kinds the bouncer may drop a finding with, each said in plain words, and what a drop without one does. */
 const dropRule =
-  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with that finding\'s id in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, which is listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
+  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with the id of a finding you upheld or found yourself in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, never in a file the change touches, which is listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
 
 /** How a reply marks a finding only a person can check, as card.to-pr's reviewer and the bouncer name it. */
 const personField = '"personCheck"?: true';
@@ -1118,7 +1127,7 @@ export function applyPrompt(state: Posted): string {
   const findings = state.review.findings.filter((finding) => chosen.has(finding.id));
   const { reviewed } = state.review;
   return [
-    'Apply these review findings to this pull request. Change the checkout so each is fixed. The suggested code is what the review proposed for those lines; use it as guidance. Change only what the findings need. Edit files only: do not commit or push.',
+    'Apply these review findings to this pull request. Change the checkout so each is fixed. The suggested code is what the review proposed for those lines; use it as guidance. Change only what the findings need, and only in files this pull request already changes. Edit files only: do not commit or push.',
     ...(reviewed === undefined
       ? []
       : [
@@ -1244,7 +1253,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     ...instructed(state.instructions),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
     sessionLimits,
-    upholdRule,
+    upholdRule(state.context !== undefined),
     dropRule,
     `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "kind": ${dropKinds}, "reason": string, "of"?: string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each defect you found yourself and reproduced, whatever its severity, rated ${severityWords}, or leave it [].`,
     ...changeSummary(state),
