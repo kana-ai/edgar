@@ -290,7 +290,7 @@ export async function branched(
 ): Promise<Result<z.infer<typeof Branched>, CallFailure>> {
   const team = teamOnly(state);
   if (!team.ok) return team;
-  const project = await current(ports, context, state);
+  const project = await current(ports, context, state, signal);
   if (!project.ok) return project;
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;

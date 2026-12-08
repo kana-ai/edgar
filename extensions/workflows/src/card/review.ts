@@ -484,7 +484,7 @@ export async function judged(
   state: z.infer<typeof Bounced>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Reviewed>, CallFailure>> {
-  const project = await current(ports, context, state);
+  const project = await current(ports, context, state, signal);
   if (!project.ok) return project;
   const tree = await ports.tree(state.slot, signal);
   if (!tree.ok) return tree;

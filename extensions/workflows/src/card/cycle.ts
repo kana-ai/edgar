@@ -422,7 +422,7 @@ export async function cycled(
   key: CallKey,
 ): Promise<Result<DraftedState, CallFailure>> {
   if (settled(state.ci)) return ok(state);
-  const project = await current(ports, context, state);
+  const project = await current(ports, context, state, signal);
   if (!project.ok) return project;
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
