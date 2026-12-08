@@ -15,11 +15,11 @@ const MergeAnswer = z.union([
   z.strictObject({ refusal: prose(1000) }),
 ]);
 
-/** How many catch-ups of a run may fail before each next failure parks on a person. */
+/** How many catch-ups of a run may fail before Edgar stops catching up and leaves the pull request open as it is. */
 const catchUpTries = 2;
 
 /**
- * Counts a failed catch-up: the first goes back to merge the base once more from the pull request's head; the second, and each one after it, owes one question and parks on a person, never closing the pull request.
+ * Counts a failed catch-up: the first goes back to merge the base once more from the pull request's head; the second makes Edgar stop catching up itself and say why on the card, never closing the pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param state The drafted state of the failed catch-up.

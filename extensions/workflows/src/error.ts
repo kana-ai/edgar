@@ -206,7 +206,7 @@ export const errors = {
   error_protected_path: {
     kind: 'denied',
     description: 'The change touches paths the project marks protected: #{paths}.',
-    fix: 'A person decides: answer the question to let the change through, or make it by hand.',
+    fix: 'Only a person can clear a protected path: answer the question about it when the run asks one; otherwise make the change by hand.',
   },
   error_forge_unknown: {
     kind: 'not_found',
