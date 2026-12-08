@@ -378,10 +378,28 @@ export interface Pushed {
 }
 
 /**
- * Lists the files to commit: the paths changed now, only those recorded before the checks ran, and the held paths the checkout holds as its commit has them again; none of them protected unless a person cleared it, all scanned for credentials first and read from the slot.
+ * Refuses a push that sends a path the project marks never_edit, before anything is committed.
+ * @param root The checkout's folder.
+ * @param globs The project's never_edit globs.
+ * @param paths The paths the push sends.
+ * @returns Nothing, or the stop that names each such path once.
+ */
+function neverEdited(
+  root: string,
+  globs: readonly string[],
+  paths: readonly string[],
+): Result<void, CallFailure> {
+  const touched = [...new Set(protectedPaths(root, globs, paths))];
+  return touched.length === 0
+    ? ok(undefined)
+    : err(stop(problem(errors, 'error_never_edit_path', { paths: touched.join(', ') })));
+}
+
+/**
+ * Lists the files to commit: the paths changed now, only those recorded before the checks ran, and the held paths the checkout holds as its commit has them again; none of them never_edit, none protected unless a person cleared it, all scanned for credentials first and read from the slot.
  * @param ports The ports.
  * @param slot The checkout.
- * @param guarded The project's protected globs, the protected paths a person cleared, and the paths the branch held.
+ * @param guarded The project's never_edit globs, its protected globs, the protected paths a person cleared, and the paths the branch held.
  * @param signal Stops the reads and the scan.
  * @returns The files with the paths changed now, or the stop.
  */
@@ -389,6 +407,7 @@ async function filesOf(
   ports: CardPorts,
   slot: SlotFacts,
   guarded: {
+    readonly neverEdit: readonly string[];
     readonly globs: readonly string[];
     readonly cleared: readonly string[];
     readonly held: readonly string[];
@@ -406,6 +425,8 @@ async function filesOf(
   if (!paths.ok)
     return err(stop(problem(errors, 'error_paths_unrecorded', { paths: paths.error.join(', ') })));
   const sent = [...paths.value, ...guarded.held.filter((path) => !paths.value.includes(path))];
+  const barred = neverEdited(slot.path, guarded.neverEdit, sent);
+  if (!barred.ok) return barred;
   const touched = protectedPaths(slot.path, guarded.globs, sent).filter(
     (path) => !guarded.cleared.includes(path),
   );
@@ -423,20 +444,22 @@ async function filesOf(
 }
 
 /**
- * The commits a push sends: the change as one commit, or the commits the review rounds saved, each as git holds it, the last on top; a protected path any of them touches that no person cleared ends the run.
- * @param target The checkout, the project's protected globs and the paths a person cleared.
+ * The commits a push sends: the change as one commit, or the commits the review rounds saved, each as git holds it, the last on top; a never_edit path any of them touches, or a protected path no person cleared, ends the run.
+ * @param target The checkout, the project's never_edit globs, its protected globs and the paths a person cleared.
  * @param one The change as one commit.
  * @param history The saved commits, oldest first, none to send the change as one commit.
  * @returns The top commit with the commits under it, or the stop.
  */
 function layered(
-  target: Pick<PushTarget, 'slot' | 'kept'>,
+  target: Pick<PushTarget, 'slot' | 'kept' | 'project'>,
   one: Pick<CommitRequest, 'message' | 'files'>,
   history: readonly Pick<CommitRequest, 'message' | 'files'>[],
 ): Result<Pick<CommitRequest, 'message' | 'files' | 'history'>, CallFailure> {
   const top = history.at(-1);
   if (top === undefined) return ok(one);
   const paths = history.flatMap((commit) => commit.files.map((file) => file.path));
+  const barred = neverEdited(target.slot.path, target.project.neverEdit, paths);
+  if (!barred.ok) return barred;
   const touched = protectedPaths(target.slot.path, target.kept?.globs ?? [], paths).filter(
     (path) => !(target.kept?.cleared ?? []).includes(path),
   );
@@ -446,7 +469,7 @@ function layered(
 }
 
 /**
- * Commits the recorded paths on a branch with the checkout's commit, or the commit it is pushed onto, as the expected head, after the credential scan, signed off when the project's repository asks for it, with each path an earlier push changed that the checkout put back; the commits the review rounds saved go instead of one commit when given, in one move of the branch. An empty change, a protected path no person cleared, and a branch that moved, end the run.
+ * Commits the recorded paths on a branch with the checkout's commit, or the commit it is pushed onto, as the expected head, after the credential scan, signed off when the project's repository asks for it, with each path an earlier push changed that the checkout put back; the commits the review rounds saved go instead of one commit when given, in one move of the branch. An empty change, a never_edit path, a protected path no person cleared, and a branch that moved, end the run.
  * @param ports The ports.
  * @param target Who asked, the project, the checkout and the branch.
  * @param message The commit message.
@@ -466,6 +489,7 @@ export async function pushed(
   const forge = forgeOf(ports, target.project.mount);
   if (!forge.ok) return forge;
   const guarded = {
+    neverEdit: target.project.neverEdit,
     globs: target.kept?.globs ?? [],
     cleared: target.kept?.cleared ?? [],
     held: target.merge === undefined ? (target.held ?? []) : [],

@@ -193,7 +193,7 @@ describe('sessionUnit', () => {
 });
 
 describe('readOnlyPaths', () => {
-  test('lists the existing paths a protected glob matches, leaving out .git and symbolic links', async () => {
+  test('lists the existing paths a never_edit glob matches, leaving out .git and symbolic links', async () => {
     const slot = await mkdtemp(join(tmpdir(), 'edgar-slot-'));
     await mkdir(join(slot, 'certs'));
     await mkdir(join(slot, '.git'));

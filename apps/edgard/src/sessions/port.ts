@@ -109,7 +109,7 @@ async function open(
         request.timeoutMinutes ??
         slot.value.stages[request.step]?.timeout_minutes ??
         DEFAULT_STAGE_TIMEOUT_MINUTES,
-      protected: slot.value.protected,
+      neverEdit: slot.value.neverEdit,
       tools: slot.value.pinned === undefined ? tools.value.tools : pinnedTools(tools.value.tools),
       guidance,
       logs,

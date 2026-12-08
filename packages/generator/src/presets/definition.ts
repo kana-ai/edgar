@@ -11,10 +11,11 @@ export interface PresetRepository {
   readonly forge?: string;
 }
 
-/** A project `edgar init` writes, with the protected paths, analysis checkout, whether its sessions may install, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts, added approvals, slot environment, dev stack and workflow knobs its edgar.toml carries; none unless set. */
+/** A project `edgar init` writes, with the protected and never_edit paths, analysis checkout, whether its sessions may install, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts, added approvals, slot environment, dev stack and workflow knobs its edgar.toml carries; none unless set. */
 export interface PresetProject {
   readonly name: string;
   readonly protected?: readonly string[];
+  readonly never_edit?: readonly string[];
   readonly analyze?: boolean;
   readonly allow_installs?: boolean;
   readonly bug_labels?: readonly string[];

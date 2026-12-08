@@ -196,30 +196,47 @@ describe("a team member's instruction from the card", () => {
   });
 });
 
-describe('protected paths in triage and the plan', () => {
+describe('protected and never_edit paths in triage, the plan and the implementer', () => {
   const guarded = () => {
-    const state = seenState();
-    return { ...state, project: { ...state.project, protected: ['CLAUDE.md', '.claude/**'] } };
+    const state = reviewable();
+    return {
+      ...state,
+      project: {
+        ...state.project,
+        protected: ['CLAUDE.md', '.claude/**'],
+        neverEdit: ['certs/**'],
+      },
+    };
   };
 
-  test('names the paths only a person changes, and says what triage and the planner do about them', () => {
-    const triage = triagePrompt(guarded());
-    expect(triage).toContain(
-      'Only a person changes these paths of this project: CLAUDE.md, .claude/**.',
-    );
-    expect(triage).toContain('decide "person"');
-    const plan = planPrompt(Triaged.parse({ ...guarded(), reason: 'Do it.', replan: null }));
-    expect(plan).toContain(
-      'Only a person changes these paths of this project: CLAUDE.md, .claude/**.',
-    );
-    expect(plan).toContain('Never list one in paths.');
+  test('names the protected paths as editable, approved by the person who merges, and never says an agent cannot edit them', () => {
+    for (const prompt of [
+      triagePrompt(guarded()),
+      planPrompt(guarded()),
+      implementPrompt(guarded()),
+    ]) {
+      expect(prompt).toContain(
+        'This project marks these paths protected: CLAUDE.md, .claude/**. Change one when the card needs it; the pull request names each one the change touches, and the person who merges approves it.',
+      );
+      expect(prompt).not.toContain('Only a person changes');
+    }
   });
 
-  test('says nothing of protected paths when the project has none', () => {
-    expect(triagePrompt(seenState())).not.toContain('Only a person changes');
-    expect(
-      planPrompt(Triaged.parse({ ...seenState(), reason: 'Do it.', replan: null })),
-    ).not.toContain('Only a person changes');
+  test('names the never_edit paths, and says what triage, the planner and the implementer do about them', () => {
+    const lead = 'Agents never read or edit these paths of this project: certs/**.';
+    const triage = triagePrompt(guarded());
+    expect(triage).toContain(
+      `${lead} When the card asks only for a change to one of them, decide "person"`,
+    );
+    expect(planPrompt(guarded())).toContain(`${lead} Never list one in paths.`);
+    expect(implementPrompt(guarded())).toContain(`${lead} When the plan cannot be carried out`);
+  });
+
+  test('says nothing of either when the project lists none', () => {
+    for (const prompt of [triagePrompt(seenState()), implementPrompt(reviewable())]) {
+      expect(prompt).not.toContain('marks these paths protected');
+      expect(prompt).not.toContain('Agents never read or edit');
+    }
   });
 });
 

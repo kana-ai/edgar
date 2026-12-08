@@ -317,6 +317,7 @@ export function world(): World {
       signOff: false,
       labels: [],
       protected: [],
+      neverEdit: [],
       notices: [],
       bugLabels: ['bug'],
       approvals: [],

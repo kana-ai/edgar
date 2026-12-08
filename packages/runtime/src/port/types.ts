@@ -32,7 +32,7 @@ export interface SessionBudget {
   readonly runCapMicroUsd: MicroUsd | null;
 }
 
-/** Everything a runtime needs to start a session; there is no field that turns the guard off; `resume` continues the conversation the session id already holds; `project` names the project whose cache the session reads; `protected` the project's protected globs, which its unit makes read-only. */
+/** Everything a runtime needs to start a session; there is no field that turns the guard off; `resume` continues the conversation the session id already holds; `project` names the project whose cache the session reads; `neverEdit` the project's never_edit globs, which its unit makes read-only and its guard keeps every read and edit off. */
 export interface SessionSpec {
   readonly sessionId: SessionId;
   readonly runId: RunId;
@@ -45,7 +45,7 @@ export interface SessionSpec {
   readonly policy: PermissionPolicy;
   readonly slot: string | null;
   readonly project?: string;
-  readonly protected?: readonly string[];
+  readonly neverEdit?: readonly string[];
   /** The most characters of a shell command's output the session keeps in its context; none keeps the runtime's own limit. */
   readonly toolOutputCap?: number;
   readonly guardSocket: string;

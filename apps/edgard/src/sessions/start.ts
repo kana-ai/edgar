@@ -242,7 +242,7 @@ export async function startSession(
   const { proxy } = dependencies;
   const policy = policyOf(
     prepared.tools,
-    { root: prepared.slot, globs: prepared.protected },
+    { root: prepared.slot, globs: prepared.neverEdit },
     prepared.allowInstalls,
   );
   const environment = await resumed(dependencies, prepared, signal);

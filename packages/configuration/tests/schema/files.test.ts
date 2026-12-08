@@ -1296,6 +1296,31 @@ describe('protected paths in a project file', () => {
       error: [{ code: 'error_invalid_value' }],
     });
   });
+
+  test('keeps each never_edit glob apart from the protected ones, and none by default', () => {
+    expect(parseTomlFile(path, project, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { project: { never_edit: [] } },
+    });
+    const text = protecting('protected = ["docs/**"]\nnever_edit = ["certs/**"]');
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({
+      ok: true,
+      value: { project: { protected: ['docs/**'], never_edit: ['certs/**'] } },
+    });
+  });
+
+  test.each([
+    ['a path that leaves the repository', 'never_edit = ["../other/**"]'],
+    [
+      'more than 50 globs',
+      `never_edit = [${Array.from({ length: 51 }, (_, index) => `"p${index}"`).join(', ')}]`,
+    ],
+  ])('refuses a never_edit list with %s', (_case, line) => {
+    expect(parseTomlFile(path, protecting(line), ProjectFile)).toMatchObject({
+      ok: false,
+      error: [{ code: 'error_invalid_value' }],
+    });
+  });
 });
 
 describe('bug labels in a project file', () => {

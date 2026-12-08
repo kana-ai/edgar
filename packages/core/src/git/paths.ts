@@ -29,9 +29,9 @@ export function recordedPaths(
 }
 
 /**
- * Lists the paths a project's protected globs match, so a change to one waits for a person.
+ * Lists the paths a project's path globs match, such as its protected globs, which the pull request names for the person who merges, or its never_edit globs, which no change touches.
  * @param root The checkout's folder.
- * @param globs The protected globs, relative to the checkout, as `Bun.Glob` reads them.
+ * @param globs The globs, relative to the checkout, as `Bun.Glob` reads them.
  * @param paths The paths, relative to the checkout or absolute inside it.
  * @returns Each matched path relative to the checkout, in order; a path outside the checkout matches nothing.
  */

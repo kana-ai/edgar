@@ -76,15 +76,28 @@ export function card(state: Pick<z.infer<typeof Seen>, 'input'>): string {
 }
 
 /**
- * Names the paths of the project only a person changes, with what the agent does about them, since a change that touches one waits for a person and an agent session cannot edit one.
+ * Names the protected paths of the project: an agent changes one when the card needs it, and the person who merges approves it, as the pull request names it under Open before merge.
  * @param state Any state with the run's project.
- * @param ask What the agent does when the card needs one of them changed.
  * @returns The note, or nothing when the project protects no path.
  */
-function protectedNote(state: Pick<z.infer<typeof Seen>, 'project'>, ask: string): string[] {
+function protectedNote(state: Pick<z.infer<typeof Seen>, 'project'>): string[] {
   const globs = state.project.protected;
   if (globs.length === 0) return [];
-  return [`Only a person changes these paths of this project: ${globs.join(', ')}. ${ask}`];
+  return [
+    `This project marks these paths protected: ${globs.join(', ')}. Change one when the card needs it; the pull request names each one the change touches, and the person who merges approves it.`,
+  ];
+}
+
+/**
+ * Names the never_edit paths of the project, with what the agent does about them, since an agent session can neither read nor edit one and a push that touches one is refused.
+ * @param state Any state with the run's project.
+ * @param ask What the agent does when the card needs one of them changed.
+ * @returns The note, or nothing when the project lists none.
+ */
+function neverEditNote(state: Pick<z.infer<typeof Seen>, 'project'>, ask: string): string[] {
+  const globs = state.project.neverEdit;
+  if (globs.length === 0) return [];
+  return [`Agents never read or edit these paths of this project: ${globs.join(', ')}. ${ask}`];
 }
 
 /** What the last refusal means to a prompt after the change got past it. */
@@ -586,7 +599,8 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...closeNote(state.input, 'triage'),
     ...retriageNote(state),
     ...moveNote(state),
-    ...protectedNote(
+    ...protectedNote(state),
+    ...neverEditNote(
       state,
       'When the card asks only for a change to one of them, decide "person" and say which file a person must change.',
     ),
@@ -907,7 +921,8 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     ...planMoveNote(state),
     ...planProofNote(state),
     ...neighbourLines(state),
-    ...protectedNote(
+    ...protectedNote(state),
+    ...neverEditNote(
       state,
       'Never list one in paths. When the change cannot be made without one, reply with a decline that says which file a person must change.',
     ),
@@ -945,6 +960,11 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
     ...analysed(state),
     ...refused(state, 'Your last attempt was refused; fix that first.'),
     ...instructed(state.instructions),
+    ...protectedNote(state),
+    ...neverEditNote(
+      state,
+      'When the plan cannot be carried out without one, change nothing and reply with a replan that says which file a person must change.',
+    ),
     dependencyVersions,
     `${installsOf(state.project)} ${tryFirst}`.trim(),
     ownChoices,
