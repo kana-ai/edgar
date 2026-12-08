@@ -67,18 +67,6 @@ export function briefOf(choice: string, ...happened: readonly string[]): string 
   return choice;
 }
 
-/**
- * Takes a model's own question as the brief when it is one sentence on one line that fits and ends in a question mark, and the fallback otherwise, so a brief is never cut.
- * @param question The model's question.
- * @param fallback The brief to use instead.
- * @returns The brief.
- */
-export function ownBrief(question: string, fallback: string): string {
-  const folded = question.replace(/\s+/g, ' ').trim();
-  const one = folded.endsWith('?') && !sentenceBreak.test(folded.slice(0, -1));
-  return folded.length <= longestBrief && one ? folded : fallback;
-}
-
 /** The choice a parked CI repair or catch-up offers. */
 const onceMoreChoice = 'Should I try once more, or stop?';
 
@@ -840,20 +828,17 @@ export function decidedComment(label: string, because: string): string {
 export type NoticeItem = Pick<RunInput['item'], 'upstreamId' | 'key' | 'url' | 'title'>;
 
 /**
- * The question a change the verifier held parks with, before any branch or pull request.
- * @param riskReason The verifier's reason for the risk.
- * @param question The question the verifier wrote for a person, when it held the change itself.
- * @returns The question, with where to answer, and its brief: the verifier's own question when it fits, else the risk.
+ * The question a project's own approval gate parks with, before any branch or pull request, when the change touches a protected path or the verifier held it: the risk as a statement, then the project's one choice.
+ * @param riskReason The reason for the risk.
+ * @returns The question, with where to answer, and its brief.
  */
-export function holdQuestion(riskReason: string, question?: string): Asking {
-  const asked =
-    question === undefined ? '' : ` ${sentence(clip(question, 240)).replace(/[.!]$/, '?')}`;
+export function holdQuestion(riskReason: string): Asking {
   const choice = 'Should I open the pull request anyway, or stop?';
   const opening = 'Before opening a pull request, I found a risk a person should judge';
   const risk = briefOf(choice, `${opening}: ${riskReason}`, opening);
   return {
-    prompt: `${opening}. ${sentence(clip(riskReason, 160))}${asked} ${choice} ${answerWhere}`,
-    brief: question === undefined ? risk : ownBrief(question, risk),
+    prompt: `${opening}. ${sentence(clip(riskReason, 160))} ${choice} ${answerWhere}`,
+    brief: risk,
   };
 }
 
@@ -916,48 +901,6 @@ export function approvalQuestion(ran: string): Asking {
       'My change is ready, and this project asks a person to approve before I open a pull request',
     ),
   };
-}
-
-/**
- * The question a held draft asks, or its one reminder: its link, that it is a draft and not ready for review, each check only a person can run, then each finding review left open for a person to look at, and the answers, closing it only where the forge can; any other reply revises it.
- * @param link The pull request's link.
- * @param holds Each check a person must run, and each finding review left open.
- * @param asked Whether this is the reminder, and whether the forge can close the pull request.
- * @returns The question, and the comment that words it on the card.
- */
-export function heldQuestion(
-  link: string,
-  holds: { readonly checks: readonly string[]; readonly open: readonly string[] },
-  asked: { readonly reminder: boolean; readonly closable: boolean },
-): Asking & { readonly comment: string } {
-  const { reminder, closable } = asked;
-  const opening = reminder
-    ? `A reminder: my pull request ${link} is still a draft, not ready for review.`
-    : `My pull request ${link} is a draft, not ready for review.`;
-  const listed = (heading: string, lines: readonly string[]) =>
-    lines.length === 0 ? [] : [heading, ...lines.map((line) => `- ${line}`)];
-  const prompt = [
-    opening,
-    ...listed('It waits on checks only a person can run:', holds.checks),
-    ...listed('Findings my review left open, for a person to look at:', holds.open),
-    closable
-      ? 'Once a person checked these, should I mark it ready, or close it?'
-      : 'Once a person checked these, should I mark it ready?',
-  ].join('\n');
-  const comment = [
-    prompt,
-    '',
-    'Reply with one of these answers as the first line of your comment:',
-    '- Checked, mark it ready',
-    ...(closable ? ['- Close the pull request'] : []),
-    '',
-    'Any other reply here or on the pull request is an instruction, and I revise the pull request with it.',
-  ].join('\n');
-  const brief = briefOf(
-    closable ? 'Should I mark it ready, or close it?' : 'Should I mark it ready?',
-    `My pull request ${link} is a draft`,
-  );
-  return { prompt, brief, comment };
 }
 
 /** What the reviser said it did with a comment, as the thread reply lists it. */

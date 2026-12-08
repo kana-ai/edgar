@@ -2408,6 +2408,48 @@ describe('a check only a person can run', () => {
     expect(comments(state).some(([, text]) => text.startsWith(told))).toBe(true);
   });
 
+  test('a draft Edgar left, held for what review left open, is never asked about: a word on it marks it ready and the run waits for the merge', async () => {
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    const drafted = Drafted.parse(plain.stored.get('watch'));
+    const left = { what: 'The payment retry', why: 'Upheld', path: 'src/pay.ts' };
+    const vetting = { ...drafted.vetting, verdict: 'hold' as const, leftOpen: [left] };
+    plain.stored.set('watch', { ...drafted, vetting, marked: 'draft' });
+    if (plain.open !== undefined) plain.open = { ...plain.open, draft: true };
+    plain.pulls.push({ number: 7, state: 'draft', url: 'u', head: made });
+    const watch = { mount: 'github', repository: 'octo/example', number: 7 };
+    const back = await drive(flow(plain), plain, watch, 'merge');
+    expect(back.failure).toBeUndefined();
+    expect(back.reached.slice(0, 6)).toEqual([
+      'merge',
+      'merged',
+      'ready',
+      'ready-next',
+      'watch',
+      'merge',
+    ]);
+    expect(plain.asked).toEqual([]);
+    expect(plain.open?.draft).toBe(false);
+  });
+
+  test("a run an earlier release left waiting on a held draft's question marks the pull request ready when its reminder is due, and reminds nobody", async () => {
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    const drafted = Drafted.parse(plain.stored.get('watch'));
+    const left = { what: 'The payment retry', why: 'Upheld', path: 'src/pay.ts' };
+    const vetting = { ...drafted.vetting, verdict: 'hold' as const, leftOpen: [left] };
+    plain.stored.set('watch', { ...drafted, vetting, marked: 'draft' });
+    if (plain.open !== undefined) plain.open = { ...plain.open, draft: true };
+    plain.pulls.push({ number: 7, state: 'remind', url: 'u', head: made, draft: true });
+    const remindAt = '2026-01-04T03:04:05.000Z';
+    const watch = { mount: 'github', repository: 'octo/example', number: 7, asked: true, remindAt };
+    const back = await drive(flow(plain), plain, watch, 'held');
+    expect(back.failure).toBeUndefined();
+    expect(back.reached.slice(0, 3)).toEqual(['held', 'held-heard', 'ready']);
+    expect(plain.asked).toEqual([]);
+    expect(plain.open?.draft).toBe(false);
+  });
+
   test('a draft woken at the merge wait that owes no question goes back to it with the end it was first given', async () => {
     const plain = world();
     await drive(flow(plain), plain, team);
@@ -4509,6 +4551,18 @@ describe('verify', () => {
     expect(ended.reached.slice(-2)).toEqual(['released', 'ended']);
     expect(ended.failure?.code).toBe('error_flow_stopped');
     expect(stopped.log).not.toContain('forge:branch');
+  });
+
+  test("a held change in a project that asks an approval states the verifier's risk, never puts its question to a person, and recommends opening the pull request", async () => {
+    const state = world();
+    state.project = { ...state.project, approvals: ['open_pr'] };
+    state.replies.vet = hold;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('hold');
+    expect(state.asked.map((entry) => entry.waitStep)).toEqual(['hold']);
+    expect(state.asked[0]?.prompt).toContain('no check drove it');
+    expect(state.asked[0]?.prompt).not.toContain('Is a charge sent again');
+    expect(state.asked[0]?.recommendation).toBe('ship');
   });
 
   test('a change to a protected path parks on a person before any branch, naming the path', async () => {

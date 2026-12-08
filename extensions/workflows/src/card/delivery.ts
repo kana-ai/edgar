@@ -488,7 +488,8 @@ const wordJumps = [
 ] as const;
 
 /**
- * The one question a held draft asks, which waits on a person and still hears every word on its pull request, as the merge wait does, for as long, and what ends it.
+ * The wait of a held draft's question, which no run asks any more, and what ends it: it still hears every word on its pull request, as the merge wait does, for as long.
+ * shortcut: kept for runs an earlier release left waiting on that question, remove once no run waits at `held`.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -578,7 +579,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       stage: 8,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'held'],
+      jumps: ['ended'],
       input: Drafted,
       output: z.union([PullWatch, Halt]),
       run: (context, state) => watched(ports, context, state),

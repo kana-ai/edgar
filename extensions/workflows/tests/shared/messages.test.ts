@@ -8,11 +8,9 @@ import {
   declinedNotice,
   declinedText,
   heldBecause,
-  heldQuestion,
   heldText,
   holdQuestion,
   openedText,
-  ownBrief,
   plain,
   questionNotice,
   ranOf,
@@ -132,45 +130,6 @@ describe('heldBecause', () => {
     expect(heldBecause('API keys are read from a new place', undefined)).toBe(
       'because API keys are read from a new place.',
     );
-  });
-});
-
-describe('heldQuestion', () => {
-  const link = 'https://example.com/octo/example/pull/7';
-
-  /**
-   * The line just above each listed hold in a prompt.
-   * @param prompt The prompt.
-   * @param hold The hold.
-   * @returns That line.
-   */
-  function headingOf(prompt: string, hold: string): string {
-    const lines = prompt.split('\n');
-    return lines[lines.indexOf(`- ${hold}`) - 1] ?? '';
-  }
-
-  test('lists checks a person must run apart from findings review left open, each under its own words', () => {
-    const { prompt } = heldQuestion(
-      link,
-      { checks: ['Run it on a phone'], open: ['TLS on every database'] },
-      { reminder: false, closable: true },
-    );
-    const checks = headingOf(prompt, 'Run it on a phone');
-    const open = headingOf(prompt, 'TLS on every database');
-    expect(checks).not.toBe(open);
-    expect(checks).toContain('only a person can run');
-    expect(open).toContain('left open');
-    expect(prompt).not.toContain('cannot check');
-  });
-
-  test('names only the kinds that hold the draft', () => {
-    const { prompt } = heldQuestion(
-      link,
-      { checks: [], open: ['TLS on every database'] },
-      { reminder: true, closable: true },
-    );
-    expect(prompt).not.toContain('only a person can run');
-    expect(headingOf(prompt, 'TLS on every database')).toContain('left open');
   });
 });
 
@@ -479,16 +438,7 @@ describe('the brief a chat channel shows', () => {
     expect(briefOf('Should I stop?', long)).toBe('Should I stop?');
   });
 
-  test("keeps a model's own question only when it is one line that fits and asks", () => {
-    expect(ownBrief('  Keep the\nquery string? ', 'Fallback?')).toBe('Keep the query string?');
-    expect(ownBrief('Keep the query string.', 'Fallback?')).toBe('Fallback?');
-    expect(ownBrief(`${'y'.repeat(240)}?`, 'Fallback?')).toBe('Fallback?');
-  });
-
-  test("a held change asks the verifier's question, or names the risk when it fits", () => {
-    expect(holdQuestion('It touches billing', 'Is a refund ever negative?').brief).toBe(
-      'Is a refund ever negative?',
-    );
+  test("a gated change names the risk as a statement, and asks only the gate's one choice", () => {
     expect(holdQuestion('It touches billing').brief).toBe(
       'Before opening a pull request, I found a risk a person should judge: It touches billing; should I open the pull request anyway, or stop?',
     );

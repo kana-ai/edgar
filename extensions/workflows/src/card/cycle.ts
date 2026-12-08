@@ -67,7 +67,6 @@ import {
   withOutcomes,
 } from './parts';
 import { partHeld } from './vetting';
-import { askHeld, heldWatch, owesQuestion } from './held';
 import { heard } from './questions';
 import { everyRound, outsideFindings } from '../verdicts/review';
 import {
@@ -1190,7 +1189,7 @@ function touchedNotices(state: DraftedState): readonly string[] {
 }
 
 /**
- * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a pull request no check ran on, or one the verifier held for more than proof, tells the card in one line what is open before merge, while it stays ready for review, once for the change and once for each push a revision handed over, and nothing else; the card hears in one line when the decision on a new head changed a draft or ready a person had set; a ready one is announced as `Announcement.decided` says, once; then the merge wait gets its watch, so a person reviews and merges it, comments still revise it, and a person marking ready a draft nobody was told of announces it. A draft review left findings open on asks its one question, as `askHeld` says, and waits at the merge with it.
+ * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a pull request no check ran on, or one the verifier held for more than proof, tells the card in one line what is open before merge, while it stays ready for review, once for the change and once for each push a revision handed over, and nothing else; the card hears in one line when the decision on a new head changed a draft or ready a person had set; a ready one is announced as `Announcement.decided` says, once; then the merge wait gets its watch, so a person reviews and merges it, comments still revise it, and a person marking ready a draft nobody was told of announces it. Edgar never asks a person about its own pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -1200,14 +1199,7 @@ export async function watched(
   ports: CardPorts,
   context: LocalContext,
   state: DraftedState,
-): Promise<
-  Result<
-    | z.infer<typeof PullWatch>
-    | Jump<'ended', z.infer<typeof Halt>>
-    | Jump<'held', z.infer<typeof PullWatch>>,
-    CallFailure
-  >
-> {
+): Promise<Result<z.infer<typeof PullWatch> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
   const link = pullLink(state.project.repository, state.pull);
   const { stopped } = state.ci;
   const outside = outsideText(outsideFindings(state));
@@ -1243,25 +1235,17 @@ export async function watched(
   const told = await announce(ports, context, kept, kept.marked ?? decisionOf(kept));
   const stage = askedOn(told)?.stage;
   if (stage !== undefined) await moved(ports, context, told, stage);
-  return ok(await rested(ports, context, told));
+  return ok(rested(ports, told));
 }
 
 /**
- * The merge wait a decided pull request goes to, ending the merge wait's length from now: with its one question first for a held draft that owes it, as `owesQuestion` says.
+ * The merge wait a decided pull request goes to, ending the merge wait's length from now.
  * @param ports The ports.
- * @param context The step's context, whose transaction the question joins.
  * @param told The decided state.
- * @returns The watch, or the jump to the held draft's question.
+ * @returns The watch.
  */
-async function rested(
-  ports: CardPorts,
-  context: LocalContext,
-  told: DraftedState,
-): Promise<z.infer<typeof PullWatch> | Jump<'held', z.infer<typeof PullWatch>>> {
-  const watch = { ...watchOf(told), until: mergeEnd(ports) };
-  if (!owesQuestion(told, told.marked ?? decisionOf(told))) return watch;
-  await askHeld(ports, context, told, false);
-  return new Jump('held', heldWatch(ports, watch));
+function rested(ports: CardPorts, told: DraftedState): z.infer<typeof PullWatch> {
+  return { ...watchOf(told), until: mergeEnd(ports) };
 }
 
 /**
@@ -1355,32 +1339,24 @@ type Merged =
   | Jump<'merge' | 'held', z.infer<typeof PullWatch>>;
 
 /**
- * Follows a word on a draft: the reminder of a held draft's question reminds once, in its thread, and waits with the question again, with no reminder left, unless the pull request is no longer a draft, which goes back to the merge wait; a draft a watch from before held drafts asked about asks its one question now when it owes one, as `owesQuestion` says, and otherwise goes back to the merge wait, with a watch that sends no such word again.
- * @param ports The ports.
- * @param context The step's context, whose transaction the question joins.
+ * Follows a word on a draft: a draft Edgar itself left, which no person asked for on this head, goes to the ready step, which marks it ready as `marksOf` says, since Edgar never asks a person about its own pull request and names what is open before merge in its body; a draft a person made, or one no longer a draft, goes back to the merge wait. This also readies a draft whose question a deploy before this release asked, on its reminder.
  * @param state The state the wait rests on.
  * @param word The word.
- * @returns The jump to the question's wait or the merge wait.
+ * @returns The jump to the ready step or the merge wait.
  */
-async function heldOn(
-  ports: CardPorts,
-  context: LocalContext,
+function heldOn(
   state: DraftedState,
   word: z.infer<typeof PullHeld>,
-): Promise<Jump<'merge' | 'held', z.infer<typeof PullWatch>>> {
-  const watch = watchOf(state);
-  if (word.state === 'remind') {
-    if (word.draft !== true) return new Jump('merge', watch);
-    await askHeld(ports, context, state, true);
-    return new Jump('held', watch);
-  }
-  if (!owesQuestion(state, 'draft')) return new Jump('merge', watch);
-  await askHeld(ports, context, state, false);
-  return new Jump('held', heldWatch(ports, watch));
+): Jump<'merge', z.infer<typeof PullWatch>> | Jump<'ready', DraftedState> {
+  const own = state.marked === 'draft' && askedOn(state)?.mark !== 'draft';
+  return word.draft === false || !own
+    ? new Jump('merge', watchOf(state))
+    : new Jump('ready', state);
 }
 
 /**
  * Follows what ends a held draft's question: checked, mark it ready, asks the ready step to mark it ready, which lifts what holds it on this head, then announces it as `Announcement.decided` says and waits for the merge; close it asks the ready step to close it, and the merge wait hears the close; a person's note beside either is kept as an instruction. A word on the pull request goes on as `merged` says.
+ * shortcut: kept for runs an earlier release left waiting on that question, remove once no run waits at `held`.
  * @param ports The ports.
  * @param context The step's context, whose writes join its transaction.
  * @param word The answer or the word.
@@ -1439,8 +1415,7 @@ async function routed(
   state: DraftedState,
   closed: PullWord,
 ): Promise<Merged> {
-  if (closed.state === 'draft' || closed.state === 'remind')
-    return heldOn(ports, context, state, closed);
+  if (closed.state === 'draft' || closed.state === 'remind') return heldOn(state, closed);
   if (closed.state === 'part_ended') return partEndedOn(ports, context, state, closed);
   if (closed.state === 'pushed' || closed.state === 'conflicting' || closed.state === 'ready')
     return reopened(ports, context, state, closed);

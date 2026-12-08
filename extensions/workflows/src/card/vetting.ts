@@ -140,7 +140,7 @@ function liftedLines(
 }
 
 /**
- * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request says why, as a draft unless the hold asks only for proof, as `proofOnly` says; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request. A replay ends before any branch, as `cleared` decides.
+ * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request, ready for review, names why under Open before merge; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question, since the project chose to be asked, and parks on a person before any branch: a hold states the verifier's risk, and every one recommends opening the pull request, as Edgar does without the gate; the verifier's own question is never put to a person, and its open items are named on the pull request. A replay ends before any branch, as `cleared` decides.
  * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
@@ -209,13 +209,11 @@ export async function cleared(
       ? vetting.riskReason
       : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
   const shown = (asking: Asking): Asking => withEvidence(asking, next.evidence);
-  const advice =
-    vetting.verdict === 'hold'
-      ? advised(shown(holdQuestion(reason, vetting.question)), vetting.recommendation ?? 'ship')
-      : advised(
-          shown(touched.length === 0 ? approvalQuestion(ranOf(next).text) : holdQuestion(reason)),
-          'ship',
-        );
+  const approves = touched.length === 0 && vetting.verdict !== 'hold';
+  const advice = advised(
+    shown(approves ? approvalQuestion(ranOf(next).text) : holdQuestion(reason)),
+    'ship',
+  );
   const options = optionsOf(HoldOption.options);
   return ok(
     await ask(ports, context, held, {
