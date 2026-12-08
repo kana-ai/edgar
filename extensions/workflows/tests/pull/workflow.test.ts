@@ -1906,7 +1906,7 @@ describe('pullReview', () => {
     );
   });
 
-  test('checks that cannot run on the new head stop the run, or post the review of a fix made first with that', async () => {
+  test('checks whose program the host lacks on the new head stop nothing: the chosen fix is made, and a review of a fix made first is posted', async () => {
     const missing = (each: World) => {
       each.verifyExit = { exitCode: 127, timedOut: false };
     };
@@ -1915,18 +1915,14 @@ describe('pullReview', () => {
     chosen.answers.push(byAuthor('apply_all'));
     chosen.effects.apply = [authorPush(newer, missing)];
     const driven = await drive(flow(chosen), chosen, team);
-    expect(driven.failure?.code).toBe('error_check_command_missing');
-    expect(chosen.log).not.toContain('agent:fix');
+    expect(driven.failure).toBeUndefined();
+    expect(chosen.log).toContain('agent:fix');
     const first = world();
     reviewing(first, [onHunk]);
     first.effects.bounce = [authorPush(newer, missing)];
     expect((await drive(fixing(first), first, team)).failure).toBeUndefined();
-    expect(first.log).not.toContain('agent:fix');
     expect(first.reviews).toHaveLength(1);
-    expect(first.reviews[0]?.body).toContain(
-      'I could not run the checks on the newer commits, so I fixed nothing:',
-    );
-    expectStopped(first, 'I could not run the checks on the newer commits, so I fixed nothing:');
+    expect(first.reviews[0]?.body).toContain('These checks did not pass: `unit` (unavailable).');
   });
 
   test.each([
@@ -2865,12 +2861,12 @@ describe('pullReview', () => {
     expect(Posted.parse(state.stored.get('noted')).review.findings).toHaveLength(upheldLimit);
   });
 
-  test('a check whose program is missing stops the run before the review, and nothing is pushed', async () => {
+  test('a check whose program the host lacks does not stop the review: it is posted, and nothing is pushed', async () => {
     const state = world();
     state.verifyExit = { exitCode: 127, timedOut: false };
     const driven = await drive(flow(state), state, team);
-    expect(driven.failure?.code).toBe('error_check_command_missing');
-    expect(state.log).not.toContain('agent:review');
+    expect(driven.failure).toBeUndefined();
+    expect(state.reviews).toHaveLength(1);
     expect(state.commits).toEqual([]);
   });
 

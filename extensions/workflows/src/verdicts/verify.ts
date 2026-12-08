@@ -73,6 +73,16 @@ export function proves(checks: readonly ProofCheck[]): boolean {
   );
 }
 
+/**
+ * Tells whether a check could not start because the host lacks the program it runs: a fault of the host, which no change to the code fixes, so it neither fails nor proves the change.
+ * shortcut: the run says so only through the check's verdict and its draft pull request; tell an admin directly once runs have an admin notice.
+ * @param check The check's outcome.
+ * @returns True for a missing program.
+ */
+export function hostFault(check: Pick<CheckOutcome, 'problem'>): boolean {
+  return check.problem?.code === 'error_check_command_missing';
+}
+
 const rank = { failed: 3, unavailable: 2, pending: 1, passed: 0 } satisfies Record<
   OwnVerdict,
   number
@@ -242,17 +252,19 @@ export async function runChecks(
 }
 
 /**
- * The worst verdict of the outcomes; a check already failing on the base commit, or an advisory one, counts as passed, and a whole that passed with no check proving the change, as `proves` says, is unproved.
+ * The worst verdict of the outcomes; a check already failing on the base commit, an advisory one, or one the host lacks the program of counts as passed, and a whole that passed with no check proving the change, as `proves` says, or with a check the host could not start, is unproved: the run goes on and keeps its work, and its pull request is a draft unless the forge's CI proves the change.
  * @param outcomes The checks' outcomes.
  * @returns The verdict.
  */
 function worstOf(outcomes: readonly CheckOutcome[]): OwnVerdict | 'unproved' {
   const worst = outcomes.reduce<OwnVerdict>((worst, outcome) => {
     const verdict =
-      outcome.failsOnBase === true || outcome.advisory === true ? 'passed' : outcome.verdict;
+      outcome.failsOnBase === true || outcome.advisory === true || hostFault(outcome)
+        ? 'passed'
+        : outcome.verdict;
     return rank[verdict] > rank[worst] ? verdict : worst;
   }, 'passed');
-  return worst === 'passed' && !proves(outcomes) ? 'unproved' : worst;
+  return worst === 'passed' && (!proves(outcomes) || outcomes.some(hostFault)) ? 'unproved' : worst;
 }
 
 /** How many lines of a check's output on the base commit are quoted. */

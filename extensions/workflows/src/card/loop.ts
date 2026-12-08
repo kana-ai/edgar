@@ -1,4 +1,4 @@
-import { err, ok, problem, type CallFailure, type Problem, type Result } from '@edgar/core';
+import { err, ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
@@ -172,7 +172,7 @@ async function emptied(
 }
 
 /**
- * Ends the run on a refusal no change to the code fixes, without counting it against the change: a check whose program is missing tells the card and ends the run; checks that fail on the base commit too fail the run as temporary, so the card is told to retry it once the check environment is fixed.
+ * Fails the run on a refusal no change to the code fixes, without counting it against the change: checks that fail on the base commit too fail the run as temporary, so the card is told to retry it once the check environment is fixed. A check whose program the host lacks is no refusal; verify counts it as unproved.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The state without the refusal.
@@ -186,13 +186,9 @@ async function unfixable(
   refusal: z.infer<typeof Refused>['refusal'],
 ): Promise<Result<Jump<'ended', z.infer<typeof Halt>>, CallFailure> | undefined> {
   const { code, message } = refusal;
-  if (code !== 'error_check_command_missing' && code !== 'error_checks_environment')
-    return undefined;
+  if (code !== 'error_checks_environment') return undefined;
   const { kind, fix } = errors[code];
-  const found: Problem = { code, kind, message, fix };
-  if (code === 'error_checks_environment')
-    return err({ ...found, retry: 'temporary', progress: 'not_sent' });
-  return ok(await halted(ports, context, state, `I stopped: ${message} ${fix}`, found));
+  return err({ code, kind, message, fix, retry: 'temporary', progress: 'not_sent' });
 }
 
 /**

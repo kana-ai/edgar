@@ -163,6 +163,23 @@ describe('runChecks', () => {
     },
   );
 
+  test('a check whose program the host lacks neither fails nor proves the change: the whole is unproved, even beside a check that proves it', async () => {
+    const missing = ok({ exitCode: 127, timedOut: false });
+    const passing = ok({ exitCode: 0, timedOut: false });
+    const alone = fakePort({ lint: missing, test: passing });
+    const outcome = await runChecks(checks, alone.runCheck, new AbortController().signal);
+    expect(outcome.verdict).toBe('unproved');
+  });
+
+  test('a real failure beside a check whose program the host lacks still fails the change', async () => {
+    const port = fakePort({
+      lint: ok({ exitCode: 127, timedOut: false }),
+      test: ok({ exitCode: 1, timedOut: false, output: 'FAIL one test' }),
+    });
+    const outcome = await runChecks(checks, port.runCheck, new AbortController().signal);
+    expect(outcome.verdict).toBe('failed');
+  });
+
   test("a not found line for another name in the check's own output is an ordinary failure", async () => {
     const output = 'sh: 1: left-pad: not found\nerror: Cannot find module "bun-types": not found';
     const port = fakePort({ test: ok({ exitCode: 1, timedOut: false, output }) });

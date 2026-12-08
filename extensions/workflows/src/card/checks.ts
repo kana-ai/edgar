@@ -16,6 +16,7 @@ import {
   againstBase,
   brokenEnvironment,
   dueChecks,
+  hostFault,
   runChecks,
   type CheckOutcome,
   type ProjectCheck,
@@ -94,9 +95,17 @@ function rememberBase(
   return { ...state, basePassed: [...names] };
 }
 
-/** The check problems a refused verify is named by in place of `error_verify_failed`, since no change to the code fixes them: a command the checkout lacks, and a run's slot environment the worker could not get. */
+/**
+ * Tells whether a check's result is the change's to answer for: not one already failing on the base commit, not an advisory one, and not one the host lacks the program of.
+ * @param check The check's outcome.
+ * @returns True when a failure of it is the change's.
+ */
+function blamed(check: CheckOutcome): boolean {
+  return check.failsOnBase !== true && check.advisory !== true && !hostFault(check);
+}
+
+/** The check problems a refused verify is named by in place of `error_verify_failed`, since no change to the code fixes them: a run's slot environment the worker could not get. A check whose program the host lacks is no refusal: `runChecks` counts it as unproved. */
 const stoppingProblems: ReadonlySet<string> = new Set([
-  'error_check_command_missing',
   'error_slot_environment_failed',
   'error_slot_environment_busy',
 ]);
@@ -239,17 +248,20 @@ async function judged(
     const since = await sinceLastRound(ports, state, signal);
     return ok({ ...state, verify: { verdict, checks }, diff: bounded(tree.value.text), ...since });
   }
-  const named = checks
-    .filter(
-      (check) =>
-        check.verdict !== 'passed' && check.failsOnBase !== true && check.advisory !== true,
-    )
+  const named = outcome.checks
+    .filter((check) => check.verdict !== 'passed' && blamed(check))
     .map((check) => `${check.name} (${check.verdict})`)
     .join(', ');
-  const outputs = outcome.checks.flatMap(({ name, output, failsOnBase, advisory, seconds }) =>
-    output === undefined || output === '' || failsOnBase === true || advisory === true
+  const outputs = outcome.checks.flatMap((check) =>
+    check.output === undefined || check.output === '' || !blamed(check)
       ? []
-      : [{ check: name, tail: output, ...(seconds === undefined ? {} : { seconds }) }],
+      : [
+          {
+            check: check.name,
+            tail: check.output,
+            ...(check.seconds === undefined ? {} : { seconds: check.seconds }),
+          },
+        ],
   );
   const { proof: _proof, test: _test, ...slotted } = state;
   const stopped = outcome.checks.find(
