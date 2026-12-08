@@ -2590,8 +2590,8 @@ describe('a check only a person can run', () => {
 
   test('a held draft asks again after a CI repair and then a revision, never reusing a question it asked', async () => {
     const state = world();
-    const minor = { ...defect, severity: 'minor' };
-    state.replies.review = JSON.stringify({ findings: [minor] });
+    const major = { ...defect, severity: 'major' };
+    state.replies.review = JSON.stringify({ findings: [major] });
     const bounce = JSON.stringify({ upheld: [twice], dropped: [], ...rated });
     state.replies.bounce = bounce;
     state.effects.fix = [fixTo('tree-1', bounce), fixTo('tree-1', bounce), fixTo('tree-1', bounce)];
@@ -2656,8 +2656,8 @@ describe('a check only a person can run', () => {
 
   test("a run whose loop stopped short of clean ships the tree its last round read, so a verifier citing a check of Edgar's that passed there lifts the check, and the draft stays held for what review left open", async () => {
     const state = world();
-    const minor = { ...defect, severity: 'minor' };
-    state.replies.review = JSON.stringify({ findings: [namedRun, minor] });
+    const major = { ...defect, severity: 'major' };
+    state.replies.review = JSON.stringify({ findings: [namedRun, major] });
     const bounce = JSON.stringify({ upheld: [ran, twice], dropped: [], ...rated });
     state.replies.bounce = bounce;
     state.effects.fix = [fixTo('tree-1', bounce), fixTo('tree-1', bounce), fixTo('tree-1', bounce)];
@@ -5820,7 +5820,68 @@ describe('no question after implementation', () => {
     ]);
   });
 
-  test.each(['minor', 'major'])(
+  test('a review that upholds only a minor finding is clean: nothing goes to the fixer, and the pull request lists the finding as left for later, never as fixed', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', severity: 'minor', summary: 'Double submit on Enter.' },
+      ],
+    });
+    state.replies.bounce = upheld;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    expect(state.log).not.toContain('agent:fix');
+    expect(state.drafts).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain(
+      'Minor findings left for later, not fixed in this change:\n- `src/button.ts`: Double submit on Enter.',
+    );
+    expect(state.drafts[0]?.body).not.toContain('Fixed after review');
+    expect(state.drafts[0]?.body).not.toContain('Still open when the review stopped');
+  });
+
+  test('a finding the bouncer confirms as minor, whatever the reviewer rated it, starts no fix round', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', severity: 'major', summary: 'Double submit on Enter.' },
+      ],
+    });
+    state.replies.bounce = JSON.stringify({
+      upheld: [{ id: 'f1', evidence: 'Ran the button test.', severity: 'minor' }],
+      dropped: [],
+      ...rated,
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('agent:fix');
+    expect(state.drafts[0]?.body).toContain(
+      'Minor findings left for later, not fixed in this change:',
+    );
+  });
+
+  test('counts the review rounds of a plan sent back toward review_passes, so each later plan gets one fix round before the limit', async () => {
+    const state = world();
+    const reply = (number: number) =>
+      JSON.stringify({
+        findings: [
+          { id: 'f1', path: 'src/button.ts', severity: 'major', summary: `Problem ${number}.` },
+        ],
+      });
+    state.replies.review = reply(0);
+    state.replies.bounce = upheld;
+    state.effects.fix = Array.from({ length: 10 }, (_, number) => (next: World) => {
+      fixTo(`tree-${number + 100}`, upheld)(next);
+      next.replies.review = reply(number + 1);
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(4);
+  });
+
+  test.each(['major'])(
     'a review loop that never gets clean with only a %s finding left plans again twice, then opens a held draft naming the finding as open, since only a blocker blocks shipping',
     async (severity) => {
       const state = world();
@@ -5873,9 +5934,9 @@ describe('no question after implementation', () => {
   });
 
   test.each([
-    ['a minor finding', 'minor', true, true],
+    ['a major finding', 'major', true, true],
     ['a blocker', 'blocker', true, false],
-    ['a minor finding under a sandbox that saves no commit', 'minor', false, false],
+    ['a major finding under a sandbox that saves no commit', 'major', false, false],
   ])(
     'a fixer that refuses %s after the run planned again twice ships the last reviewed tree held only when no blocker is left and a round saved it',
     async (_what, severity, saves, ships) => {

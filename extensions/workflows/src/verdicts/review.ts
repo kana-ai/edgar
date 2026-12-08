@@ -225,15 +225,6 @@ export function settled(rounds: readonly RoundFacts[], index: number): Settled {
 }
 
 /**
- * Counts the rounds that sent findings to the fixer, which the round limit counts across a replan.
- * @param rounds The rounds of one plan.
- * @returns How many upheld a finding that drives the loop.
- */
-export function fixRounds(rounds: readonly RoundFacts[]): number {
-  return rounds.filter((round) => round.upheld.some(drives)).length;
-}
-
-/**
  * Lists every finding a round left for later, once by path and summary, oldest first.
  * @param rounds The rounds so far.
  * @returns The findings left for later.
@@ -444,11 +435,11 @@ function shrinking(history: readonly RoundFacts[]): boolean {
 }
 
 /**
- * Decides the next review round from recorded facts only, counting only the findings that drive the loop: a round whose upheld findings are all minor or suggestions is clean, and those findings are left for later. Clean wins, then growth, a tree seen before and the same findings again, then the round limit, past which only findings that shrink every round keep the loop going. A round that upheld nothing, as one whose reviewer could not read the change or one that reviewed only a fix, sends no fixer, so the next round reviews the same tree: the tree, the findings and their count are compared only with the rounds that upheld some. Only rounds that sent findings to the fixer count toward the limit, with those of the plans before a replan, though never so many that a new plan gets no fix round. Takes the plan's paths beside the design's two arguments, since growth is measured against them.
+ * Decides the next review round from recorded facts only, counting only the findings that drive the loop: a round whose upheld findings are all minor or suggestions is clean, and those findings are left for later. Clean wins, then growth, a tree seen before and the same findings again, then the round limit, past which only findings that shrink every round keep the loop going. A round that upheld nothing, as one whose reviewer could not read the change or one that reviewed only a fix, sends no fixer, so the next round reviews the same tree: the tree, the findings and their count are compared only with the rounds that upheld some, while every round counts toward the limit, with the rounds of the plans before a replan, though never so many that a new plan gets no fix round. Takes the plan's paths beside the design's two arguments, since growth is measured against them.
  * @param history The rounds so far, numbered from 1 in order; anything else is a bug and throws.
  * @param limits The loop's limits.
  * @param planPaths The plan's expected paths.
- * @param earlier The rounds that sent findings to the fixer under the plans before a replan.
+ * @param earlier The review rounds of the plans before a replan.
  * @returns Go on, or the stop.
  */
 export function nextRound(
@@ -471,7 +462,7 @@ export function nextRound(
   const stop = growth(driven, limits, plan) ?? noProgress(fixed) ?? repeated(fixed);
   if (stop !== undefined) return { continue: false, stop };
   const carried = Math.min(earlier, Math.max(0, limits.passes - 2));
-  const spent = carried + fixed.filter((facts) => facts.upheld.length > 0).length;
+  const spent = carried + history.length;
   if (spent >= limits.passes && !shrinking(fixed))
     return { continue: false, stop: { kind: 'passes', rounds: spent } };
   return { continue: true };

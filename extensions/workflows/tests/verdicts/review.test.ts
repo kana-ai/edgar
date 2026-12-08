@@ -3,7 +3,6 @@ import {
   changedLines,
   diffStat,
   findingKey,
-  fixRounds,
   laterOf,
   settled,
   rerunnable,
@@ -100,7 +99,7 @@ describe('nextRound', () => {
     });
   });
 
-  test('counts the rounds that sent findings to the fixer under the plans before a replan toward review_passes, leaving a new plan one fix round', () => {
+  test('counts the review rounds of the plans before a replan toward review_passes, leaving a new plan one fix round', () => {
     expect(nextRound([fresh(1)], reviewLimits, plan, 5)).toEqual({ continue: true });
     expect(nextRound([fresh(1), fresh(2)], reviewLimits, plan, 5)).toEqual({
       continue: false,
@@ -242,14 +241,17 @@ describe('nextRound', () => {
     expect(nextRound(history, reviewLimits, plan)).toEqual({ continue: true });
   });
 
-  test('a round that upheld nothing does not count toward review_passes, and a fix that changed nothing still stops', () => {
+  test('past review_passes, findings shrink against the last round that upheld any, and a fix that changed nothing still stops', () => {
     const tree: RoundFacts['fingerprint'] = { kind: 'computed', value: 'tree-2' };
     const same = [
       fresh(1),
       round(2, { upheld: [], fingerprint: tree }),
       fresh(3, { fingerprint: tree }),
     ];
-    expect(nextRound(same, reviewLimits, plan)).toEqual({ continue: true });
+    expect(nextRound(same, reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'passes', rounds: 3 },
+    });
     const back = [...same, fresh(4, { fingerprint: tree })];
     expect(nextRound(back, reviewLimits, plan)).toEqual({
       continue: false,
@@ -291,7 +293,6 @@ describe('settled', () => {
     expect(settled(rounds, 0)).toEqual({ fix: [], later: [minor] });
     expect(settled(rounds, 1)).toEqual({ fix: [major], later: [{ ...minor, id: 'm2' }] });
     expect(laterOf(rounds)).toEqual([minor]);
-    expect(fixRounds(rounds)).toBe(1);
   });
 });
 
