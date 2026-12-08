@@ -15,7 +15,7 @@ import {
   type ClosedPullsRequest,
   type OpenPulls,
   type CommitRequest,
-  type DraftRequest,
+  type OpenRequest,
   type EvidenceProvider,
   type FilePatch,
   type Forge,
@@ -214,7 +214,7 @@ export interface World {
   readonly unfinished: string[];
   readonly log: string[];
   readonly commits: CommitRequest[];
-  readonly drafts: DraftRequest[];
+  readonly drafts: OpenRequest[];
   readonly edits: BodyEdit[];
   readonly reviews: ReviewRequest[];
   /** What the forge answers a review post with when it fails; it posts when unset. */
@@ -608,19 +608,19 @@ function forge(state: World): Forge {
         : err(state.patchFailure),
     findPull: async (_repository, branch) =>
       logged(state, 'forge:findPull', state.open?.head === branch ? state.open : undefined),
-    openDraft: async (request) => {
+    open: async (request) => {
       state.drafts.push(request);
       const opened = {
         number: 7,
         url: pullUrl,
         head: request.head,
         headSha: made,
-        draft: true,
+        draft: false,
         state: 'open',
         private: state.privateRepository,
       } as const;
       state.open = opened;
-      return logged(state, 'forge:openDraft', opened);
+      return logged(state, 'forge:open', opened);
     },
     checks: async (_repository, sha) => {
       const exact = state.shaChecks.get(sha);

@@ -438,9 +438,9 @@ export function publicForge(forge: Forge, scrubber: Scrubber): Forge {
     ...forge,
     commit: async (request, signal) =>
       forge.commit(publicCommit(request, await scrubber.to(request.repository, signal)), signal),
-    openDraft: async (request, signal) => {
+    open: async (request, signal) => {
       const scrub = await scrubber.to(request.repository, signal);
-      return forge.openDraft(
+      return forge.open(
         { ...request, title: scrub(request.title), body: scrub(request.body) },
         signal,
       );

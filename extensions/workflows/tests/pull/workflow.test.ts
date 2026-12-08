@@ -122,16 +122,7 @@ function reviewerPrompt(state: World): string {
 }
 
 /** What the forge must never be asked to do for a review. */
-const forbidden = [
-  'approve',
-  'merge',
-  'ready',
-  'openDraft',
-  'branch',
-  'rerun',
-  'label',
-  'editBody',
-];
+const forbidden = ['approve', 'merge', 'ready', 'open', 'branch', 'rerun', 'label', 'editBody'];
 
 /**
  * Builds a forge over the world that answers the pull request and fails the test on any approval, merge or other write but the push.

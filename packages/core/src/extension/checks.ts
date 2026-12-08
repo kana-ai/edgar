@@ -167,7 +167,7 @@ const ports = {
     commit: callable,
     pull: callable,
     findPull: callable,
-    openDraft: callable,
+    open: callable,
     checks: callable,
     rerun: callable,
     ready: callable,

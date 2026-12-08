@@ -562,7 +562,7 @@ const forge: Forge = {
       state: 'open',
     }),
   findPull: async () => ok(undefined),
-  openDraft: async () =>
+  open: async () =>
     ok({
       number: 1,
       url: 'https://example.com/1',
@@ -655,9 +655,9 @@ const publicCode = defineExtension({
   tracker: postingTracker,
   forge: () => ({
     ...forge,
-    openDraft: async (request) => {
+    open: async (request) => {
       posted.push(request.title, request.body);
-      return forge.openDraft(request, signal);
+      return forge.open(request, signal);
     },
   }),
 });
@@ -677,7 +677,7 @@ describe('what a forge mount posts', () => {
       title: named,
       body: named,
     } as const;
-    await sources.value.forges.get('code')?.openDraft(draft, signal);
+    await sources.value.forges.get('code')?.open(draft, signal);
     const comment = { ...owed('code', 'comment:question'), desired: named };
     await sources.value.owed.write(comment, signal);
     const closing = { upstreamId: upstreamId.parse('acme/app#3'), note: named } as const;

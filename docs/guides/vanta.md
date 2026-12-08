@@ -117,7 +117,7 @@ Some repositories never reach production, and their pull requests are merged wit
 
 5. Run `edgar doctor <workspace>`.
 
-A test is written by `finding:vanta`, not a person, and the feeder is machine-written, so by default it starts a read-only run. Set `trust = "team"` on the feeder to let its tests start team runs that may open a pull request. The finding text stays fenced as untrusted data inside the prompt, so it never becomes an instruction. `trust` decides only whether the run may push a branch and open a draft pull request, and a person still merges.
+A test is written by `finding:vanta`, not a person, and the feeder is machine-written, so by default it starts a read-only run. Set `trust = "team"` on the feeder to let its tests start team runs that may open a pull request. The finding text stays fenced as untrusted data inside the prompt, so it never becomes an instruction. `trust` decides only whether the run may push a branch and open a pull request, and a person still merges.
 
 To deactivate internal pull requests, add `upstream`, `internalPulls` and a GitHub sign-in:
 

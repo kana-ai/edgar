@@ -92,8 +92,8 @@ export interface FilePatch {
   readonly patch?: string;
 }
 
-/** What Edgar asks the forge to open: always a draft, from a branch Edgar pushed, into the base branch. */
-export interface DraftRequest {
+/** What Edgar asks the forge to open: a pull request ready for review, never a draft, from a branch Edgar pushed, into the base branch. */
+export interface OpenRequest {
   readonly repository: RepositoryName;
   readonly head: string;
   readonly base: string;
@@ -221,7 +221,7 @@ export interface GitAccess {
   readonly token: () => Promise<Result<Secret, ProviderError>>;
 }
 
-/** Pushes, opens draft pull requests and reads checks; Edgar never merges; a person always does. */
+/** Pushes, opens pull requests ready for review and reads checks; Edgar never merges; a person always does. */
 export interface Forge {
   /** The paths the forge itself reads as its own configuration, such as its workflow and code-owner files, which a review never changes in a person's pull request; optional, since a forge may read none. */
   readonly configuration?: readonly string[];
@@ -280,8 +280,8 @@ export interface Forge {
     head: string,
     signal: AbortSignal,
   ) => Promise<Result<PullRequest | undefined, ProviderError>>;
-  readonly openDraft: (
-    request: DraftRequest,
+  readonly open: (
+    request: OpenRequest,
     signal: AbortSignal,
   ) => Promise<Result<PullRequest, ProviderError>>;
   readonly checks: (

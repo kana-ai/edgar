@@ -2,7 +2,7 @@ import {
   marker,
   ok,
   type BodyEdit,
-  type DraftRequest,
+  type OpenRequest,
   type ProviderError,
   type PullRequest,
   type Result,
@@ -167,15 +167,15 @@ export async function findPull(
 }
 
 /**
- * Opens a draft pull request; GitHub refuses a second one from the same head as a conflict.
+ * Opens a pull request ready for review, never a draft; GitHub refuses a second one from the same head as a conflict.
  * @param context The token and the fetcher.
  * @param request The repository, head, base, title and body.
  * @param signal Cancels the call.
- * @returns The draft, or the failure; one already open is `error_github_conflict`.
+ * @returns The pull request, or the failure; one already open is `error_github_conflict`.
  */
-export async function openDraft(
+export async function open(
   context: GithubForgeContext,
-  request: DraftRequest,
+  request: OpenRequest,
   signal: AbortSignal,
 ): Promise<Result<PullRequest, ProviderError>> {
   const operation = 'pulls.create';
@@ -186,7 +186,7 @@ export async function openDraft(
     ['branch', base],
   ]);
   if (!named.ok) return named;
-  const body = { title, body: request.body, head, base, draft: true };
+  const body = { title, body: request.body, head, base, draft: false };
   const path = `/repos/${repository}/pulls`;
   const opened = await send(
     context,

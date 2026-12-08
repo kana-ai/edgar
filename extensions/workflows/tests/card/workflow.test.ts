@@ -10,7 +10,6 @@ import {
   type Problem,
   type ProviderError,
   type PullRequest,
-  upstreamId,
 } from '@edgar/core';
 import {
   adoptable,
@@ -32,7 +31,6 @@ import {
   deployWaitSeconds,
   evidenceSeconds,
   mergeWaitSeconds,
-  watchPassSeconds,
 } from '../../src/card/catalog';
 import { cardAnswers } from '../../src/card/catalog';
 import { cardToPr } from '../../src/card/workflow';
@@ -139,7 +137,7 @@ function comments(state: World): readonly (readonly [string, string])[] {
 }
 
 /**
- * Keeps a held change's first pull request a draft nobody was told of: a push reaches the branch while the verifier looks again, so the ready step holds it as unjudged.
+ * Holds a change's first pull request as unjudged: a push reaches the branch while the verifier looks again, so the ready step holds it for that push.
  * @param state The world, whose verifier holds the change.
  */
 function pushedWhileJudged(state: World): void {
@@ -268,6 +266,15 @@ function flow(state: World): Workflow {
   return built.value;
 }
 
+/**
+ * Asserts the run left its pull request ready for review: opened ready, and never turned into a draft.
+ * @param state The world after the run.
+ */
+function leftReady(state: World): void {
+  expect(state.log).not.toContain('forge:toDraft');
+  expect(state.open?.draft).toBe(false);
+}
+
 describe('cardToPr', () => {
   test('runs every stage in order to a ready pull request and succeeds on the merge', async () => {
     const state = world();
@@ -301,10 +308,9 @@ describe('cardToPr', () => {
       'forge:commit',
       'pace',
       'forge:findPull',
-      'forge:openDraft',
+      'forge:open',
       'forge:editBody',
       'forge:review',
-      'forge:ready',
       `owe:comment:opened:${run}`,
       'owe:status',
       `owe:comment:merged:${run}`,
@@ -526,7 +532,7 @@ describe('cardToPr', () => {
     labeled.project = { ...labeled.project, labels: ['agent-authored', 'needs-review'] };
     await drive(flow(labeled), labeled, team);
     expect(labeled.labeled).toEqual([{ number: 7, labels: ['agent-authored', 'needs-review'] }]);
-    const draft = labeled.log.indexOf('forge:openDraft');
+    const draft = labeled.log.indexOf('forge:open');
     expect(labeled.log.slice(draft + 1, draft + 2)).toEqual(['forge:label']);
   });
 
@@ -543,7 +549,7 @@ describe('cardToPr', () => {
     };
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).not.toContain('forge:openDraft');
+    expect(state.log).not.toContain('forge:open');
     expect(state.labeled).toEqual([{ number: 9, labels: ['agent-authored'] }]);
   });
 
@@ -978,7 +984,7 @@ describe('cardToPr', () => {
         prompt.includes(`${reason}\n\nA person answered: The signup form.`),
       ),
     ).toBe(true);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     expect(moves(state)[0]).toBe('working:edgar');
   });
 
@@ -1496,7 +1502,7 @@ describe('push', () => {
     };
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).not.toContain('forge:openDraft');
+    expect(state.log).not.toContain('forge:open');
   });
 
   test('each lookup finds the effect a lost answer left, and absent when there is none', async () => {
@@ -1844,6 +1850,30 @@ describe('review loop', () => {
     expect(stored.rounds[0]?.risk).toBeDefined();
   });
 
+  test('a run with three review rounds pushes one commit for the change and one for each of the two fix passes', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.effects.fix = [
+      (fixing) => {
+        fixTo('tree-2', upheld)(fixing);
+        fixing.replies.review = JSON.stringify({
+          findings: [{ id: 'f1', path: 'src/button.ts', summary: 'The form forgets its state.' }],
+        });
+      },
+      fixTo('tree-3', clean),
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'review')).toHaveLength(3);
+    expect(state.saves.map((save) => save.message.split('\n')[0])).toEqual([
+      'Submit the form once per click',
+      'Code review fixes (pass 1)',
+      'Code review fixes (pass 2)',
+    ]);
+    expect(state.log).toContain(`history:${savedHead(3)}`);
+    expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
+  });
+
   test('blocking findings run the fixer, then verify and review again until clean, then the verifier', async () => {
     const state = world();
     state.tree = {
@@ -1913,10 +1943,10 @@ describe('review loop', () => {
     expect(driven.reached.slice(fixed - 1, fixed + 2)).toEqual(['fix', 'fixed', 'plan']);
     expect(state.asked).toEqual([]);
     expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
   });
 
-  test('a fixer that refuses once the run planned again as often as it may, with no blocker upheld, puts back the tree the last round saved and ships it as a held draft', async () => {
+  test('a fixer that refuses once the run planned again as often as it may, with no blocker upheld, puts back the tree the last round saved and ships it held, ready for review, with what a person decides named open before merge', async () => {
     const state = world();
     state.replies.review = JSON.stringify({
       findings: [
@@ -1935,9 +1965,13 @@ describe('review loop', () => {
     expect(driven.reached.slice(restore - 2, restore + 1)).toEqual(['fix', 'fixed', 'restore']);
     const after = state.log.slice(state.log.lastIndexOf('agent:fix'));
     expect(after.slice(0, 2)).toEqual(['agent:fix', `place:${savedHead(3)}`]);
-    expect(after).toContain('forge:openDraft');
-    expect(after.some((entry) => entry.includes(':held:'))).toBe(true);
-    expect(state.log).not.toContain('forge:ready');
+    expect(after).toContain('forge:open');
+    expect(after.some((entry) => entry.includes(':held:'))).toBe(false);
+    leftReady(state);
+    expect(state.drafts[0]?.body).toContain('Open before merge: a person decides on this change');
+    expect(comments(state)[0]?.[1]).toStartWith(
+      `My pull request ${pullLink} is ready for review. Open before merge: a person decides on it`,
+    );
   });
 
   test('a fixer reply that is not the documented JSON stops the run', async () => {
@@ -2090,12 +2124,12 @@ describe('a check only a person can run', () => {
   const replanned = planReply({ type: 'bug-fix' });
 
   /**
-   * Asserts the run opened a draft that names the person check, with nothing sent to the fixer, no second look paid for a hold only Edgar gave, and the pull request marked ready once CI passed, since the check asks only for proof no check here can give.
+   * Asserts the run opened a pull request ready for review that names the person check, with nothing sent to the fixer and no second look paid for a hold only Edgar gave, since the check asks only for proof no check here can give.
    * @param state The world after the run.
    */
   function heldForPerson(state: World): void {
     expect(state.log).not.toContain('agent:revet');
-    expect(state.log.filter((entry) => entry === 'forge:ready')).toEqual(['forge:ready']);
+    leftReady(state);
     expect(state.stored.get('ready')).toMatchObject({
       vetting: {
         verdict: 'hold',
@@ -2107,7 +2141,7 @@ describe('a check only a person can run', () => {
       '**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)',
     );
     expect(body).toContain('A reviewer must check what no check here could prove, because');
-    expect(body).not.toContain('I chose to open this as a draft');
+    expect(body).not.toContain('Open before merge:');
     expect(body).toContain(
       'which my session cannot run: No live run against a real database server',
     );
@@ -2120,7 +2154,7 @@ describe('a check only a person can run', () => {
     });
   }
 
-  test('one the reviewer and the bouncer both mark never reaches the fixer, opens a draft whose body lists it and whose question names it, and is marked ready once CI passed, since it asks only for proof', async () => {
+  test('one the reviewer and the bouncer both mark never reaches the fixer, opens a pull request ready for review whose body lists it and whose question names it, since it asks only for proof', async () => {
     const state = world();
     state.replies.review = JSON.stringify({ findings: [liveRun] });
     state.replies.bounce = personUpheld;
@@ -2272,10 +2306,6 @@ describe('a check only a person can run', () => {
   /** The head a revision pushed with what its review still upheld. */
   const later = 'f'.repeat(40);
 
-  /**
-   * Drives a run whose ready pull request a revision pushed to with a finding its review left open, to the question its held draft asks.
-   * @returns The world, waiting at that question.
-   */
   /** The verifier's hold on a head a revision pushed. */
   const hold = {
     untested: [],
@@ -2295,7 +2325,7 @@ describe('a check only a person can run', () => {
     return { repository: 'octo/example', number: 7, state: 'pushed', url: pullUrl, head, vetting };
   }
 
-  async function heldDraft(): Promise<World> {
+  test('a push held for what its review left open keeps the pull request ready for review, asks no question, and tells the card what is open before merge', async () => {
     const state = world();
     state.pulls = [heldPush(later)];
     state.effects.merge = [
@@ -2305,99 +2335,16 @@ describe('a check only a person can run', () => {
       },
     ];
     const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('held');
-    return state;
-  }
-
-  /**
-   * The questions a run asked at its held draft.
-   * @param state The world.
-   * @returns The questions.
-   */
-  function heldQuestions(state: World) {
-    return state.asked.filter((question) => question.waitStep === 'held');
-  }
-
-  /**
-   * Counts how often the run marked its pull request ready.
-   * @param state The world.
-   * @returns The count.
-   */
-  function readies(state: World): number {
-    return state.log.filter((entry) => entry === 'forge:ready').length;
-  }
-
-  test('a held draft asks one question on the card that names its pull request and each check, offers to mark it ready or close it, hands the card to the requester, and waits at the merge with it', async () => {
-    const state = await heldDraft();
-    const asked = heldQuestions(state);
-    expect(asked).toHaveLength(1);
-    expect(asked[0]?.options.map((option) => option.optionId)).toEqual([
-      'mark_ready',
-      'close_pull',
-    ]);
-    expect(asked[0]?.prompt).toContain('https://example.com/octo/example/pull/7');
-    expect(asked[0]?.prompt).toContain('TLS on every database');
-    expect(state.toSource.filter((slot) => slot.includes(':held:'))).toHaveLength(1);
-    expect(moves(state).at(-1)).toBe('waiting:requester');
-    expect(state.stored.get('held')).toMatchObject({ number: 7, asked: true });
-    expect(state.log.at(-1)).not.toBe('forge:ready');
-    expect(state.log).toContain('forge:toDraft');
-  });
-
-  test('checked, mark it ready marks the held draft ready, announces it once, and goes back to the merge wait', async () => {
-    const state = await heldDraft();
-    const readied = readies(state);
-    state.answers.push({ answer: 'mark_ready' });
-    const driven = await drive(flow(state), state, state.stored.get('held'), 'held');
     expect(driven.failure).toBeUndefined();
-    expect(readies(state)).toBe(readied + 1);
-    expect(moves(state)).toContain('review');
-    expect(driven.reached).toContain('merge');
-  });
-
-  test('close it closes the held pull request, and the run ends as for any pull request closed without a merge', async () => {
-    const state = await heldDraft();
-    const readied = readies(state);
-    state.answers.push({ answer: 'close_pull' });
-    state.pulls.push({
-      number: 7,
-      state: 'closed',
-      url: 'https://example.com/octo/example/pull/7',
-    });
-    const driven = await drive(flow(state), state, state.stored.get('held'), 'held');
-    expect(driven.failure?.code).toBe('error_pull_closed');
-    expect(state.log).toContain('forge:close');
-    expect(readies(state)).toBe(readied);
-    expect(moves(state).at(-1)).toBe('waiting:requester');
-    expect(state.stored.get('merge')).not.toHaveProperty('until');
-  });
-
-  test('one reminder goes out after the wait in the same question thread, then nothing more', async () => {
-    const state = await heldDraft();
-    const first = state.stored.get('held');
-    expect(z.object({ remindAt: z.string() }).safeParse(first).success).toBe(true);
-    state.answers.push({ number: 7, state: 'remind', url: 'u', head: later, draft: true });
-    const driven = await drive(flow(state), state, first, 'held');
-    expect(driven.waiting).toBe('held');
-    expect(heldQuestions(state)).toHaveLength(2);
-    expect(state.stored.get('held')).not.toHaveProperty('remindAt');
-  });
-
-  test('waking to remind, and going back to the merge wait without asking, keep the end the merge wait was first given, so a held draft waits at most the merge wait in all', async () => {
-    const state = await heldDraft();
-    const first = PullWatch.parse(state.stored.get('held'));
-    const end = Date.parse(first.until ?? '');
-    expect(end - Date.parse(first.remindAt ?? '')).toBeLessThan(mergeWaitSeconds * 1000);
-    expect(end - state.now.getTime()).toBeLessThanOrEqual(mergeWaitSeconds * 1000);
-    state.answers.push({ number: 7, state: 'remind', url: 'u', head: later, draft: true });
-    expect((await drive(flow(state), state, first, 'held')).waiting).toBe('held');
-    const held = flow(state).steps.find((step) => step.name === 'held');
-    const reminded = PullWatch.parse(state.stored.get('held'));
-    expect(reminded.until).toBe(first.until);
-    expect(held?.kind === 'wait' ? held.endsBy?.(reminded) : undefined).toEqual(new Date(end));
-    state.answers.push({ ...heldPush(later), number: 8 });
-    await drive(flow(state), state, reminded, 'held');
-    expect(PullWatch.parse(state.stored.get('merge')).until).toBe(first.until);
+    expect(driven.reached).toContain('pushed-slot');
+    expect(driven.reached).not.toContain('held');
+    expect(state.asked).toEqual([]);
+    leftReady(state);
+    expect(state.edits.at(-1)?.body).toContain(
+      'Open before merge: a person decides on this change',
+    );
+    const told = `My pull request ${pullLink} is ready for review. Open before merge: a person decides on it`;
+    expect(comments(state).some(([, text]) => text.startsWith(told))).toBe(true);
   });
 
   test('a draft woken at the merge wait that owes no question goes back to it with the end it was first given', async () => {
@@ -2420,197 +2367,6 @@ describe('a check only a person can run', () => {
     expect(back.reached.slice(0, 3)).toEqual(['merge', 'merged', 'merge']);
     const until = new Date(plain.now.getTime() + mergeWaitSeconds * 1000).toISOString();
     expect(PullWatch.parse(plain.stored.get('merge')).until).toBe(until);
-  });
-
-  test('a fresh decision on a pushed head the run takes starts a new end for the wait after it', async () => {
-    const state = world();
-    state.pulls = [heldPush(later)];
-    state.effects.merge = [
-      (next) => {
-        next.heads.set(`edgar/${run}`, later);
-        next.replies.revet = JSON.stringify(hold);
-        next.now = new Date(next.now.getTime() + 24 * 3600 * 1000);
-      },
-    ];
-    const driven = await drive(flow(state), state, team);
-    expect(driven.reached).toContain('pushed-slot');
-    expect(driven.waiting).toBe('held');
-    const first = Date.parse(PullWatch.parse(state.stored.get('merge')).until ?? '');
-    const fresh = PullWatch.parse(state.stored.get('held')).until;
-    expect(fresh).toBe(new Date(state.now.getTime() + mergeWaitSeconds * 1000).toISOString());
-    expect(Date.parse(fresh ?? '')).toBeGreaterThan(first);
-  });
-
-  /**
-   * Builds the workflow over the world with a forge that cannot close a pull request.
-   * @param state The world.
-   * @returns The workflow.
-   */
-  function unclosing(state: World): ReturnType<typeof flow> {
-    const world = ports(state);
-    const github = world.forges.get('github');
-    if (github === undefined) throw new Error('the world has no github forge');
-    const { close: _close, ...forge } = github;
-    const built = cardToPr({ ...world, forges: new Map([['github', forge]]) });
-    if (!built.ok) throw new Error(built.error.code);
-    return built.value;
-  }
-
-  test('a held draft on a forge that cannot close a pull request offers only to mark it ready, and never says it may close it', async () => {
-    const state = world();
-    state.pulls = [heldPush(later)];
-    state.effects.merge = [
-      (next) => {
-        next.heads.set(`edgar/${run}`, later);
-        next.replies.revet = JSON.stringify(hold);
-      },
-    ];
-    const driven = await drive(unclosing(state), state, team);
-    expect(driven.waiting).toBe('held');
-    const asked = heldQuestions(state);
-    expect(asked.map((question) => question.options.map((option) => option.optionId))).toEqual([
-      ['mark_ready'],
-    ]);
-    expect(asked[0]?.prompt).not.toContain('close');
-    const comments = state.owed.filter((write) => write.slot.includes(':held:'));
-    expect(comments).toHaveLength(1);
-    expect(JSON.stringify(comments)).toContain('Checked, mark it ready');
-    expect(JSON.stringify(comments)).not.toContain('Close the pull request');
-  });
-
-  test('close it on a forge that cannot close a pull request goes back to the merge wait with the end the question kept', async () => {
-    const state = await heldDraft();
-    const held = PullWatch.parse(state.stored.get('held'));
-    state.answers.push({ answer: 'close_pull' });
-    const driven = await drive(unclosing(state), state, held, 'held');
-    expect(driven.reached.slice(0, 5)).toEqual([
-      'held',
-      'held-heard',
-      'ready',
-      'ready-next',
-      'merge',
-    ]);
-    expect(state.log).not.toContain('forge:close');
-    expect(PullWatch.parse(state.stored.get('merge')).until).toBe(held.until);
-  });
-
-  test('a kept end that already passed is moved to one pull watch pass from now, so the watcher hears the pull request before the wait ends', async () => {
-    const state = await heldDraft();
-    const held = PullWatch.parse(state.stored.get('held'));
-    state.now = new Date(Date.parse(held.until ?? '') + 1000);
-    state.answers.push({ answer: 'close_pull' });
-    const driven = await drive(unclosing(state), state, held, 'held');
-    expect(driven.reached).toContain('merge');
-    const end = new Date(state.now.getTime() + watchPassSeconds * 1000).toISOString();
-    expect(PullWatch.parse(state.stored.get('merge')).until).toBe(end);
-  });
-
-  test('a kept watch that does not read is logged, and the end the other wait kept still holds', async () => {
-    const state = await heldDraft();
-    const held = PullWatch.parse(state.stored.get('held'));
-    state.stored.set('merge', { until: 'never' });
-    state.answers.push({ answer: 'close_pull' });
-    await drive(unclosing(state), state, held, 'held');
-    expect(state.log).toContain('unkept:error_wait_end_unread');
-    expect(PullWatch.parse(state.stored.get('merge')).until).toBe(held.until);
-  });
-
-  test('a push word the held draft does not take sends it back to the merge wait with its one reminder still due', async () => {
-    const state = await heldDraft();
-    const held = z.object({ remindAt: z.string() }).parse(state.stored.get('held'));
-    state.answers.push({ ...heldPush(later), number: 8 });
-    const driven = await drive(flow(state), state, state.stored.get('held'), 'held');
-    expect(driven.reached.slice(0, 3)).toEqual(['held', 'held-heard', 'merge']);
-    expect(state.stored.get('merge')).toMatchObject({ asked: true, remindAt: held.remindAt });
-  });
-
-  test('a run that waited at the merge from before held drafts asked gets the one question on its next word, and a run with nothing held goes back to waiting', async () => {
-    const state = await heldDraft();
-    const {
-      asked: _asked,
-      remindAt: _remindAt,
-      ...older
-    } = z.record(z.string(), z.unknown()).parse(state.stored.get('held'));
-    state.asked.length = 0;
-    state.pulls.push({ number: 7, state: 'draft', url: 'u', head: later });
-    const driven = await drive(flow(state), state, older, 'merge');
-    expect(driven.waiting).toBe('held');
-    expect(heldQuestions(state)).toHaveLength(1);
-    const plain = world();
-    await drive(flow(plain), plain, team);
-    plain.pulls.push({ number: 7, state: 'draft', url: 'u', head: made });
-    plain.asked.length = 0;
-    const back = await drive(
-      flow(plain),
-      plain,
-      { mount: 'github', repository: 'octo/example', number: 7 },
-      'merge',
-    );
-    expect(heldQuestions(plain)).toHaveLength(0);
-    expect(back.reached.filter((step) => step === 'merge')).toHaveLength(2);
-  });
-
-  /**
-   * The distinct comments the run owed the card for its held draft's questions.
-   * @param state The world.
-   * @returns How many.
-   */
-  function heldComments(state: World): number {
-    return new Set(state.toSource.filter((slot) => slot.includes(':held:'))).size;
-  }
-
-  test('a held draft asks again on each new head, after a catch-up and then a hand-over, never reusing a question it asked', async () => {
-    const state = await heldDraft();
-    state.pulls.push({ number: 7, state: 'conflicting', url: pullUrl, head: later });
-    state.conflicts = ['src/button.ts'];
-    state.replies['catch-up'] = resolved;
-    state.heads.set('main', moved);
-    state.commit = ok({ sha: caught });
-    const caughtUp = await drive(flow(state), state, state.stored.get('held'), 'held');
-    expect(caughtUp.waiting).toBe('held');
-    expect(heldComments(state)).toBe(2);
-    const third = '9'.repeat(40);
-    state.heads.set(`edgar/${run}`, third);
-    state.pulls.push(heldPush(third));
-    const handed = await drive(flow(state), state, state.stored.get('held'), 'held');
-    expect(handed.waiting).toBe('held');
-    expect(heldComments(state)).toBe(3);
-    expect(new Set(state.notified.map((sent) => sent.key)).size).toBe(state.notified.length);
-  });
-
-  test('a hand-over that pushed nothing new waits at the question again but owes no second comment or notice for that head', async () => {
-    const state = await heldDraft();
-    const keys = new Set(state.notified.map((sent) => sent.key));
-    state.pulls.push(heldPush(later));
-    const again = await drive(flow(state), state, state.stored.get('held'), 'held');
-    expect(again.waiting).toBe('held');
-    expect(heldComments(state)).toBe(1);
-    expect(state.notified.filter((sent) => !keys.has(sent.key))).toEqual([]);
-  });
-
-  test('a held draft asks again after a CI repair and then a revision, never reusing a question it asked', async () => {
-    const state = world();
-    const major = { ...defect, severity: 'major' };
-    state.replies.review = JSON.stringify({ findings: [major] });
-    const bounce = JSON.stringify({ upheld: [twice], dropped: [], ...rated });
-    state.replies.bounce = bounce;
-    state.effects.fix = [fixTo('tree-1', bounce), fixTo('tree-1', bounce), fixTo('tree-1', bounce)];
-    state.checks = failingCi();
-    state.effects['ci-fix'] = [
-      (next) => {
-        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
-      },
-    ];
-    const first = await drive(flow(state), state, team);
-    expect(first.waiting).toBe('held');
-    expect(state.stored.get('ready')).toMatchObject({ repairs: 1 });
-    expect(heldComments(state)).toBe(1);
-    state.heads.set(`edgar/${run}`, later);
-    state.replies.revet = JSON.stringify(hold);
-    state.pulls.push(heldPush(later));
-    const handed = await drive(flow(state), state, state.stored.get('held'), 'held');
-    expect(handed.waiting).toBe('held');
-    expect(heldComments(state)).toBe(2);
   });
 
   /** A bouncer that could not run the check, which names the command of Edgar's unit check. */
@@ -2650,7 +2406,7 @@ describe('a check only a person can run', () => {
     const vet = state.prompts.find((prompt) => prompt.includes('verify:unit')) ?? '';
     expect(vet).toContain('"lifted"');
     expect(state.prompts.filter((prompt) => prompt.includes('bounce:1:f1'))).toEqual([]);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'ship' } });
   });
 
@@ -3726,7 +3482,7 @@ describe('CI', () => {
     state.project = { ...state.project, checks: [] };
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
   });
 
   test('the CI stage stops a change my own checks proved nothing about, even when the forge CI passed', async () => {
@@ -3819,7 +3575,7 @@ describe('CI', () => {
       state.prompts.find((prompt) => prompt.includes('error: unused variable x')),
     ).toBeDefined();
     expect(state.commits.map((commit) => commit.expectedHead)).toEqual([base, made]);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     expect(state.stored.get('ready')).toMatchObject({
       repairs: 1,
       ci: { ready: { basis: 'forge' } },
@@ -3859,7 +3615,7 @@ describe('CI', () => {
     expect(Drafted.parse(found.ok ? found.value : undefined).held).toEqual(['src/button.ts']);
   });
 
-  test('a CI failure after max_repairs fixes stops with the pull request kept as a draft, says why on the card, and asks nobody', async () => {
+  test('a CI failure after max_repairs fixes stops with the pull request left ready for review, says why on the card, and asks nobody', async () => {
     const state = world();
     state.limits = { ...state.limits, maxRepairs: 2 };
     state.checks = failingCi();
@@ -3881,12 +3637,12 @@ describe('CI', () => {
     expect(state.notified.filter((entry) => entry.notice.kind === 'question')).toEqual([]);
     expect(comments(state)).toContainEqual([
       `comment:decided:${run}:ci-park:1`,
-      'I decided: Stop. The check build still fails after 2 repairs, so another round has nothing new to try; the pull request stays a draft with what I found.',
+      'I decided: Stop. The check build still fails after 2 repairs, so another round has nothing new to try; the pull request names what I found under Open before merge.',
     ]);
-    expect(state.log).not.toContain('forge:ready');
+    leftReady(state);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      `Stopped. My pull request ${pullLink} stays a draft.`,
+      `Stopped. My pull request ${pullLink} stays open as it is, and its failing checks are open before merge.`,
     ]);
   });
 
@@ -3906,7 +3662,7 @@ describe('CI', () => {
     expect(state.log.filter((entry) => entry === 'forge:rerun:1')).toHaveLength(1);
     expect(state.log).not.toContain('agent:ci-fix');
     expect(state.asked).toEqual([]);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
   });
 
   test('after the last fix it waits for CI on the pushed head, and asks no one when that CI passes', async () => {
@@ -3931,7 +3687,7 @@ describe('CI', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(2);
     expect(state.asked).toEqual([]);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
   });
 
   test('a run still waiting at the CI question goes back to the fixer once more on one more round', async () => {
@@ -3969,7 +3725,7 @@ describe('CI', () => {
     expect(state.asked).toEqual([]);
     expect(comments(state)).toContainEqual([
       `comment:decided:${run}:ci-park:1`,
-      'I decided: Stop. I could not repair the check build: The runner image lacks the compiler. The pull request stays a draft with what I found.',
+      'I decided: Stop. I could not repair the check build: The runner image lacks the compiler. The pull request names what I found under Open before merge.',
     ]);
     expect(state.commits).toHaveLength(1);
   });
@@ -4148,7 +3904,7 @@ describe('CI', () => {
     if (!built.ok) throw new Error(built.error.code);
     const driven = await drive(built.value, state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     expect(state.stored.get('ready')).toMatchObject({ ci: { ready: { basis: 'edgar_verify' } } });
   });
 
@@ -4253,7 +4009,7 @@ describe('CI', () => {
     expect(state.closedReads).toHaveLength(read);
   });
 
-  test('after CI decides, the body is updated once with its outcome, keyed by the head, before ready', async () => {
+  test('after CI decides, the body is updated once with its outcome, keyed by the head, before the card hears of the pull request', async () => {
     const state = world();
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
@@ -4265,7 +4021,9 @@ describe('CI', () => {
     });
     expect(state.edits[0]?.body).toContain("The repository's CI passed on the head commit.");
     expect(state.drafts[0]?.body).not.toContain('CI passed');
-    expect(state.log.indexOf('forge:editBody')).toBeLessThan(state.log.indexOf('forge:ready'));
+    expect(state.log.indexOf('forge:editBody')).toBeLessThan(
+      state.log.indexOf(`owe:comment:opened:${run}`),
+    );
   });
 
   test('a replayed ready step owes the same body update under the same key, so the forge writes it once', async () => {
@@ -4327,7 +4085,9 @@ describe('CI', () => {
     );
     expect(state.reviews).toHaveLength(0);
     expect(state.log).toContain('unposted:error_unexpected');
-    expect(state.log.indexOf('forge:review')).toBeLessThan(state.log.indexOf('forge:ready'));
+    expect(state.log.indexOf('forge:review')).toBeLessThan(
+      state.log.indexOf(`owe:comment:opened:${run}`),
+    );
   });
 
   test('the review comment goes through the forge the workflow is given, so a public repository never sees a declared card key', async () => {
@@ -4368,16 +4128,16 @@ describe('CI', () => {
     ]);
   });
 
-  test('CI that never finished is written into the body, and the pull request stays a draft', async () => {
+  test('CI that never finished is written into the body as open before merge, and the pull request stays ready for review', async () => {
     const state = world();
     state.limits = { ...state.limits, ciWaitMinutes: 0 };
     state.checks = [[{ id: '1', name: 'build', verdict: 'pending' }]];
     await drive(flow(state), state, team);
     expect(state.edits).toHaveLength(1);
     expect(state.edits[0]?.body).toContain(
-      "The repository's CI did not finish in the time this workspace allows. The pull request stays a draft.",
+      "The repository's CI did not finish in the time this workspace allows. This is open before merge.",
     );
-    expect(state.log).not.toContain('forge:ready');
+    leftReady(state);
   });
 
   test('with no CI, ready rests on Edgar verify and the body says so', async () => {
@@ -4608,7 +4368,7 @@ describe('verify', () => {
     const opened = await drive(flow(shipped), shipped, team);
     expect(opened.failure).toBeUndefined();
     expect(opened.reached).toContain('released');
-    expect(shipped.log).toContain('forge:openDraft');
+    expect(shipped.log).toContain('forge:open');
     const stopped = world();
     stopped.project = { ...stopped.project, approvals: ['open_pr'] };
     stopped.answers.push({ answer: 'stop' });
@@ -4639,7 +4399,7 @@ describe('verify', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.reached).toContain('released');
-    expect(state.log).toContain('forge:openDraft');
+    expect(state.log).toContain('forge:open');
   });
 
   test('a protected path the question never showed is refused at the push, named alone', async () => {
@@ -4682,7 +4442,7 @@ describe('verify', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.reached).toContain('released');
-    expect(state.log).toContain('forge:openDraft');
+    expect(state.log).toContain('forge:open');
   });
 
   test('protected paths the change does not touch ship without a person', async () => {
@@ -4691,7 +4451,7 @@ describe('verify', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.asked).toEqual([]);
-    expect(state.log).toContain('forge:openDraft');
+    expect(state.log).toContain('forge:open');
   });
 
   test('hides the steps that only read an agent reply, and shows watch and checked', () => {
@@ -5044,7 +4804,7 @@ describe('cardToPr limits', () => {
     expect(replanned).toContain(
       'I ran 3 review rounds, as many as this workspace allows while the findings do not shrink, and one review finding is still open: Space submits.',
     );
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
   });
 
   test('a failing check gets every rerun max_repairs allows before CI decides', async () => {
@@ -5059,7 +4819,7 @@ describe('cardToPr limits', () => {
     expect(state.stored.get('ready')).toMatchObject({ ci: { ready: { flaky: ['build'] } } });
   });
 
-  test('CI still running after ci_wait_minutes leaves the draft and tells the card why', async () => {
+  test('CI still running after ci_wait_minutes leaves the pull request ready for review and tells the card the unfinished CI is open before merge', async () => {
     const state = world();
     state.checks = [[{ id: '1', name: 'build', verdict: 'pending' }]];
     const start = state.now;
@@ -5072,10 +4832,10 @@ describe('cardToPr limits', () => {
     if (!built.ok) throw new Error(built.error.code);
     const driven = await drive(built.value, state, team);
     expect(driven.failure?.code).toBe('error_ci_stopped');
-    expect(state.log).not.toContain('forge:ready');
+    leftReady(state);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      `I left my pull request ${pullLink} as a draft: its CI did not finish within the time this workspace allows. It is a draft, not ready for review.`,
+      `My pull request ${pullLink} is ready for review. Open before merge: its CI did not finish within the time this workspace allows.`,
     ]);
     expect(state.stored.get('ended')).toMatchObject({
       watch: { mount: 'github', repository: 'octo/example', number: 7, announce: true },
@@ -5690,7 +5450,7 @@ describe('evidence', () => {
     expect(comments(failing).at(-1)?.[0]).toBe(`comment:ended:${run}`);
     expect(comments(state).at(-1)).toEqual([
       `comment:ended:${run}`,
-      `Stopped. My pull request ${pullLink} stays a draft.`,
+      `Stopped. My pull request ${pullLink} stays open as it is, and its failing checks are open before merge.`,
     ]);
   });
 
@@ -5710,7 +5470,7 @@ describe('evidence', () => {
       'The evidence from `screens` could not be collected: `error_unexpected`.',
     );
     expect(state.edits.at(-1)?.body).not.toContain(names[0]);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
   });
 
   test.each(['ci-3', 'ci-next', 'merge'])(
@@ -5794,22 +5554,20 @@ describe('no question after implementation', () => {
   });
   const heldWhy =
     'because the submit path also writes payments, and no check drove it. What to check: Is a charge sent again after a timeout safe for the payments service?';
-  const notReady = 'It is a draft, not ready for review.';
 
-  test('a change held only for proof opens a draft that says what a reviewer must check, marks it ready once CI passed, asks nobody, and waits for the merge', async () => {
+  test('a change held only for proof opens ready for review, says what a reviewer must check, asks nobody, and waits for the merge', async () => {
     const state = world();
     state.replies.vet = holding;
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.waiting).toBeUndefined();
     expect(state.asked).toEqual([]);
-    expect(state.log.indexOf('forge:ready')).toBeGreaterThan(state.log.indexOf('forge:openDraft'));
-    expect(state.log).not.toContain('forge:toDraft');
+    leftReady(state);
     expect(driven.reached).toContain('merge');
     const check = `A reviewer must check what no check here could prove, ${heldWhy}`;
     expect(state.drafts[0]?.body).toContain(check);
     expect(state.edits.at(-1)?.body).toContain(check);
-    expect(state.edits.at(-1)?.body).not.toContain('I chose to open this');
+    expect(state.edits.at(-1)?.body).not.toContain('Open before merge:');
     expect(comments(state).map(([key]) => key)).toEqual([
       `comment:opened:${run}`,
       `comment:merged:${run}`,
@@ -5923,7 +5681,7 @@ describe('no question after implementation', () => {
   });
 
   test.each(['major'])(
-    'a review loop that never gets clean with only a %s finding left plans again twice, then opens a held draft naming the finding as open, since only a blocker blocks shipping',
+    'a review loop that never gets clean with only a %s finding left plans again twice, then opens a pull request ready for review naming the finding open before merge, asking nobody, since only a blocker blocks shipping',
     async (severity) => {
       const state = world();
       state.replies.review = JSON.stringify({
@@ -5943,9 +5701,10 @@ describe('no question after implementation', () => {
       expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
       expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(3);
       expect(state.drafts).toHaveLength(1);
-      expect(state.log).not.toContain('forge:ready');
-      expect(state.asked.filter((question) => question.waitStep === 'held')).toHaveLength(1);
+      leftReady(state);
+      expect(state.asked).toEqual([]);
       expect(comments(state)[0]?.[0]).toBe(`comment:draft:${run}`);
+      expect(state.drafts[0]?.body).toContain('Open before merge: a person decides on this change');
       expect(state.drafts[0]?.body).toContain('Double submit on Enter (src/button.ts)');
       expect(state.drafts[0]?.body).toContain(
         'Still open when the review stopped, not fixed:\n- `src/button.ts`: Double submit on Enter.',
@@ -6018,7 +5777,7 @@ describe('no question after implementation', () => {
     },
   );
 
-  test('with no CI and no checks the change opens a draft pull request that says no check ran, asks nobody, and waits for the merge', async () => {
+  test('with no CI and no checks the change opens a pull request ready for review that names no check ran as open before merge, asks nobody, and announces it once, and waits for the merge', async () => {
     const state = world();
     state.project = { ...state.project, ci: 'none', checks: [] };
     state.checks = [[]];
@@ -6026,34 +5785,38 @@ describe('no question after implementation', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.asked).toEqual([]);
     expect(driven.reached).not.toContain('blocked');
-    expect(state.log).toContain('forge:openDraft');
-    expect(state.log).not.toContain('forge:ready');
+    expect(state.log).toContain('forge:open');
+    leftReady(state);
     expect(driven.reached).toContain('merge');
     expect(state.edits.at(-1)?.body).toContain(
-      'This repository has no CI and Edgar ran no checks, so nothing tested this change. The pull request stays a draft.',
+      'This repository has no CI and Edgar ran no checks, so nothing tested this change. This is open before merge.',
     );
     expect(comments(state).slice(0, -1)).toEqual([
       [
         `comment:draft:${run}`,
-        `I left my pull request ${pullLink} as a draft: this repository has no CI, so nothing has tested it. No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must. ${notReady}`,
+        `My pull request ${pullLink} is ready for review. Open before merge: this repository has no CI, so nothing has tested it. No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must.`,
+      ],
+      [
+        `comment:opened:${run}`,
+        `I opened a pull request for this: ${pullLink}. No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must. This repository has no CI, so nothing has tested it. It needs a review and a merge.`,
       ],
     ]);
-    expect(state.notified).toEqual([]);
+    expect(state.notified.map((entry) => entry.key)).toEqual(['pulls_ready']);
   });
 
-  test('a change only advisory checks ran on, all failing, opens a draft that says no check proved it, and waits for the merge', async () => {
+  test('a change only advisory checks ran on, all failing, opens ready for review, names that no check proved it as open before merge, and waits for the merge', async () => {
     const state = world();
     const advisory = state.project.checks.map((check) => ({ ...check, required: false }));
     state.project = { ...state.project, checks: advisory };
     state.verifyExit = { exitCode: 1, timedOut: false };
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:openDraft');
-    expect(state.log).not.toContain('forge:ready');
+    expect(state.log).toContain('forge:open');
+    leftReady(state);
     expect(driven.reached).toContain('merge');
     expect(state.stored.get('ready')).toMatchObject({ ci: { stopped: { reason: 'unproved' } } });
     expect(comments(state).flat().join('\n')).toContain(
-      'as a draft: my checks proved nothing about it',
+      'is ready for review. Open before merge: my checks proved nothing about it',
     );
   });
 
@@ -6107,7 +5870,7 @@ describe('no question after implementation', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.slice(0, 4)).toEqual(['park', 'answered', 'verify', 'checked']);
     expect(state.asked).toEqual([]);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     const again = world();
     again.replies.review = before.replies.review ?? '';
     again.answers.push(null);
@@ -6135,8 +5898,8 @@ describe('no question after implementation', () => {
     const driven = await drive(flow(state), state, vetted, 'hold');
     expect(driven.failure).toBeUndefined();
     expect(state.asked).toEqual([]);
-    expect(state.log).toContain('forge:openDraft');
-    expect(state.log).toContain('forge:ready');
+    expect(state.log).toContain('forge:open');
+    leftReady(state);
     const guarded = world();
     guarded.answers.push(null);
     const protectedPath = { ...vetted, project: { ...vetted.project, protected: ['src/**'] } };
@@ -6165,7 +5928,7 @@ describe('no question after implementation', () => {
     expect(driven.cancelled).toBeUndefined();
     expect(driven.reached.slice(0, 3)).toEqual(['blocked', 'unblocked', 'plan']);
     expect(spent.asked).toEqual([]);
-    expect(spent.log).toContain('forge:ready');
+    leftReady(spent);
     const planned = spent.prompts.find((prompt) => prompt.includes('Plan the change.'));
     expect(planned).toContain('My attempts ran out on this refusal');
   });
@@ -6208,7 +5971,7 @@ describe('no question after implementation', () => {
     expect(state.asked).toEqual([]);
     expect(driven.reached.slice(0, 3)).toEqual(['blocked', 'unblocked', 'stage-review']);
     expect(driven.reached).not.toContain('implement');
-    expect(state.log).toContain('forge:openDraft');
+    expect(state.log).toContain('forge:open');
     expect(state.log).not.toContain('forge:ready');
     expect(driven.reached).toContain('merge');
   });
@@ -6278,7 +6041,7 @@ describe('every obstacle in the review loop leads on', () => {
       'slot',
     ]);
     expect(state.log.filter((entry) => entry.startsWith('place:'))).toEqual([`place:${base}`]);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     expect(state.drafts[0]?.body).not.toContain('as a draft');
     const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
     expect(replanned).toContain('f4 needs src/managed.ts, a file outside the plan.');
@@ -6313,7 +6076,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(driven.cancelled).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(2);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     const reviews = state.prompts.filter((prompt) => prompt.startsWith('Review the change'));
     expect(reviews[2]).toContain(
       'Expected paths: src/button.ts, tests/button.test.ts, src/form.ts',
@@ -6342,7 +6105,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
     expect(replanned).toContain('My fixes grew the change to 80 lines');
   });
@@ -6362,7 +6125,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(driven.cancelled).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(4);
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
   });
 
   test('a fix that brings the code back to an earlier version plans again, and the new plan ships', async () => {
@@ -6375,7 +6138,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(driven.cancelled).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
     expect(replanned).toContain('My last fix brought the code back to an earlier version');
   });
@@ -6398,7 +6161,7 @@ describe('every obstacle in the review loop leads on', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     const opened = comments(state)[0]?.[1] ?? '';
     expect(opened).toContain('- The date is parsed in local time (src/legacy/date.ts)');
     const body = state.drafts[0]?.body ?? '';
@@ -6416,7 +6179,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
   });
 
   test('a fixer that keeps refusing plans again twice, then ends declined with what is still open, never as a failure', async () => {
@@ -6449,7 +6212,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(driven.failure).toBeUndefined();
     expect(driven.cancelled).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     const replanned = state.prompts.filter((prompt) => prompt.includes('Plan the change.'))[1];
     expect(replanned).toContain('These checks did not pass: unit (failed).');
   });
@@ -6604,7 +6367,7 @@ describe('the verifier judges a held change again once CI passed', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
     expect(state.log.indexOf('agent:revet')).toBeLessThan(state.log.indexOf('forge:editBody'));
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     const body = state.edits[0]?.body ?? '';
     expect(body).not.toContain('No check ran on this change');
     expect(body).not.toContain('I chose to open this as a draft');
@@ -6628,7 +6391,7 @@ describe('the verifier judges a held change again once CI passed', () => {
     const state = heldWorld(stillHeld);
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     const body = state.edits[0]?.body ?? '';
     expect(body).toContain('nothing builds the image');
     expect(body).toContain('Should a person build the image first');
@@ -6641,7 +6404,7 @@ describe('the verifier judges a held change again once CI passed', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(2);
     expect(state.prompts.at(-1)).toContain('did not match the format');
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
     expect(state.edits[0]?.body).toContain('No check ran on this change');
     expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'hold' } });
   });
@@ -6656,7 +6419,7 @@ describe('the verifier judges a held change again once CI passed', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:ready');
+    leftReady(state);
   });
 
   test.each([
@@ -6779,7 +6542,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     recommendation: 'stop',
   };
 
-  /** A revision's hold for what its review left open, which keeps the pull request a draft. */
+  /** A revision's hold for what its review left open, which a person decides on before merge. */
   const leftHold = {
     ...holdVetting,
     leftOpen: [{ what: 'The payment retry', why: 'Upheld', path: 'src/pay.ts' }],
@@ -6895,7 +6658,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(Drafted.parse(state.stored.get('watch')).marked).toBe('ready');
   });
 
-  test("a revision's hold for what its review left open turns the ready pull request back into a draft, after the verifier judges it again with CI, and the card hears why", async () => {
+  test("a revision's hold for what its review left open keeps the pull request ready, after the verifier judges it again with CI, and the card hears what is open before merge", async () => {
     const state = pushedTo(leftHold);
     state.replies.revet = JSON.stringify({
       ...holdVetting,
@@ -6904,13 +6667,15 @@ describe('every push to its own pull request ends with one fresh decision on tha
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:revet')).toHaveLength(1);
-    expect(state.log.filter((entry) => entry === 'forge:ready')).toHaveLength(1);
-    expect(state.log).toContain('forge:toDraft');
+    leftReady(state);
     expect(state.edits.at(-1)?.body).toContain('CI never drives the retry');
     expect(
       comments(state).some(
         ([slot, text]) =>
-          slot === `comment:draft-1:${run}` && text.includes('CI never drives the retry'),
+          slot === `comment:draft-1:${run}` &&
+          text.includes(
+            'Open before merge: a person decides on it because CI never drives the retry',
+          ),
       ),
     ).toBe(true);
   });
@@ -7045,7 +6810,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect([judged.repairs, judged.catchUp.count, judged.handed]).toEqual([1, 0, 1]);
   });
 
-  test('CI that stops on a pushed head drafts the pull request and goes back to the merge wait, never ends the run', async () => {
+  test('CI that stops on a pushed head keeps the pull request ready, names the unfinished CI open before merge, and goes back to the merge wait, never ends the run', async () => {
     const state = pushedTo(shipVetting);
     state.effects.merge = [
       (next) => {
@@ -7062,10 +6827,12 @@ describe('every push to its own pull request ends with one fresh decision on tha
     if (!built.ok) throw new Error(built.error.code);
     const driven = await drive(built.value, state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:toDraft');
+    leftReady(state);
     expect(
       comments(state).some(
-        ([slot, text]) => slot === `comment:draft-1:${run}` && text.includes('did not finish'),
+        ([slot, text]) =>
+          slot === `comment:draft-1:${run}` &&
+          text.includes('Open before merge: its CI did not finish'),
       ),
     ).toBe(true);
     expect(driven.reached.slice(-4)).toEqual(['watch', 'merge', 'merged', 'ended']);
@@ -7177,7 +6944,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log.filter((entry) => entry === 'forge:ready')).toHaveLength(1);
+    expect(state.log).not.toContain('forge:ready');
     expect(state.log).not.toContain('forge:toDraft');
     expect(driven.reached.slice(driven.reached.lastIndexOf('ready'))).toEqual([
       'ready',
@@ -7189,7 +6956,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(state.notified.filter((entry) => entry.key === 'pulls_ready')).toHaveLength(1);
   });
 
-  test('a push that reached the branch while CI or the verifier worked is held unjudged at ready, so the pull request stays a draft for the merge wait to decide on that head', async () => {
+  test('a push that reached the branch while CI or the verifier worked is held unjudged at ready, which the body names open before merge, and the pull request stays ready for the merge wait to decide on that head', async () => {
     const state = pushedTo(holdVetting);
     const later = '9'.repeat(40);
     state.effects.revet = [
@@ -7200,13 +6967,15 @@ describe('every push to its own pull request ends with one fresh decision on tha
     state.replies.revet = JSON.stringify({ ...shipVetting, untested: [] });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log.filter((entry) => entry === 'forge:ready')).toHaveLength(1);
-    expect(state.log).toContain('forge:toDraft');
+    leftReady(state);
+    expect(state.edits.at(-1)?.body).toContain(
+      'Open before merge: a person decides on this change',
+    );
     const judged = Drafted.parse(state.stored.get('watch'));
     expect([judged.vetting.verdict, judged.unchecked, judged.marked]).toEqual([
       'hold',
       true,
-      'draft',
+      'ready',
     ]);
   });
 
@@ -7238,7 +7007,10 @@ describe('every push to its own pull request ends with one fresh decision on tha
       leftOpen: [leftOpen],
     });
     expect(state.edits.at(-1)?.body).toContain('Double submit on Enter (src/button.ts)');
-    expect(state.log).toContain('forge:toDraft');
+    expect(state.edits.at(-1)?.body).toContain(
+      'Open before merge: a person decides on this change',
+    );
+    leftReady(state);
   });
 
   test('a hold for a check only a person can run is judged again on the new head once CI passed, and a second look that ships rewrites its words but keeps the check, with the pull request still ready', async () => {
@@ -7384,7 +7156,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(failed).toBe('the review reply has fields its prompt never asks for: confidence');
   });
 
-  test('a forge that cannot turn a pull request back into a draft leaves it ready, and the card hears so', async () => {
+  test('a forge that cannot turn a pull request into a draft needs no such call for a hold: the pull request stays ready, and the card hears what is open before merge', async () => {
     const state = pushedTo(leftHold);
     state.replies.revet = 'not JSON';
     const workflow = withForge(state, ({ toDraft: _toDraft, ...forge }) => forge);
@@ -7394,14 +7166,15 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(
       comments(state).some(
         ([slot, text]) =>
-          slot === `comment:draft-1:${run}` && text.includes('stays ready for review'),
+          slot === `comment:draft-1:${run}` &&
+          text.includes('is ready for review. Open before merge:'),
       ),
     ).toBe(true);
   });
 
-  test('a failing turn back into a draft fails the ready step, never passing as done', async () => {
-    const state = pushedTo(leftHold);
-    state.replies.revet = 'not JSON';
+  test("a failing turn into the draft a person's comment asked for fails the ready step, never passing as done", async () => {
+    const state = pushedTo(shipVetting);
+    state.pulls = [{ ...handed(shipVetting), asks: { mark: 'draft' } }];
     const workflow = withForge(state, (forge) => ({
       ...forge,
       toDraft: async () => err(unreadable),
@@ -7411,7 +7184,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(driven.reached.at(-1)).toBe('ready');
   });
 
-  test("a draft a person set before a new push is decided afresh on that push, and the card hears that Edgar's decision replaced it", async () => {
+  test("a draft a person made of the ready pull request stays a draft after a new push, and Edgar's decision never replaces it", async () => {
     const state = pushedTo(shipVetting);
     state.effects.merge = [
       (next) => {
@@ -7421,14 +7194,15 @@ describe('every push to its own pull request ends with one fresh decision on tha
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log.filter((entry) => entry === 'forge:ready')).toHaveLength(2);
-    expect(comments(state)).toContainEqual([
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.open?.draft).toBe(true);
+    expect(comments(state)).not.toContainEqual([
       `comment:overrode-1:${run}`,
       overrodeText(pullLink, 'draft'),
     ]);
   });
 
-  test("a run adopted from before Edgar kept its decision still sees a person's draft as theirs, from the decision its state reads", async () => {
+  test("a run adopted from before Edgar kept its decision still sees a person's draft as theirs, from the decision its state reads, and leaves it a draft", async () => {
     const state = pushedTo(shipVetting);
     state.effects.merge = [
       (next) => {
@@ -7443,7 +7217,31 @@ describe('every push to its own pull request ends with one fresh decision on tha
       },
     ];
     await drive(flow(state), state, team);
-    expect(comments(state).map(([slot]) => slot)).toContain(`comment:overrode-1:${run}`);
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.open?.draft).toBe(true);
+    expect(comments(state).map(([slot]) => slot)).not.toContain(`comment:overrode-1:${run}`);
+  });
+
+  test('a draft Edgar itself left before this release, held for what review left open, is marked ready on its next decision, and announced once', async () => {
+    const state = pushedTo(leftHold);
+    state.replies.revet = JSON.stringify(leftHold);
+    let before = 0;
+    state.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, revisedHead);
+        if (next.open !== undefined) next.open = { ...next.open, draft: true };
+        const old = Drafted.parse(next.stored.get('watch'));
+        next.stored.set('watch', { ...old, marked: 'draft', unannounced: true });
+        next.stored.set('merge', { ...PullWatch.parse(next.stored.get('merge')), announce: true });
+        before = next.notified.filter((entry) => entry.key === 'pulls_ready').length;
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'forge:ready')).toEqual(['forge:ready']);
+    expect(state.open?.draft).toBe(false);
+    const after = state.notified.filter((entry) => entry.key === 'pulls_ready').length;
+    expect(after - before).toBe(1);
   });
 
   test('a draft a person set on the head Edgar last decided on stays a draft there, and the body says what Edgar would have done', async () => {
@@ -7461,7 +7259,8 @@ describe('every push to its own pull request ends with one fresh decision on tha
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.reached.filter((step) => step === 'revet')).toHaveLength(1);
-    expect(state.log.filter((entry) => entry === 'forge:ready')).toHaveLength(1);
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.open?.draft).toBe(true);
     expect(state.edits.at(-1)?.body).toContain(
       'A person made this pull request a draft after my last decision, so I left it as it is',
     );
@@ -7493,7 +7292,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(Drafted.parse(state.stored.get('ready')).vetting.verdict).toBe('ship');
   });
 
-  test('stopping a CI repair after a push was handed over takes its pictures again, drafts the pull request and waits for the merge again', async () => {
+  test('stopping a CI repair after a push was handed over takes its pictures again, keeps the pull request ready for review and waits for the merge again', async () => {
     const state = pushedTo(shipVetting);
     state.effects.merge = [
       (next) => {
@@ -7506,7 +7305,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:toDraft');
+    leftReady(state);
     expect(driven.reached.slice(driven.reached.indexOf('ci-park'))).toEqual([
       'ci-park',
       'ci-answered',
@@ -7957,7 +7756,7 @@ describe('the verifier judges the pushed head, with what CI reported on it', () 
     const kept = comments(state).filter(([slot]) => slot === `comment:draft-1:${run}`);
     expect(kept).toHaveLength(1);
     const text = kept[0]?.[1] ?? '';
-    expect(text).toContain('stays a draft after the latest push');
+    expect(text).toContain(`My pull request ${pullLink} is ready for review. Open before merge:`);
     expect(text).toContain('What to check: Did the transcript reader tests run?');
     expect(state.edits.at(-1)?.body).toContain('Did the transcript reader tests run');
   });
@@ -8240,18 +8039,20 @@ describe('a pull request is announced only once it is ready for review', () => {
     expect(comments(state).some(([slot]) => slot.startsWith('comment:draft'))).toBe(false);
   });
 
-  test('a held draft tells the card only why it is held, and nothing else, until it is merged', async () => {
+  test('a held change is ready for review at once: the card hears what is open before merge, and it is announced once', async () => {
     const state = world();
     state.replies.vet = JSON.stringify(held);
     pushedWhileJudged(state);
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).not.toContain('forge:ready');
-    expect(announcements(state)).toEqual([]);
-    expect(comments(state)[0]?.[1]).toEndWith('It is a draft, not ready for review.');
+    leftReady(state);
+    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
+    expect(comments(state)[0]?.[1]).toStartWith(
+      `My pull request ${pullLink} is ready for review. Open before merge:`,
+    );
   });
 
-  test('a person marking the held draft ready announces it once, with the card moved to review then', async () => {
+  test("a person's ready word on a held change already announced announces nothing again", async () => {
     const state = world();
     state.replies.vet = JSON.stringify(held);
     pushedWhileJudged(state);
@@ -8270,28 +8071,29 @@ describe('a pull request is announced only once it is ready for review', () => {
       'merged',
       'ended',
     ]);
-    expect(watches.map((watch) => PullWatch.parse(watch).announce)).toEqual([true, false]);
+    expect(watches.map((watch) => PullWatch.parse(watch).announce)).toEqual([false, false]);
     expect(comments(state).map(([slot]) => slot)).toEqual([
       `comment:draft:${run}`,
       `comment:opened:${run}`,
       `comment:merged:${run}`,
     ]);
     expect(state.notified).toMatchObject([{ key: 'pulls_ready', notice: { draft: false } }]);
-    expect(moves(state)).toEqual(['working:edgar', 'review', 'testing', 'done']);
+    expect(moves(state)).toEqual(['working:edgar', 'review', 'review', 'testing', 'done']);
   });
 
-  test("the verifier's second look that ships a held change announces it only after it is marked ready", async () => {
+  test("the verifier's second look that ships a held change announces it once, after that second look", async () => {
     const state = world();
     state.replies.vet = JSON.stringify(held);
     state.replies.revet = JSON.stringify(shipped);
     await drive(flow(state), state, team);
-    const readied = state.log.indexOf('forge:ready');
-    expect(readied).toBeGreaterThan(-1);
-    expect(state.log.indexOf(`owe:comment:opened:${run}`)).toBeGreaterThan(readied);
+    leftReady(state);
+    expect(state.log.indexOf(`owe:comment:opened:${run}`)).toBeGreaterThan(
+      state.log.indexOf('agent:revet'),
+    );
     expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
   });
 
-  test('a revision that gets the held draft ready announces it then, once, and a later push held for what review left open says why it is a draft again and asks its one question', async () => {
+  test('a held change is announced once: later pushes, shipped or held for what review left open, keep it ready, say what is open before merge, and ask nothing', async () => {
     const state = world();
     state.replies.vet = JSON.stringify(held);
     pushedWhileJudged(state);
@@ -8310,15 +8112,16 @@ describe('a pull request is announced only once it is ready for review', () => {
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:toDraft');
+    expect(driven.waiting).toBeUndefined();
+    leftReady(state);
+    expect(state.asked).toEqual([]);
     expect(comments(state).map(([slot]) => slot)).toEqual([
       `comment:draft:${run}`,
       `comment:opened:${run}`,
       `comment:draft-2:${run}`,
-      `comment:question:${run}:held:${laterHead}`,
+      `comment:merged:${run}`,
     ]);
-    expect(driven.waiting).toBe('held');
-    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
+    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review', 'review', 'review']);
   });
 
   test('a ready pull request announced at once is never announced again after a push a revision hands over', async () => {
@@ -8337,14 +8140,6 @@ describe('a pull request is announced only once it is ready for review', () => {
 
 describe('a run adopted from before Edgar kept whether it announced its pull request', () => {
   const pushedHead = 'e'.repeat(40);
-  const held = {
-    untested: [],
-    risk: 'high',
-    riskReason: 'Every database connection now requires TLS, and no check could test that',
-    verdict: 'hold',
-    question: 'Does every database the service reaches accept TLS',
-    recommendation: 'stop',
-  };
   const shipped = {
     untested: [],
     risk: 'low',
@@ -8381,91 +8176,6 @@ describe('a run adopted from before Edgar kept whether it announced its pull req
       ...moves(state).filter((stage) => stage.startsWith('review')),
     ];
   }
-
-  test('a held draft nothing announced is announced once when a person marks it ready', async () => {
-    const state = world();
-    state.replies.vet = JSON.stringify(held);
-    pushedWhileJudged(state);
-    state.pulls = [{ number: 7, state: 'ready', url: pullUrl, head: made }];
-    state.effects.merge = [adopted];
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
-  });
-
-  test("a held draft nothing announced is announced once when Edgar's own decision on a push readies it", async () => {
-    const state = world();
-    state.replies.vet = JSON.stringify(held);
-    pushedWhileJudged(state);
-    state.pulls = [
-      {
-        repository: 'octo/example',
-        number: 7,
-        state: 'pushed',
-        url: pullUrl,
-        head: pushedHead,
-        vetting: shipped,
-      },
-    ];
-    state.effects.merge = [
-      (next) => {
-        adopted(next);
-        next.heads.set(`edgar/${run}`, pushedHead);
-        next.replies.revet = JSON.stringify(shipped);
-      },
-    ];
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:ready');
-    expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
-  });
-
-  test('a held draft whose old run queued a draft notice is announced once when a person marks it ready, its opened comment edited in place', async () => {
-    const state = world();
-    state.replies.vet = JSON.stringify(held);
-    pushedWhileJudged(state);
-    state.pulls = [{ number: 7, state: 'ready', url: pullUrl, head: made }];
-    const legacy = 'I opened a draft pull request for this.';
-    state.effects.merge = [
-      (next) => {
-        adopted(next);
-        next.owed.push({
-          operationId: `${run}:comment:opened`,
-          target: upstreamId.parse('octo/example#12'),
-          slot: `comment:opened:${run}`,
-          desired: legacy,
-          queuedAt: new Date(0),
-        });
-        next.notified.push({
-          key: 'pulls_ready',
-          notice: {
-            kind: 'pulls_ready',
-            draft: true,
-            card: undefined,
-            change: undefined,
-            summary: 'Fix the button',
-            source: undefined,
-            behalf: undefined,
-            pulls: [],
-            risk: undefined,
-          },
-        });
-      },
-    ];
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    const opened = comments(state).filter(([slot]) => slot.includes(':opened:'));
-    expect(opened.map(([slot]) => slot)).toEqual([
-      `comment:opened:${run}`,
-      `comment:opened:${run}`,
-    ]);
-    expect(opened.at(-1)?.[1]).not.toBe(legacy);
-    const ready = state.notified.filter(
-      (entry) => entry.notice.kind === 'pulls_ready' && entry.notice.draft !== true,
-    );
-    expect(ready).toHaveLength(1);
-    expect(moves(state).filter((stage) => stage.startsWith('review'))).toEqual(['review']);
-  });
 
   test.each([
     ['a ready notice went out for it', false],
@@ -8545,11 +8255,14 @@ describe('what a comment asked Edgar to do itself, the run does once its gates p
     return state;
   }
 
-  test("a person's ask to mark ready never lifts a finding the review still upholds", async () => {
+  test("a person's ask to mark ready leaves the pull request ready, and a finding the review still upholds stays named open before merge", async () => {
     const leftOpen = [{ what: 'TLS on every database', why: 'Upheld', path: 'src/db.ts' }];
     const state = await asked(held, { mark: 'ready' }, { ...held, leftOpen });
-    expect(state.log).toContain('forge:toDraft');
-    expect(Drafted.parse(state.stored.get('watch')).marked).toBe('draft');
+    leftReady(state);
+    expect(Drafted.parse(state.stored.get('watch')).marked).toBe('ready');
+    expect(state.edits.at(-1)?.body).toContain(
+      'Open before merge: a person decides on this change',
+    );
   });
 
   test("a person's ask to mark ready never lifts CI that stopped", async () => {
@@ -8589,9 +8302,7 @@ describe('what a comment asked Edgar to do itself, the run does once its gates p
 
   test('an ask for a review asks the forge once the pull request is ready, and an ask to move the card moves it', async () => {
     const state = await asked(held, { mark: 'ready', review: true, stage: 'waiting' });
-    expect(state.log.indexOf('forge:requestReview')).toBeGreaterThan(
-      state.log.indexOf('forge:ready'),
-    );
+    leftReady(state);
     expect(state.log.filter((entry) => entry === 'forge:requestReview')).toHaveLength(1);
     expect(moves(state)).toContain('waiting');
   });
@@ -8624,12 +8335,14 @@ describe('what a comment asked Edgar to do itself, the run does once its gates p
     ];
     expect((await drive(flow(state), state, team)).failure).toBeUndefined();
     expect(state.log).toContain(`merge:${made}:${moved}`);
-    const drafted = state.log.indexOf('forge:toDraft');
-    expect(drafted).toBeGreaterThan(state.log.indexOf('forge:ready'));
-    expect(state.log.lastIndexOf('forge:ready')).toBeGreaterThan(drafted);
+    expect(state.log).toContain('forge:toDraft');
+    expect(state.log.lastIndexOf('forge:ready')).toBeGreaterThan(
+      state.log.indexOf('forge:toDraft'),
+    );
+    expect(state.open?.draft).toBe(false);
   });
 
-  test("a person's ask to mark ready never lifts the hold of a push nobody judged, even once Edgar's checks passed on it", async () => {
+  test("a push nobody judged stays held and ready for review whatever a person's ask to mark ready says, even once Edgar's checks passed on it", async () => {
     const state = world();
     state.replies.vet = JSON.stringify(held);
     state.pulls = [
@@ -8650,8 +8363,9 @@ describe('what a comment asked Edgar to do itself, the run does once its gates p
     ];
     expect((await drive(flow(state), state, team)).failure).toBeUndefined();
     expect(state.checkout).toContain('checks');
-    expect(state.log).toContain('forge:toDraft');
-    expect(Drafted.parse(state.stored.get('watch')).marked).toBe('draft');
+    leftReady(state);
+    const watched = Drafted.parse(state.stored.get('watch'));
+    expect([watched.vetting.verdict, watched.marked]).toEqual(['hold', 'ready']);
   });
 
   test('an ask is not kept through a later hand-over that asks nothing', async () => {
@@ -8682,9 +8396,11 @@ describe('what a comment asked Edgar to do itself, the run does once its gates p
       },
     ];
     expect((await drive(flow(state), state, team)).failure).toBeUndefined();
-    const drafted = state.log.indexOf('forge:toDraft');
-    expect(drafted).toBeGreaterThan(state.log.indexOf('forge:ready'));
-    expect(state.log.lastIndexOf('forge:ready')).toBeGreaterThan(drafted);
+    expect(state.log).toContain('forge:toDraft');
+    expect(state.log.lastIndexOf('forge:ready')).toBeGreaterThan(
+      state.log.indexOf('forge:toDraft'),
+    );
+    expect(state.open?.draft).toBe(false);
   });
 
   test('an ask for a review of a pull request that stays a draft asks nobody', async () => {
@@ -8987,12 +8703,18 @@ describe('a retry takes over the open pull request of an ended run of its card',
     openedItsOwn(unknown);
   });
 
-  test('leaves exactly as it is an earlier pull request marked ready, at the head Edgar last pushed, and opens its own', async () => {
+  test('takes over an earlier pull request marked ready, at the head Edgar last pushed, and leaves it ready for review', async () => {
     const state = retrying(earlierPull({ draft: false }));
     expect((await drive(flow(state), state, team)).failure).toBeUndefined();
-    openedItsOwn(state);
-    expect(state.edits.filter((entry) => entry.pull === 41)).toEqual([]);
-    expect(state.log).not.toContain('forge:toDraft');
+    expect(state.log).not.toContain('forge:branch');
+    expect(state.drafts).toHaveLength(0);
+    expect(state.commits[0]?.branch).toBe('edgar/earlier-run');
+    expect(state.commits[0]?.expectedHead).toBe(earlierHead);
+    const takeover = operationId(`${run}:takeover`, 0);
+    expect(state.edits.some((entry) => entry.pull === 41 && entry.operationId === takeover)).toBe(
+      true,
+    );
+    leftReady(state);
   });
 
   test('opens its own when the earlier pull request closed or merged', async () => {

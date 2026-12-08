@@ -26,7 +26,7 @@ Every page describes the code as it is today. Anything planned but not built say
 
 | Page                                                                 | What it covers                                                          |
 | -------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| [GitHub](guides/github.md)                                           | Issues as work items, branches and draft pull requests.                 |
+| [GitHub](guides/github.md)                                           | Issues as work items, branches and pull requests.                       |
 | [Linear](guides/linear.md)                                           | Linear issues as work items.                                            |
 | [Slack](guides/slack.md)                                             | Notices, answers, questions and asks in chat.                           |
 | [Email](guides/email.md)                                             | The same notices by email, through SendGrid.                            |

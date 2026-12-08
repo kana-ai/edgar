@@ -43,7 +43,7 @@ export async function recycled(
         options,
         decision: {
           optionId: 'stop',
-          because: `The check ${failing.check} still fails after ${state.repairs} repairs, so another round has nothing new to try; the pull request stays a draft with what I found.`,
+          because: `The check ${failing.check} still fails after ${state.repairs} repairs, so another round has nothing new to try; the pull request names what I found under Open before merge.`,
         },
       }),
     ),
@@ -51,7 +51,7 @@ export async function recycled(
 }
 
 /**
- * Reads the CI fixer's reply: a fix goes on to the checks and the push, counted against `max_repairs`; a refusal makes Edgar stop the repairs right away, with the fixer's reason on the card, and the pull request stays a draft.
+ * Reads the CI fixer's reply: a fix goes on to the checks and the push, counted against `max_repairs`; a refusal makes Edgar stop the repairs right away, with the fixer's reason on the card and under Open before merge.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The fixer's reply.
@@ -80,7 +80,7 @@ export async function repaired(
       options,
       decision: {
         optionId: 'stop',
-        because: `I could not repair the check ${check}: ${sentence(said.refusal)} The pull request stays a draft with what I found.`,
+        because: `I could not repair the check ${check}: ${sentence(said.refusal)} The pull request names what I found under Open before merge.`,
       },
     });
     return ok(new Jump('ci-park', parked));
@@ -124,7 +124,7 @@ export async function unparked(
 }
 
 /**
- * Ends the run on a stopped CI repair: the card hears that the pull request stays a draft.
+ * Ends the run on a stopped CI repair: the card hears that the failing checks are open before merge.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state.

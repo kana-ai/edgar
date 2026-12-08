@@ -5,7 +5,7 @@ import {
   editBody,
   findPull,
   label,
-  openDraft,
+  open,
   pull,
   ready,
   toDraft,
@@ -180,7 +180,7 @@ describe('findPull', () => {
   });
 });
 
-describe('openDraft', () => {
+describe('open', () => {
   const request = {
     repository: 'octo/example',
     head: 'edgar/run-1',
@@ -189,9 +189,9 @@ describe('openDraft', () => {
     body: 'Edgar opened this draft.',
   } as const;
 
-  test('opens a draft pull request', async () => {
+  test('opens a pull request ready for review, never a draft', async () => {
     const { context, sent } = contextWith([await fixture('forge/pulls/draft')]);
-    expect(await openDraft(context, request, signal)).toEqual({ ok: true, value: draft });
+    expect(await open(context, request, signal)).toEqual({ ok: true, value: draft });
     expect(sent[0]).toMatchObject({
       init: { method: 'POST' },
       body: {
@@ -199,14 +199,14 @@ describe('openDraft', () => {
         head: 'edgar/run-1',
         base: 'main',
         body: 'Edgar opened this draft.',
-        draft: true,
+        draft: false,
       },
     });
   });
 
   test('maps a pull request that already exists to a permanent conflict', async () => {
     const { context } = contextWith([await fixture('forge/pulls/duplicate')]);
-    expect(await openDraft(context, request, signal)).toMatchObject({
+    expect(await open(context, request, signal)).toMatchObject({
       ok: false,
       error: { code: 'error_github_conflict', retry: 'permanent', vendorCode: 'custom' },
     });

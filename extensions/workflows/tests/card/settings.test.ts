@@ -211,7 +211,7 @@ describe('stage settings in a run', () => {
     expect(state.stored.get('fix')).toMatchObject({
       rounds: [{ upheld: [{ id: 'f1' }], dropped: [] }],
     });
-    expect(state.log).toContain('forge:openDraft');
+    expect(state.log).toContain('forge:open');
   });
 
   test.each([
@@ -229,7 +229,7 @@ describe('stage settings in a run', () => {
       const driven = await drive(flow(state), state, team);
       expect(driven.failure).toBeUndefined();
       expect(driven.reached.includes('bounce')).toBe(bounced);
-      expect(state.log).toContain('forge:openDraft');
+      expect(state.log).toContain('forge:open');
     },
   );
 
@@ -470,7 +470,7 @@ describe('stage settings in a run', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(driven.reached).not.toContain('vet');
-    expect(state.log).toContain('forge:openDraft');
+    expect(state.log).toContain('forge:open');
     const held = staged({ vet: { ...running, enabled: false } });
     held.project = { ...held.project, approvals: ['open_pr'] };
     expect((await drive(flow(held), held, team)).waiting).toBe('hold');
@@ -493,7 +493,7 @@ describe('stage settings in a run', () => {
       'approve-implement',
     ]);
     expect(approved.log).toContain('agent:implement');
-    expect(approved.log).toContain('forge:openDraft');
+    expect(approved.log).toContain('forge:open');
     expect(moves(approved).slice(0, 3)).toEqual([
       'working:edgar',
       'waiting:requester',
