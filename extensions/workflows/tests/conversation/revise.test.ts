@@ -165,7 +165,7 @@ describe('cardRevise', () => {
       parentId: 'c-0',
       item: comment.item,
       text: [
-        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.',
+        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). I decide again once the checks on that commit pass.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -613,7 +613,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
     const reply = state.replied.get('reply:c-1')?.text ?? '';
     expect(reply.split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.`,
+      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. I decide again once the checks on that commit pass.`,
     );
     expect(summaryOf(state)).toBe(
       'Applied the changes asked for in review. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
@@ -772,7 +772,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     });
     expect(replyOf(state).split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.`,
+      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). I decide again once the checks on that commit pass.`,
     );
     expect(replyOf(state)).not.toContain('nothing proved');
     expect(summaryOf(state)).toContain('since my review still upholds: Double submit on Enter');
@@ -1158,8 +1158,13 @@ describe("a revision passes the first change's gates, then hands its push to the
 
   test('a reviser that keeps asking with no edit made replies with nothing pushed, and nobody is asked', async () => {
     const state = await revisable();
-    const nothing = { ...JSON.parse(doneReply), done: [], question: 'Which delay?' };
-    state.replies.revise = JSON.stringify(nothing);
+    state.replies.revise = JSON.stringify({
+      done: [],
+      answered: [],
+      refused: [],
+      noticed: [],
+      question: 'Which delay?',
+    });
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
     expect(driven.waiting).toBeUndefined();
@@ -1241,7 +1246,7 @@ describe('the words a revision says about its pull request', () => {
     const state = await revisable();
     await drive(flow(state), state, comment);
     expect(replyOf(state).split('\n')[0]).toEndWith(
-      'The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.',
+      'I decide again once the checks on that commit pass.',
     );
   });
 

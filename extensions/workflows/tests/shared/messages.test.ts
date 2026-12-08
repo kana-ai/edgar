@@ -330,7 +330,7 @@ describe('revisedText', () => {
       }),
     ).toBe(
       [
-        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.',
+        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. I decide again once the checks on that commit pass.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',

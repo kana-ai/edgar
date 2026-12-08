@@ -135,9 +135,6 @@ function paragraphList(text: string): string[] {
     .filter((paragraph) => paragraph !== '');
 }
 
-/** What the body says after a CI outcome that leaves the change unproved, in place of keeping the pull request a draft. */
-const draftStays = 'This is open before merge.';
-
 /**
  * Describes the forge's CI in sentences that stay true until the body is updated once with CI's outcome.
  * @param ci The CI state.
@@ -150,9 +147,7 @@ function ciLines(ci: CiState, checked: boolean): string[] {
     case 'none':
       return [none];
     case 'running':
-      return [
-        "Edgar marks this pull request ready for review only after the repository's CI passes.",
-      ];
+      return [];
     case 'ready':
       if (ci.basis === 'edgar_verify' && ci.baseFailing.length > 0)
         return [
@@ -173,11 +168,21 @@ function ciLines(ci: CiState, checked: boolean): string[] {
         ),
       ];
     case 'stopped':
-      return [stoppedLine(ci.reason, ci.checks.map(code).join(', '))];
+      return [];
     default:
       ci satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * What the repository's CI leaves open before merge, as one statement for the body's Open before merge list: why it stopped; nothing while it runs, which the forge shows, once it passed, or when there is none.
+ * @param ci The CI state.
+ * @returns The statements.
+ */
+function ciOpen(ci: CiState): string[] {
+  if (ci.kind !== 'stopped') return [];
+  return [stoppedLine(ci.reason, ci.checks.map(code).join(', '))];
 }
 
 /**
@@ -192,7 +197,7 @@ function skippedOf(ci: Extract<CiState, { readonly kind: 'ready' }>): string[] {
 }
 
 /**
- * Says why CI stopped and that this is open before merge.
+ * Says why CI stopped, as a statement the Open before merge list carries.
  * @param reason Why CI stopped.
  * @param checks The checks it names, as code spans joined by commas, or empty.
  * @returns The line.
@@ -204,13 +209,13 @@ function stoppedLine(
   const named = checks === '' ? '' : `: ${checks}`;
   switch (reason) {
     case 'real_failures':
-      return `The repository's CI failed on the head commit${named}. ${draftStays}`;
+      return `The repository's CI failed on the head commit${named}.`;
     case 'unverified':
-      return `This repository has no CI and Edgar ran no checks, so nothing tested this change. ${draftStays}`;
+      return 'This repository has no CI and Edgar ran no checks, so nothing tested this change.';
     case 'unproved':
-      return `Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too. ${draftStays}`;
+      return "Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too.";
     case 'timed_out':
-      return `The repository's CI did not finish in the time this workspace allows${named === '' ? '' : `${named} still ran`}. ${draftStays}`;
+      return `The repository's CI did not finish in the time this workspace allows${named === '' ? '' : `${named} still ran`}.`;
     default:
       reason satisfies never;
       throw new Error('unreachable');
@@ -281,7 +286,8 @@ function gapItems(input: BodyInput): string[] {
  */
 function checkedLines(input: BodyInput): string[] {
   const { text, any, onBase = '' } = input.ran;
-  return [onBase === '' ? text : `${text} ${onBase}`, '', ...ciLines(input.ci, any)];
+  const ci = ciLines(input.ci, any);
+  return [onBase === '' ? text : `${text} ${onBase}`, ...(ci.length === 0 ? [] : ['', ...ci])];
 }
 
 /**
@@ -809,7 +815,9 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     ...(input.left === null ? [] : [input.left, '']),
     ...section(
       'Open before merge',
-      [...input.held, ...(input.vetting.personChecks ?? []).map(plain)].map((line) => `- ${line}`),
+      [...ciOpen(input.ci), ...input.held, ...(input.vetting.personChecks ?? []).map(plain)].map(
+        (line) => `- ${line}`,
+      ),
     ),
     ...section(
       'Decisions EDGAR made',

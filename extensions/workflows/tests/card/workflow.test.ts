@@ -24,7 +24,7 @@ import {
 } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { approvalQuestion, overrodeText, recommended } from '../../src/shared/messages';
+import { approvalQuestion, recommended } from '../../src/shared/messages';
 import { Committed, Drafted, Reviewed, Seen, Triaged, Vetted } from '../../src/shared/state';
 import {
   cardAgents,
@@ -4394,7 +4394,7 @@ describe('CI', () => {
     await drive(flow(state), state, team);
     expect(state.edits).toHaveLength(1);
     expect(state.edits[0]?.body).toContain(
-      "The repository's CI did not finish in the time this workspace allows. This is open before merge.",
+      "The repository's CI did not finish in the time this workspace allows.",
     );
     leftReady(state);
   });
@@ -6055,7 +6055,7 @@ describe('no question after implementation', () => {
     leftReady(state);
     expect(driven.reached).toContain('merge');
     expect(state.edits.at(-1)?.body).toContain(
-      'This repository has no CI and Edgar ran no checks, so nothing tested this change. This is open before merge.',
+      'This repository has no CI and Edgar ran no checks, so nothing tested this change.',
     );
     expect(comments(state).slice(0, -1)).toEqual([
       [
@@ -7461,10 +7461,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(driven.failure).toBeUndefined();
     expect(state.log).not.toContain('forge:ready');
     expect(state.open?.draft).toBe(true);
-    expect(comments(state)).not.toContainEqual([
-      `comment:overrode-1:${run}`,
-      overrodeText(pullLink, 'draft'),
-    ]);
+    expect(comments(state).map(([slot]) => slot)).not.toContain(`comment:overrode-1:${run}`);
   });
 
   test("a run adopted from before Edgar kept its decision still sees a person's draft as theirs, from the decision its state reads, and leaves it a draft", async () => {
@@ -7527,7 +7524,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(state.log).not.toContain('forge:ready');
     expect(state.open?.draft).toBe(true);
     expect(state.edits.at(-1)?.body).toContain(
-      'A person made this pull request a draft after my last decision, so I left it as it is',
+      'A person changed how this pull request stands after my last decision, so I left it as it is',
     );
     expect(comments(state).map(([slot]) => slot)).not.toContain(`comment:overrode-2:${run}`);
   });

@@ -178,7 +178,7 @@ export const unjudged: z.infer<typeof Vetting> = {
   risk: 'medium',
   riskReason: 'No verifier judged this push before it reached the pull request.',
   verdict: 'hold',
-  question: 'Does the push do what was asked, and nothing more?',
+  question: 'A reviewer checks that the push does what was asked, and nothing more.',
   recommendation: 'ship',
   unjudged: true,
 };

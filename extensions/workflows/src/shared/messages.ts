@@ -487,18 +487,6 @@ export function heldText(link: string, riskReason: string): string {
 }
 
 /**
- * The comment a card gets when Edgar's fresh decision on a new head changed a draft or ready a person had set on an earlier one.
- * @param link The pull request's link.
- * @param person What the person had left the pull request as.
- * @returns The comment, one line.
- */
-export function overrodeText(link: string, person: 'draft' | 'ready'): string {
-  return person === 'draft'
-    ? `A person had made my pull request ${link} a draft. A new push reached it since, and I decided again on that push: it is ready for review now.`
-    : `A person had marked my pull request ${link} ready for review. A new push reached it since, and I decided again on that push: it is a draft again, as a comment asked.`;
-}
-
-/**
  * The comment a card gets when the pull request limit kept its run waiting past its deadline.
  * @param counts The pull requests opened in the last hour and day.
  * @returns The comment.
@@ -990,10 +978,6 @@ function heldSentences(held: HeldFor): string[] {
   return [...upheld, ...person, `${verifier}, since nothing proved this: ${list(held.untested)}.`];
 }
 
-/** What a pushed revision's reply says of a pull request that is a draft: a person's draft stays one, and a draft Edgar left before this release turns ready when it decides again; the checks are CI's, or Edgar's own in a repository with none. */
-const stillDraft =
-  'The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.';
-
 /** What a pushed revision's reply says when how the pull request stands could not be read: only when it is decided again. */
 const decidesAgain = 'I decide again once the checks on that commit pass.';
 
@@ -1006,7 +990,7 @@ export type PullStanding = 'draft' | 'ready' | 'unknown';
 
 /** What a pushed revision's reply says for each way the pull request can stand. */
 const standingText = {
-  draft: stillDraft,
+  draft: decidesAgain,
   ready: decidedAgain,
   unknown: decidesAgain,
 } as const satisfies Record<PullStanding, string>;

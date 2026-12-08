@@ -116,16 +116,9 @@ function alsoFixesOf(
   });
 }
 
-/**
- * Says that Edgar left a person's draft or ready as it is, and what it decided instead.
- * @param decided Edgar's decision.
- * @returns The sentence.
- */
-function leftText(decided: 'draft' | 'ready'): string {
-  return decided === 'ready'
-    ? 'A person made this pull request a draft after my last decision, so I left it as it is; my checks and review would mark it ready for review.'
-    : 'A person marked this pull request ready for review after a comment asked for a draft, so I left it as it is.';
-}
+/** What the body says when a person changed how the pull request stands after Edgar's last decision, which Edgar leaves as it is. */
+const personSetText =
+  'A person changed how this pull request stands after my last decision, so I left it as it is.';
 
 /** A vetted state, with its pull request once one is open, and its head with the heads its pictures show once committed. */
 type Texted = z.infer<typeof Vetted> & {
@@ -192,7 +185,7 @@ export function textOf(
     publicAddress: ports.publicAddress,
     ...picturedOf(state),
     decisions: state.decisions ?? [],
-    left: left === undefined ? null : leftText(left),
+    left: left === undefined ? null : personSetText,
     ...(state.landed?.state === 'closed' ? { reopens: state.landed.url } : {}),
     ...(state.touched === undefined ? {} : { touched: state.touched.url }),
     ...(state.rebased === undefined ? {} : { rebased: state.rebased.url }),

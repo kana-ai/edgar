@@ -37,7 +37,6 @@ import {
   ciStoppedText,
   closedText,
   heldText,
-  overrodeText,
   openedText,
   partEndedText,
   pullLink,
@@ -1222,14 +1221,6 @@ export async function watched(
       state,
       event,
       [heldText(link, vetting.riskReason), ...outside].join('\n\n'),
-    );
-  if (state.overrode !== undefined)
-    await comment(
-      ports,
-      context,
-      state,
-      `overrode-${state.handed ?? 0}` as const,
-      overrodeText(link, state.overrode),
     );
   const kept = await adopted(ports, context, state, undefined);
   const told = await announce(ports, context, kept, kept.marked ?? decisionOf(kept));
