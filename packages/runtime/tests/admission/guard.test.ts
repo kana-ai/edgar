@@ -17,6 +17,15 @@ const policy: PermissionPolicy = {
   ],
 };
 
+/** A policy that allows every shell command but one. */
+const open: PermissionPolicy = {
+  version: 1,
+  rules: [
+    { effect: 'allow', tool: 'shell' },
+    { effect: 'deny', tool: 'shell', args: ['git', 'reset'], reason: 'history stays' },
+  ],
+};
+
 const recorded: ToolDecided[] = [];
 const reasons = new Map<string, string>();
 const disposers: AsyncDisposable[] = [];
@@ -242,7 +251,7 @@ describe('the guard', () => {
       [{ tool: 'shell', args: ['git', 'reset', '--hard'] }],
     ],
     ['stdbuf -oL time -p command exec -a x git push', [{ tool: 'shell', args: ['git', 'push'] }]],
-    ['timeout 20', [{ tool: 'shell', args: [] }]],
+    ['timeout 20', [{ tool: 'shell', args: ['timeout', '20'] }]],
     [
       'git log > /etc/passwd',
       [
@@ -340,20 +349,68 @@ describe('the guard', () => {
     expect([answer.decision, answer.reason.length]).toEqual(['deny', 500]);
   });
 
-  test.each(['timeout 20 git reset --hard', 'env A=1 nice -n 5 git reset --hard'])(
-    'denies %p as the command its wrappers run, under a policy that allows every other command',
+  test.each([
+    'timeout 20 git reset --hard',
+    'env A=1 nice -n 5 git reset --hard',
+    'env - git reset --hard',
+    '/usr/bin/git reset --hard',
+    './bin/git reset --hard',
+    "sh -c 'git reset --hard'",
+    "bash -lc 'cd pkg && git reset --hard'",
+    "eval 'git reset' --hard",
+    'xargs -n 1 -P 4 git reset --hard',
+    "find . -name '*.lock' -exec git reset --hard {} ';'",
+    'find . -execdir git reset --hard {} +',
+    'setsid ionice -c 3 taskset 0x1 chrt -o 0 git reset --hard',
+    'flock /tmp/lock git reset --hard',
+    "flock -w 5 /tmp/lock -c 'git reset --hard'",
+    "watch -n 5 'git reset --hard'",
+    'busybox git reset --hard',
+    'sh -c "bash -c \'timeout 5 git reset --hard\'"',
+  ])(
+    'denies %p as the command it really runs, under a policy that allows every other command',
     (command) => {
-      const open: PermissionPolicy = {
-        version: 1,
-        rules: [
-          { effect: 'allow', tool: 'shell' },
-          { effect: 'deny', tool: 'shell', args: ['git', 'reset'], reason: 'history stays' },
-        ],
-      };
       const called = callsOf({ callId: 'c-wrap', tool: 'shell', input: { command } });
-      expect(called.ok ? called.value.map((call) => decide(open, call)) : []).toEqual(['deny']);
+      expect(called.ok ? called.value.map((call) => decide(open, call)) : ['refused']).toContain(
+        'deny',
+      );
     },
   );
+
+  test.each([
+    "env -iS 'git reset --hard'",
+    "env -vS 'git reset --hard'",
+    '/usr/bin/env -0S x',
+    'find . -exec git reset --hard',
+  ])('refuses %p, whose command it cannot read', (command) => {
+    const called = callsOf({ callId: 'c', tool: 'shell', input: { command } });
+    expect(called.ok ? undefined : called.error.code).toBe('error_shell_unparseable');
+  });
+
+  test('reads a shell line nested past the limit as unreadable, so it is denied', () => {
+    const command = Array.from({ length: 10 }, () => 'timeout 1').join(' ') + ' git status';
+    const called = callsOf({ callId: 'c', tool: 'shell', input: { command } });
+    expect(called.ok ? undefined : called.error.code).toBe('error_shell_unparseable');
+  });
+
+  test.each(['command -v npm', 'command -V git', 'git status', 'bash script.sh', 'env'])(
+    'allows %p, which runs no denied command',
+    (command) => {
+      const called = callsOf({ callId: 'c', tool: 'shell', input: { command } });
+      expect(
+        called.ok ? called.value.map((call) => decide(open, call)) : ['refused'],
+      ).not.toContain('deny');
+    },
+  );
+
+  test('still allows only the exact command an allow rule names, never a file of that name by its path', () => {
+    const allowGit: PermissionPolicy = {
+      version: 1,
+      rules: [{ effect: 'allow', tool: 'shell', args: ['git'] }],
+    };
+    const called = callsOf({ callId: 'c', tool: 'shell', input: { command: './git status' } });
+    expect(called.ok ? called.value.map((call) => decide(allowGit, call)) : []).toEqual(['deny']);
+  });
 
   test('refuses a wrapper whose command it cannot read, such as env -S', () => {
     const called = callsOf({

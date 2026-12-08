@@ -77,7 +77,7 @@ function skipBlanks(cursor: Cursor): void {
  * @param word One word.
  * @returns The words it stands for.
  */
-function expand(word: string): readonly string[] {
+export function expandFlags(word: string): readonly string[] {
   if (!groupedFlags.test(word)) return [word];
   return [
     word,
@@ -435,7 +435,7 @@ function lexCommands(cursor: Cursor, closer: string | undefined): Lexed<ShellCom
     }
     const word = readWord(cursor, closer, commands);
     if (!word.ok) return word;
-    pending.words.push(...expand(word.value));
+    pending.words.push(...expandFlags(word.value));
   }
 }
 

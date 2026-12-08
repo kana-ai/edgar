@@ -10,13 +10,13 @@ export {
 export {
   callsOf,
   judge,
-  shellTools,
   type Asker,
   type DeclaredCheck,
   type DeclaredChecks,
   type GuardOptions,
 } from './admission/guard';
 export { startGuard, type GuardServer } from './admission/server';
+export { shellTools } from './admission/wrappers';
 export { lexShell, type ShellCommand } from './admission/lexer';
 export {
   decide,
