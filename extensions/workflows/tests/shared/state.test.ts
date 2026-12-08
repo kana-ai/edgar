@@ -333,6 +333,7 @@ describe('Reviewed', () => {
       'taste',
       'duplicate',
       'unrelated',
+      'preexisting',
     ]);
     const old = [{ finding: plain, reason: 'Not real.' }];
     expect(RoundFacts.parse({ ...round, dropped: old }).dropped[0]).not.toHaveProperty('kind');

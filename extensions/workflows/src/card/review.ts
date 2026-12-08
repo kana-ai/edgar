@@ -185,11 +185,12 @@ const Verdicts = z.strictObject({
 /** What the bouncer's verdicts for one round must carry besides a verdict for every finding: the evidence of each finding it upholds, and a kind for each it drops. */
 type Demands = { readonly evidence: boolean; readonly kinds: boolean };
 
-/** What a drop's kind is checked against: the findings a duplicate may repeat, those the round keeps upheld and the bouncer's own under the ids they end with, each reviewer finding's path, and the paths the change touches, where no defect is unrelated. */
+/** What a drop's kind is checked against: the findings a duplicate may repeat, those the round keeps upheld and the bouncer's own under the ids they end with, each reviewer finding's path, the paths the change touches, where no defect is unrelated, and the base commit a preexisting drop names. */
 interface Scope {
   readonly kept: ReadonlySet<string>;
   readonly paths: ReadonlyMap<string, string>;
   readonly touched: ReadonlySet<string>;
+  readonly base: string;
 }
 
 /**
@@ -234,6 +235,7 @@ function scopeOf(
         ...(state.rounds.at(-1)?.changedPaths ?? []),
       ].map(segments),
     ),
+    base: state.slot.base,
   };
 }
 
@@ -250,7 +252,7 @@ export function segments(path: string): string {
 }
 
 /**
- * Names the kind of a drop the engine takes: one of the closed kinds, a duplicate only when it names another finding the round upholds or the bouncer found, and unrelated only for a finding on a path the change does not touch.
+ * Names the kind of a drop the engine takes: one of the closed kinds, a duplicate only when it names another finding the round upholds or the bouncer found, unrelated only for a finding on a path the change does not touch, and preexisting only when its reason names the base commit, by at least its first 7 characters.
  * @param entry The drop.
  * @param scope What the kind is checked against.
  * @returns The kind, or nothing when the drop has no kind the engine takes, so the finding is upheld.
@@ -263,6 +265,8 @@ function dropKind(
     const of = entry.of ?? undefined;
     return of !== undefined && of !== entry.id && scope.kept.has(of) ? 'duplicate' : undefined;
   }
+  if (entry.kind === 'preexisting')
+    return entry.reason.includes(scope.base.slice(0, 7)) ? 'preexisting' : undefined;
   if (entry.kind === 'unrelated') {
     const path = scope.paths.get(entry.id);
     return path === undefined || scope.touched.has(path) ? undefined : 'unrelated';
@@ -328,7 +332,7 @@ function renamedGaps(
 }
 
 /** What a drop's kind must be, as a verdict that lacks one is told. */
-const kindRule = `name one of ${DropKind.options.join(', ')}; a duplicate names in "of" another finding you upheld or found, and unrelated is only for a file the change does not touch`;
+const kindRule = `name one of ${DropKind.options.join(', ')}; a duplicate names in "of" another finding you upheld or found, unrelated is only for a file the change does not touch, and preexisting names the base commit and the command run on it`;
 
 /**
  * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped; when the project turns `bounce_reads_first` on, every finding it upholds must carry its evidence, and on a first reply every drop must carry a kind the engine takes, so one without goes back too.

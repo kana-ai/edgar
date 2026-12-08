@@ -478,8 +478,15 @@ export const FixLine = z.strictObject({ id: z.string().min(1).max(100), message:
 /** The paths of the files the last review fix changed, against the commit the round before saved, at most 100; a fix that changed more, or a path longer than 500 characters, keeps none. */
 export const FixedPaths = z.array(z.string().min(1).max(500)).max(100);
 
-/** Why the bouncer dropped a finding: the code or a run shows it is no defect, it tried and could not show it, a matter of taste, the same as another finding, or a real defect in code the change neither touches nor calls. A finding the bouncer reproduced is never dropped for how small it is. */
-export const DropKind = z.enum(['disproved', 'unreproduced', 'taste', 'duplicate', 'unrelated']);
+/** Why the bouncer dropped a finding: the code or a run shows it is no defect, it tried and could not show it, a matter of taste, the same as another finding, a real defect in code the change neither touches nor calls, or one the base commit already has the same way, which may be in a file the change touches. A finding the bouncer reproduced is never dropped for how small it is. */
+export const DropKind = z.enum([
+  'disproved',
+  'unreproduced',
+  'taste',
+  'duplicate',
+  'unrelated',
+  'preexisting',
+]);
 
 /** A finding the bouncer dropped, with why and the kind of drop; one stored before kinds existed has none and reads as before. */
 export const Dropped = z.strictObject({

@@ -2904,16 +2904,55 @@ describe('the bouncer', () => {
     );
     expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
     const opened = comments(state)[0]?.[1] ?? '';
-    expect(opened).toContain('real defect outside this change');
+    expect(opened).toContain('real defect this change did not cause');
     expect(opened).toContain('- Double submit on Enter (src/legacy/date.ts)');
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
       '<summary>Code review - 1 round: 0 fixed, 1 outside this change</summary>',
     );
     expect(body).toContain(
-      'Real defects found outside this change, not fixed here:\n- `src/legacy/date.ts`: Double submit on Enter.',
+      'Real defects this change did not cause, not fixed here:\n- `src/legacy/date.ts`: Double submit on Enter.',
     );
     expect(body).not.toContain('Dropped by a second reading');
+  });
+
+  test('a defect the base commit already has is dropped as preexisting in a file the change touches, never fixed, and named as not caused by the change', async () => {
+    const state = world();
+    const before = {
+      id: 'f1',
+      kind: 'preexisting',
+      reason: `\`bun test button\` fails the same way on ${base.slice(0, 7)}.`,
+    };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [before], ...rated });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.prompts.some((prompt) => prompt.startsWith('Fix each review finding'))).toBe(
+      false,
+    );
+    expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
+    expect(comments(state)[0]?.[1] ?? '').toContain('- Double submit on Enter (src/button.ts)');
+    expect(state.drafts[0]?.body ?? '').toContain(
+      'Real defects this change did not cause, not fixed here:\n- `src/button.ts`: Double submit on Enter.',
+    );
+  });
+
+  test('a preexisting drop that does not name the base commit goes back to the bouncer once, then the finding is upheld and fixed', async () => {
+    const state = world();
+    const before = { id: 'f1', kind: 'preexisting', reason: 'It was already broken.' };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [before], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(
+      state.prompts.filter((prompt) => prompt.includes('did not match the format')),
+    ).toHaveLength(1);
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain('src/button.ts: Double submit on Enter.');
   });
 
   test('a finding in a file the change touches is never dropped as unrelated: it goes back to the bouncer once, then is upheld and fixed', async () => {
@@ -6386,7 +6425,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(opened).toContain('- The date is parsed in local time (src/legacy/date.ts)');
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
-      'Real defects found outside this change, not fixed here:\n- `src/legacy/date.ts`: The date is parsed in local time.',
+      'Real defects this change did not cause, not fixed here:\n- `src/legacy/date.ts`: The date is parsed in local time.',
     );
   });
 

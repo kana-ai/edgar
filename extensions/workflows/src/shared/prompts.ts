@@ -495,7 +495,7 @@ function historyNote(rounds: readonly RoundFacts[]): string {
     `An upheld finding went to the fixer${evidence ? ", with the bouncer's evidence when it fits" : ''}.`,
     ...(dropped
       ? [
-          'A dropped finding was disproved, could not be reproduced, was taste, repeated another finding, or was a real defect in code the change neither touches nor calls, with why: do not raise it again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.',
+          'A dropped finding was disproved, could not be reproduced, was taste, repeated another finding, or was a real defect the change did not cause, in code it neither touches nor calls or already on the base commit, with why: do not raise it again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.',
         ]
       : []),
     ...(waiting
@@ -1074,7 +1074,7 @@ function upholdRule(person: boolean): string {
 
 /** The only kinds the bouncer may drop a finding with, each said in plain words, and what a drop without one does. */
 const dropRule =
-  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with the id of a finding you upheld or found yourself in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, never in a file the change touches, which is listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
+  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with the id of a finding you upheld or found yourself in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, never in a file the change touches, which is listed apart and not fixed here; "preexisting" when the base commit already has the defect the same way, also in a file the change touches, naming in the reason the base commit and the command you ran on it, which is listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
 
 /** How a reply marks a finding only a person can check, as card.to-pr's reviewer and the bouncer name it. */
 const personField = '"personCheck"?: true, "personNeeds"?: "access" | "environment"';

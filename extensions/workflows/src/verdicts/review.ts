@@ -248,7 +248,7 @@ export function blocking(finding: Finding): boolean {
 }
 
 /**
- * Lists the real defects the bouncer found in code the change neither touches nor calls, once by path and summary: those carried across a plan sent back, then each review round's, oldest first, which the run does not fix but never loses.
+ * Lists the real defects the bouncer found that the change did not cause, in code it neither touches nor calls or already on the base commit, once by path and summary: those carried across a plan sent back, then each review round's, oldest first, which the run does not fix but never loses.
  * @param state The run's review rounds and the defects it carried across a plan sent back.
  * @returns The findings.
  */
@@ -259,7 +259,7 @@ export function outsideFindings(state: {
   const seen = new Set<string>();
   const dropped = state.rounds
     .flatMap((round) => round.dropped)
-    .filter((entry) => entry.kind === 'unrelated')
+    .filter((entry) => entry.kind === 'unrelated' || entry.kind === 'preexisting')
     .map((entry) => entry.finding);
   return [...(state.outsideDefects ?? []), ...dropped]
     .filter((finding) => {

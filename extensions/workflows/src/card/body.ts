@@ -360,7 +360,7 @@ const dropHeadings = {
   taste: 'A matter of taste, not a defect:',
   duplicate: 'The same as another finding:',
   unknown: 'Dropped by a second reading, reason not recorded:',
-} satisfies Record<Exclude<DropKind, 'unrelated'> | 'unknown', string>;
+} satisfies Record<Exclude<DropKind, 'unrelated' | 'preexisting'> | 'unknown', string>;
 
 /**
  * Lists the findings a fix answered: each one a round sent to the fixer that the round after it did not uphold again, by path and summary, once each, and never one the last round upholds, by path and summary or reworded on lines that overlap it in the same file, so a finding still open is never called fixed, even after a round that skipped it.
@@ -404,7 +404,9 @@ function reviewFacts(input: Pick<BodyInput, 'rounds' | 'outsideDefects'>): Revie
     fixed,
     open,
     later: laterOf(rounds).filter((finding) => !answered.has(findingKey(finding))),
-    dropped: rounds.flatMap((round) => round.dropped).filter((entry) => entry.kind !== 'unrelated'),
+    dropped: rounds
+      .flatMap((round) => round.dropped)
+      .filter((entry) => entry.kind !== 'unrelated' && entry.kind !== 'preexisting'),
     outside: outsideFindings(input),
     unread: unreadLines(rounds),
     read: rounds.filter((round) => round.unreviewed === null).length,
@@ -428,8 +430,8 @@ function droppedLines(facts: Pick<ReviewFacts, 'dropped' | 'outside'>): string[]
 /** The heading of the minor findings left for later: no fix round answered them, so they are never called fixed. */
 const laterHeading = 'Minor findings left for later, not fixed in this change:';
 
-/** The heading of the real defects the review found in code the change neither touches nor calls. */
-const outsideHeading = 'Real defects found outside this change, not fixed here:';
+/** The heading of the real defects the review found that the change did not cause, in code it neither touches nor calls or already on the base commit. */
+const outsideHeading = 'Real defects this change did not cause, not fixed here:';
 
 /**
  * Sums up the review rounds, or says review is turned off: how many read the change with the findings upheld, fixed and dropped, and the real defects found outside the change, then the findings fixed, the ones still open when the review stopped short of clean, and the drops grouped by kind; "found nothing" only when the last review read the change and raised nothing at all.
