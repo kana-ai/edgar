@@ -112,13 +112,14 @@ function keptRisk(
   return rounds.at(-1)?.risk;
 }
 
-/** A finding the bouncer upheld: its id alone, or its id with how the bouncer reproduced it, as evidence or, as its agent definition also words it, as the reason, and whether only a person can check it. */
+/** A finding the bouncer upheld: its id alone, or its id with how the bouncer reproduced it, as evidence or, as its agent definition also words it, as the reason, the severity its proof shows, which a severity not in the scale leaves out, and whether only a person can check it. */
 const Upheld = z.union([
   z.string(),
   z.strictObject({
     id: z.string(),
     evidence: Finding.shape.evidence,
     reason: Finding.shape.evidence,
+    severity: z.enum(['blocker', 'major', 'minor', 'suggestion']).optional().catch(undefined),
     personCheck: Finding.shape.personCheck,
     personNeeds: Finding.shape.personNeeds,
   }),
@@ -143,6 +144,20 @@ function upheldEvidence(upheld: z.infer<typeof Upheld>): [string, string][] {
   const evidence = upheld.evidence ?? upheld.reason;
   return evidence === undefined ? [] : [[upheld.id, evidence]];
 }
+
+/**
+ * Names the severity the bouncer confirmed for a finding it upheld.
+ * @param upheld The upheld entry.
+ * @returns The id with the severity, or nothing when the entry gave none.
+ */
+function upheldSeverity(upheld: z.infer<typeof Upheld>): [string, Severity][] {
+  return typeof upheld === 'string' || upheld.severity === undefined
+    ? []
+    : [[upheld.id, upheld.severity]];
+}
+
+/** A finding's severity. */
+type Severity = NonNullable<z.infer<typeof Finding>['severity']>;
 
 /** The merge risk as the review standard names it, `moderate` being the prompt's `medium`. */
 const Risk = z
@@ -365,7 +380,21 @@ function sortedVerdicts(verdicts: z.infer<typeof Verdicts>, evidenced: boolean, 
 }
 
 /**
- * Reads the bouncer's verdicts: a finding it upheld stays, apart from the others when the bouncer's own verdict marks it as one only a person can check, since the reviewer's mark alone counts only when no bouncer ran, one it dropped goes with the reason and kind recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out, or drops one without a kind, goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run; a reply asked again that still drops one without a kind upholds it.
+ * Gives the severity the bouncer confirmed for a finding, to spread over the reviewer's.
+ * @param severities The confirmed severities by id.
+ * @param id The finding's id.
+ * @returns The severity, or nothing.
+ */
+function severityOf(
+  severities: ReadonlyMap<string, Severity>,
+  id: string,
+): { readonly severity?: Severity } {
+  const severity = severities.get(id);
+  return severity === undefined ? {} : { severity };
+}
+
+/**
+ * Reads the bouncer's verdicts: a finding it upheld stays, rated with the severity the bouncer confirmed when it gave one, apart from the others when the bouncer's own verdict marks it as one only a person can check, since the reviewer's mark alone counts only when no bouncer ran, one it dropped goes with the reason and kind recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out, or drops one without a kind, goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run; a reply asked again that still drops one without a kind upholds it.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The bouncer's reply.
@@ -391,12 +420,14 @@ export async function bounced(
   const { kept, evidence, drops } = sortedVerdicts(verdicts, evidenced, scope);
   const own = ownFindings(state, verdicts);
   const marked = new Map(verdicts.upheld.flatMap(upheldPersonCheck));
+  const severities = new Map(verdicts.upheld.flatMap(upheldSeverity));
   const confirmed = [
     ...state.findings.flatMap((finding) => {
       if (!kept.has(finding.id)) return [];
       const { personCheck: _reviewerMark, personNeeds: _reviewerNeeds, ...unmarked } = finding;
       const reproduced = evidence.get(finding.id);
-      const proved = reproduced === undefined ? unmarked : { ...unmarked, evidence: reproduced };
+      const rated = { ...unmarked, ...severityOf(severities, finding.id) };
+      const proved = reproduced === undefined ? rated : { ...rated, evidence: reproduced };
       const needs = marked.get(finding.id);
       return [needs === undefined ? proved : { ...proved, personCheck: true as const, ...needs }];
     }),

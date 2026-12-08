@@ -5,7 +5,9 @@ import { partStatus } from './parts';
 import type { Plan } from './plan';
 import {
   findingKey,
+  laterOf,
   outsideFindings,
+  settled,
   type DropKind,
   type DroppedFinding,
   type Finding,
@@ -340,10 +342,11 @@ function unreadLines(rounds: readonly RoundFacts[]): string[] {
   ];
 }
 
-/** What the review rounds did, as the review fold tells it: the drops apart from the real defects found outside the change, each of which is named once however many rounds found it. */
+/** What the review rounds did, as the review fold tells it: the findings fixed, those sent to the fixer still open, those left for later, which no fix round answered, the drops apart from the real defects found outside the change, each of which is named once however many rounds found it. */
 interface ReviewFacts {
   readonly fixed: readonly Finding[];
   readonly open: readonly Finding[];
+  readonly later: readonly Finding[];
   readonly dropped: readonly DroppedFinding[];
   readonly outside: readonly Finding[];
   readonly unread: readonly string[];
@@ -360,15 +363,15 @@ const dropHeadings = {
 } satisfies Record<Exclude<DropKind, 'unrelated'> | 'unknown', string>;
 
 /**
- * Lists the findings a fix answered: each one a round upheld that the round after it did not uphold again, by path and summary, once each, and never one the last round upholds, by path and summary or reworded on lines that overlap it in the same file, so a finding still open is never called fixed, even after a round that skipped it.
+ * Lists the findings a fix answered: each one a round sent to the fixer that the round after it did not uphold again, by path and summary, once each, and never one the last round upholds, by path and summary or reworded on lines that overlap it in the same file, so a finding still open is never called fixed, even after a round that skipped it.
  * @param rounds The review rounds, oldest first.
  * @returns The findings fixed.
  */
 function fixedOf(rounds: readonly RoundFacts[]): Finding[] {
   const fixed = new Map<string, Finding>();
-  rounds.slice(0, -1).forEach((round, index) => {
+  rounds.slice(0, -1).forEach((_round, index) => {
     const again = new Set((rounds[index + 1]?.upheld ?? []).map(findingKey));
-    for (const finding of round.upheld)
+    for (const finding of settled(rounds, index).fix)
       if (!again.has(findingKey(finding))) fixed.set(findingKey(finding), finding);
   });
   const open = rounds.at(-1)?.upheld ?? [];
@@ -388,15 +391,19 @@ function overlaps(one: Finding, other: Finding): boolean {
 }
 
 /**
- * Reads what the review rounds did: the findings fixed, the ones still open, the ones the bouncer dropped with their kinds, the real defects found outside the change, the line for a review that did not read the final version, and how many rounds read the change.
+ * Reads what the review rounds did: the findings fixed, the ones sent to the fixer still open, the ones left for later, the ones the bouncer dropped with their kinds, the real defects found outside the change, the line for a review that did not read the final version, and how many rounds read the change.
  * @param input The review rounds, oldest first, and the real defects outside the change carried across a plan sent back.
  * @returns The facts.
  */
 function reviewFacts(input: Pick<BodyInput, 'rounds' | 'outsideDefects'>): ReviewFacts {
   const { rounds } = input;
+  const fixed = fixedOf(rounds);
+  const open = settled(rounds, rounds.length - 1).fix;
+  const answered = new Set([...fixed, ...open].map(findingKey));
   return {
-    fixed: fixedOf(rounds),
-    open: rounds.at(-1)?.upheld ?? [],
+    fixed,
+    open,
+    later: laterOf(rounds).filter((finding) => !answered.has(findingKey(finding))),
     dropped: rounds.flatMap((round) => round.dropped).filter((entry) => entry.kind !== 'unrelated'),
     outside: outsideFindings(input),
     unread: unreadLines(rounds),
@@ -418,6 +425,9 @@ function droppedLines(facts: Pick<ReviewFacts, 'dropped' | 'outside'>): string[]
   return [...kinds, ...outside];
 }
 
+/** The heading of the minor findings left for later: no fix round answered them, so they are never called fixed. */
+const laterHeading = 'Minor findings left for later, not fixed in this change:';
+
 /** The heading of the real defects the review found in code the change neither touches nor calls. */
 const outsideHeading = 'Real defects found outside this change, not fixed here:';
 
@@ -429,8 +439,8 @@ const outsideHeading = 'Real defects found outside this change, not fixed here:'
  */
 function reviewLines(facts: ReviewFacts, off: boolean): string[] {
   if (off) return ['Review is turned off for this project, so no reviewer read this change.'];
-  const { fixed, open, dropped, outside, unread, read } = facts;
-  const quiet = read > 0 && fixed.length === 0 && open.length === 0 && unread.length === 0;
+  const { fixed, open, later, dropped, outside, unread, read } = facts;
+  const quiet = read > 0 && fixed.length + open.length + later.length === 0 && unread.length === 0;
   const found = dropped.length + outside.length;
   const elsewhere =
     outside.length === 0 ? '' : `, ${counted(outside.length, 'real defect')} outside this change`;
@@ -438,7 +448,7 @@ function reviewLines(facts: ReviewFacts, off: boolean): string[] {
     ...(read === 0
       ? []
       : [
-          `${counted(read, 'review round')}: ${counted(fixed.length + open.length, 'finding')} upheld, ${fixed.length} fixed, ${dropped.length} dropped${elsewhere}.`,
+          `${counted(read, 'review round')}: ${counted(fixed.length + open.length + later.length, 'finding')} upheld, ${fixed.length} fixed, ${dropped.length} dropped${elsewhere}.`,
           '',
         ]),
     ...unread,
@@ -453,6 +463,9 @@ function reviewLines(facts: ReviewFacts, off: boolean): string[] {
           'Still open when the review stopped, not fixed:',
           ...listed(open),
         ]),
+    ...(later.length === 0
+      ? []
+      : [...(fixed.length + open.length === 0 ? [] : ['']), laterHeading, ...listed(later)]),
     ...droppedLines(facts),
   ].filter((line, index) => index > 0 || line !== '');
 }
@@ -465,14 +478,18 @@ function reviewLines(facts: ReviewFacts, off: boolean): string[] {
  */
 function reviewSummary(facts: ReviewFacts, off: boolean): string {
   if (off) return 'turned off for this project';
-  const { fixed, open, dropped, outside, unread, read } = facts;
+  const { fixed, open, later, dropped, outside, unread, read } = facts;
   if (read === 0) return 'no review read this change';
   const rounds = counted(read, 'round');
-  if (fixed.length + open.length + dropped.length + outside.length + unread.length === 0)
+  if (
+    fixed.length + open.length + later.length + dropped.length + outside.length + unread.length ===
+    0
+  )
     return `${rounds}, nothing to fix`;
   const parts = [
     `${fixed.length} fixed`,
     ...(open.length === 0 ? [] : [`${open.length} still open`]),
+    ...(later.length === 0 ? [] : [`${later.length} left for later`]),
     ...(dropped.length === 0 ? [] : [`${dropped.length} dropped`]),
     ...(outside.length === 0 ? [] : [`${outside.length} outside this change`]),
     ...(unread.length === 0 ? [] : ['the final version not reviewed']),

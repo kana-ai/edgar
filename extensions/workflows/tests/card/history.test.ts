@@ -378,7 +378,7 @@ describe('the paths the last fix changed', () => {
     const bounces = state.prompts.filter((prompt) => prompt.includes('{"upheld": ['));
     expect(bounces[1]).toContain('- f7 (last round f1): Ran the form test: old output.');
     expect(roundsOf(state)[1]?.upheld[0]?.evidence).toBe('Ran the form test: new output.');
-    const fixes = state.prompts.filter((prompt) => prompt.startsWith('Fix each upheld'));
+    const fixes = state.prompts.filter((prompt) => prompt.startsWith('Fix each review finding'));
     expect(fixes[1]).toContain('Ran the form test: new output.');
     expect(fixes[1]).not.toContain('old output');
   });

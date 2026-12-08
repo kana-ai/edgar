@@ -3,6 +3,8 @@ import {
   changedLines,
   diffStat,
   findingKey,
+  laterOf,
+  settled,
   rerunnable,
   statPathLimit,
   isTestFile,
@@ -61,25 +63,49 @@ describe('nextRound', () => {
     });
   });
 
-  test('the same minor findings upheld again stop the loop as repeated, and minor findings that never shrink stop at the round limit', () => {
+  test('minor findings never keep the loop going: a round that upholds only minor findings or suggestions is clean', () => {
     const small: Finding[] = [
       { ...finding, severity: 'minor' },
-      { ...finding, id: 'f2', path: 'src/form.ts', severity: 'minor', summary: 'Logs twice.' },
+      { ...finding, id: 'f2', path: 'src/form.ts', severity: 'suggestion', summary: 'Logs twice.' },
     ];
-    const again = [round(1, { upheld: small }), round(2, { upheld: small })];
+    expect(nextRound([round(1, { upheld: small })], reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'clean' },
+    });
+    const churn = [1, 2].map((number) =>
+      round(number, {
+        upheld: [
+          { ...finding, severity: 'major', summary: `Major ${number}.` },
+          ...small.map((each) => ({ ...each, summary: `${each.summary} ${number}` })),
+        ],
+      }),
+    );
+    expect(nextRound([...churn, round(3, { upheld: small })], reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'clean' },
+    });
+  });
+
+  test('the same major findings upheld again stop the loop as repeated, whatever minor findings change beside them', () => {
+    const major: Finding = { ...finding, severity: 'major' };
+    const again = [1, 2].map((number) =>
+      round(number, {
+        upheld: [major, { ...finding, id: 'f2', severity: 'minor', summary: `Minor ${number}.` }],
+      }),
+    );
     expect(nextRound(again, reviewLimits, plan)).toEqual({
       continue: false,
       stop: { kind: 'repeated' },
     });
-    const churn = [1, 2, 3].map((number) =>
-      round(number, {
-        upheld: small.map((each) => ({ ...each, summary: `${each.summary} ${number}` })),
-      }),
-    );
-    expect(nextRound(churn, reviewLimits, plan)).toEqual({
+  });
+
+  test('counts the review rounds of the plans before a replan toward review_passes, leaving a new plan one fix round', () => {
+    expect(nextRound([fresh(1)], reviewLimits, plan, 5)).toEqual({ continue: true });
+    expect(nextRound([fresh(1), fresh(2)], reviewLimits, plan, 5)).toEqual({
       continue: false,
       stop: { kind: 'passes', rounds: 3 },
     });
+    expect(nextRound([fresh(1), fresh(2)], reviewLimits, plan, 0)).toEqual({ continue: true });
   });
 
   test('a dropped finding does not hold the loop open', () => {
@@ -243,6 +269,30 @@ describe('nextRound', () => {
 
   test('a history out of order is a bug', () => {
     expect(() => nextRound([round(2)], reviewLimits, plan)).toThrow();
+  });
+});
+
+describe('settled', () => {
+  const major: Finding = { ...finding, id: 'f1', severity: 'major', summary: 'Loses the order.' };
+  const minor: Finding = { ...finding, id: 'f2', severity: 'minor', summary: 'Names it badly.' };
+  const elsewhere: Finding = { ...minor, id: 'f3', path: 'src/other.ts', summary: 'Logs it.' };
+  const unrated: Finding = { ...finding, id: 'f4', summary: 'Drops the error.' };
+
+  test('sends every finding that drives the loop to the fixer, and a first-seen minor in a file the first round touched with them', () => {
+    expect(settled([round(1, { upheld: [major, minor, elsewhere, unrated] })], 0)).toEqual({
+      fix: [major, minor, unrated],
+      later: [elsewhere],
+    });
+  });
+
+  test('leaves for later the minor findings of a round with none that drives the loop, and a minor an earlier round upheld', () => {
+    const rounds = [
+      round(1, { upheld: [minor] }),
+      round(2, { upheld: [major, { ...minor, id: 'm2' }] }),
+    ];
+    expect(settled(rounds, 0)).toEqual({ fix: [], later: [minor] });
+    expect(settled(rounds, 1)).toEqual({ fix: [major], later: [{ ...minor, id: 'm2' }] });
+    expect(laterOf(rounds)).toEqual([minor]);
   });
 });
 
