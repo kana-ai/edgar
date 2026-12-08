@@ -201,9 +201,7 @@ describe('the check against pull requests merged or closed lately', () => {
     expect(state.log).not.toContain('agent:review');
     expect(state.log).not.toContain('forge:branch');
     expect(state.drafts).toEqual([]);
-    expect(endedComment(state)).toContain(
-      'already merged in https://example.com/octo/example/pull/31',
-    );
+    expect(endedComment(state)).toContain('Duplicate of https://example.com/octo/example/pull/31');
     expect(moves(state).at(-1)).toBe('testing');
   });
 
@@ -218,9 +216,7 @@ describe('the check against pull requests merged or closed lately', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_change_covered');
     expect(driven.reached.slice(-3)).toEqual(['landed', 'claim', 'ended']);
-    expect(endedComment(state)).toContain(
-      'already merged in https://example.com/octo/example/pull/31',
-    );
+    expect(endedComment(state)).toContain('Duplicate of https://example.com/octo/example/pull/31');
   });
 
   test('pushes a change whose merged twin is already in the base, and one that changes other lines', async () => {
@@ -421,9 +417,7 @@ describe('a pull request merged or closed lately covers only the very same chang
     state.patches.set(31, [{ path: 'package.json', patch: upgrade }]);
     const driven = await drive(flow(state), state, askedAgain);
     expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(endedComment(state)).toContain(
-      'already merged in https://example.com/octo/example/pull/31',
-    );
+    expect(endedComment(state)).toContain('Duplicate of https://example.com/octo/example/pull/31');
     expect(state.log).not.toContain('forge:patches:33');
   });
 
@@ -515,7 +509,7 @@ describe('a run that waited for an open run changing the same lines differently'
     ];
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(endedComment(state)).toContain(`already merged in ${mergedNear}`);
+    expect(endedComment(state)).toContain(`Duplicate of ${mergedNear}`);
     expect(moves(state).at(-1)).toBe('testing');
     expect(state.drafts).toEqual([]);
   });

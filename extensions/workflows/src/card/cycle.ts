@@ -1124,10 +1124,6 @@ function firstWords(
 ): FirstWords {
   const link = pullLink(state.project.repository, state.pull);
   const behalf = state.input.item.requestedBy?.name;
-  const images = (state.evidence ?? []).reduce(
-    (count, entry) => count + ('images' in entry ? Object.keys(entry.images ?? {}).length : 0),
-    0,
-  );
   const pull = {
     repository: state.project.repository,
     number: state.pull.number,
@@ -1136,7 +1132,7 @@ function firstWords(
   };
   const opened =
     members.length === 0
-      ? openedText(link, ranOf(state), ciWord(state), behalf, images)
+      ? openedText(link)
       : changeOpenedText(
           changeLines(state, link, members),
           addedOf(state),

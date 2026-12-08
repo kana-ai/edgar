@@ -142,30 +142,14 @@ describe('model text in a message', () => {
 });
 
 describe('openedText', () => {
-  const ran = { text: 'My checks ran on this change: unit passed.', any: true };
-  const none = { text: 'No check of mine ran on this change: the project lists none.', any: false };
-
-  test('quotes the lines a check failing on the base commit too fails with there', () => {
-    const checks = [
-      { name: 'unit', verdict: 'passed' },
-      {
-        name: 'suites',
-        verdict: 'failed',
-        failsOnBase: true,
-        baseLines: '`FAILED 1 of 12 suites`',
-      },
-    ] as const;
-    const facts = {
-      verify: { checks },
-      project: { checks: [{}] },
-      proof: 'not_a_bug',
-      test: null,
-    } as const;
-    expect(openedText('link', ranOf(facts), 'passed', undefined)).toBe(
-      'I opened a pull request for this: link. My checks ran on this change: unit passed; suites failed, and fails the same way on the base commit. On the base commit, suites prints `FAILED 1 of 12 suites`. CI passed. It needs a review and a merge.',
+  test("is the first version's one line naming the pull request, which says the rest", () => {
+    expect(openedText('[acme/web#7](https://example.com/7)')).toBe(
+      'Opened [acme/web#7](https://example.com/7).',
     );
   });
+});
 
+describe('changeOpenedText', () => {
   test('quotes the base lines in the one comment of a change across repositories too', () => {
     const lines = [
       { repository: 'acme/api', stands: 'acme/api#1' },
@@ -184,53 +168,6 @@ describe('openedText', () => {
     ).toContain(
       'In acme/api: My checks ran on this change: unit passed. On the base commit, unit prints `x`. CI passed.',
     );
-  });
-
-  test('names whose request the card is, by name, when a person asked for it', () => {
-    expect(openedText('[acme/web#7](https://example.com/7)', ran, 'none', 'Ada Lovelace')).toBe(
-      'I opened a pull request for this on behalf of Ada Lovelace: [acme/web#7](https://example.com/7). My checks ran on this change: unit passed. This repository has no CI. It needs a review and a merge.',
-    );
-  });
-
-  test('says nothing tested a change no check ran on in a repository with no CI', () => {
-    expect(openedText('link', none, 'none', undefined)).toBe(
-      'I opened a pull request for this: link. No check of mine ran on this change: the project lists none. This repository has no CI, so nothing has tested it. It needs a review and a merge.',
-    );
-  });
-
-  test('says no tests ran in CI when every CI check skipped', () => {
-    expect(openedText('link', ran, 'unran', undefined)).toBe(
-      'I opened a pull request for this: link. My checks ran on this change: unit passed. No tests ran in CI: every check skipped. It needs a review and a merge.',
-    );
-  });
-
-  test('names a person known only by address by the part before the @, and nobody for a blank name', () => {
-    expect(openedText('link', ran, 'none', 'ada@example.com')).toStartWith(
-      'I opened a pull request for this on behalf of ada: link.',
-    );
-    expect(openedText('link', ran, 'none', ' ')).toStartWith(
-      'I opened a pull request for this: link.',
-    );
-  });
-
-  test('points to the images of the change at the top of the pull request when the run kept some', () => {
-    expect(openedText('link', ran, 'passed', undefined, 2)).toBe(
-      'I opened a pull request for this: link. My checks ran on this change: unit passed. CI passed. It shows 2 images of the change at the top. It needs a review and a merge.',
-    );
-    expect(openedText('link', ran, 'passed', undefined, 1)).toContain(
-      'It shows 1 image of the change at the top.',
-    );
-    expect(openedText('link', ran, 'passed', undefined, 0)).not.toContain('image');
-  });
-
-  test('says what CI said once it decided, never that it is still running', () => {
-    expect(openedText('link', ran, 'passed', undefined)).toContain('CI passed.');
-    expect(openedText('link', ran, 'shown', undefined)).toContain(
-      'The pull request shows where its CI stands.',
-    );
-    expect(
-      (['passed', 'shown', 'none'] as const).map((ci) => openedText('link', ran, ci, undefined)),
-    ).not.toContainEqual(expect.stringContaining('CI is running'));
   });
 });
 

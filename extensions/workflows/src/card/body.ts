@@ -676,19 +676,13 @@ function headLine(card: CardReference | undefined, type: Plan['type']): string {
 }
 
 /**
- * The risk the plan gave, and the verifier's when it differs.
- * @param input The plan and the verifier's risk.
+ * The merge risk in the first version's shape, a level and its reason: the judgment of the finished change, which is the plan's until a later check rated it otherwise.
+ * @param input The plan and the later check's risk.
  * @returns The lines of the section.
  */
 function riskLines(input: BodyInput): string[] {
-  const { plan, vetting } = input;
-  const line = `${riskNames[plan.risk]}: ${sentence(plain(plan.riskReason))}`;
-  if (vetting.risk === plan.risk && vetting.riskReason === plan.riskReason) return [line];
-  return [
-    line,
-    '',
-    `The verifier rated it ${riskNames[vetting.risk]}: ${sentence(plain(vetting.riskReason))}`,
-  ];
+  const { risk, riskReason } = input.vetting;
+  return [`- Level: ${riskNames[risk]}`, `- ${sentence(plain(riskReason))}`];
 }
 
 /**
@@ -777,6 +771,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
   const changed = input.rounds.at(-1)?.changedPaths ?? plan.paths;
   const files = changed.map((path) => `- ${code(path)}`);
   const cause = paragraphs(input.cause);
+  const notes = input.notes === null ? '' : paragraphs(input.notes);
   return [
     ...section('Why', [`This change answers the request ${code(input.cardTitle)}.`]),
     ...section('Cause', cause === '' ? [] : [cause]),
@@ -791,8 +786,8 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
     ...section('Large change', largeLines(input, changed.length)),
     ...section('What changed', [...rest.flatMap((line) => [line, '']), ...files]),
     ...section('How it was checked', checkedLines(input)),
-    ...section('Notes from the implementer', input.notes === null ? [] : [paragraphs(input.notes)]),
-    ...section('Risk', riskLines(input)),
+    ...(notes === '' ? [] : [notes, '']),
+    ...section('Merge risk', riskLines(input)),
     ...section(
       'What a reviewer should look at',
       plan.tests.map((test) => `- The new test: ${plain(test)}`),

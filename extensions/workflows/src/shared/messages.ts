@@ -291,39 +291,12 @@ function onBaseOf(facts: RanFacts): string {
 }
 
 /**
- * The comment a card gets once its pull request is ready for review, never while it is a draft: what Edgar's checks ran, in the words the body and the verifier read, with the lines a check failing on the base commit too fails with there, then what CI said, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
+ * The comment a card gets once its pull request is ready for review, in the first version's shape: the pull request, which says the rest.
  * @param link The pull request's link.
- * @param ran What Edgar's checks ran, from `ranOf`.
- * @param ci What CI said: passed, shown on the pull request, unran when every CI check skipped, or none for a repository with no CI.
- * @param behalf The name of whoever the card is a request of, when the feeder named one.
- * @param images How many images the run kept, such as screenshots, which the pull request shows at the top.
  * @returns The comment.
  */
-export function openedText(
-  link: string,
-  ran: { readonly text: string; readonly any: boolean; readonly onBase?: string },
-  ci: 'passed' | 'shown' | 'none' | 'unran',
-  behalf: string | undefined,
-  images = 0,
-): string {
-  const after =
-    ci === 'passed'
-      ? 'CI passed.'
-      : ci === 'shown'
-        ? 'The pull request shows where its CI stands.'
-        : ci === 'unran'
-          ? 'No tests ran in CI: every check skipped.'
-          : ran.any
-            ? 'This repository has no CI.'
-            : 'This repository has no CI, so nothing has tested it.';
-  const shown = behalf?.split('@')[0]?.trim() ?? '';
-  const forWhom = shown === '' ? '' : ` on behalf of ${shown}`;
-  const shows =
-    images === 0
-      ? ''
-      : ` It shows ${images} ${images === 1 ? 'image' : 'images'} of the change at the top.`;
-  const onBase = ran.onBase === undefined || ran.onBase === '' ? '' : ` ${ran.onBase}`;
-  return `I opened a pull request for this${forWhom}: ${link}. ${ran.text}${onBase} ${after}${shows} It needs a review and a merge.`;
+export function openedText(link: string): string {
+  return `Opened ${link}.`;
 }
 
 /** One repository of a change across repositories as its card's comments list it: the repository, how it stands in a few words, such as its pull request's link, and what it changes there, when the plan says. */
@@ -543,7 +516,7 @@ export function liveText(
  * @returns The comment.
  */
 export function overdueText(environment: string, days: number): string {
-  return `This was merged ${days} days ago, but ${environment} still does not run a build with it. Please check the deploy.`;
+  return `This was merged ${days} days ago, but ${environment} still does not run a build with it.`;
 }
 
 /**
@@ -574,9 +547,8 @@ export function followingText(other: {
   const { title, key, url, pull } = other;
   const named = [key, url].filter((part) => part !== undefined);
   const card = named.length === 0 ? '' : ` (${named.join(', ')})`;
-  const where =
-    pull === undefined ? 'Its pull request is not open yet.' : `Its pull request is ${pull}.`;
-  return `Another change already makes this one: "${plain(title)}"${card}. ${where} I won't open a second pull request. I'll keep this card in step with it: in review while its pull request is open, and in testing once it merges. If it closes without merging, I'll make the change myself.`;
+  const where = pull === undefined ? '' : `, ${pull}`;
+  return `Duplicate of "${plain(title)}"${card}${where}. I open no second pull request: this card moves with that change, and if it closes without merging, I make the change myself.`;
 }
 
 /**
@@ -587,7 +559,7 @@ export function followingText(other: {
 export function landedText(pull: LandedPull): string {
   const title = plain(pull.title);
   if (pull.state === 'merged')
-    return `I stopped before pushing anything: this change is already merged in ${pull.url} ("${title}"), so a new pull request would only repeat it. If anything is left to do, ask again on this card and say what.`;
+    return `Duplicate of ${pull.url} ("${title}"), already merged. If anything is left to do, ask again on this card and say what.`;
   const by = pull.closedBy === undefined ? '' : ` by \`${pull.closedBy}\``;
   return `I stopped before pushing anything: the same change was closed without merging${by} in ${pull.url} ("${title}"). If it is still needed, reply on this card naming that pull request, by its link or its number, and say why, and I will open it again.`;
 }

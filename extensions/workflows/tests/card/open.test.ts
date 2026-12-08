@@ -398,7 +398,7 @@ describe('the check against the open pull requests of the run repository', () =>
     state.effects['early-wait'] = [(now) => left(now, 'merged')];
     const driven = await drive(flow(state), state, fault);
     expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(endedComment(state)).toContain(`already merged in ${stranded}`);
+    expect(endedComment(state)).toContain(`Duplicate of ${stranded}`);
     expect(moves(state).at(-1)).toBe('testing');
     expect(state.drafts).toEqual([]);
   });

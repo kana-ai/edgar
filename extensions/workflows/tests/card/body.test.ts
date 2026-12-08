@@ -117,7 +117,10 @@ const rendered = [
   '',
   '**How it was checked.** My checks ran on this change: test passed.',
   '',
-  "**Risk.** Low: Only the button's click handler changes.",
+  '**Merge risk.**',
+  '',
+  '- Level: Low',
+  "- Only the button's click handler changes.",
   '',
   '**What a reviewer should look at.**',
   '',
@@ -208,7 +211,7 @@ describe('pullText', () => {
       '<summary>Not verified - 1 thing</summary>\n\n- **The retry after a timeout.**\n  No test makes the request time out.\n\n</details>\n\n<details>\n<summary>More details</summary>',
     );
     expect(pullText(input).body).not.toContain('Not verified');
-    expect(pullText(input).body).not.toContain('Notes from the implementer');
+    expect(pullText(input).body).not.toContain('Notes from');
   });
 
   test('lists each check a person must run under its own heading, in the open, after why it stays a draft, and leaves it out when there is none', () => {
@@ -649,7 +652,9 @@ describe('pullText', () => {
   test('a plan with no tests has no reviewer section', () => {
     const { body } = pullText({ ...input, plan: { ...input.plan, tests: [] } });
     expect(
-      body.endsWith("**Risk.** Low: Only the button's click handler changes.\n\n</details>"),
+      body.endsWith(
+        "**Merge risk.**\n\n- Level: Low\n- Only the button's click handler changes.\n\n</details>",
+      ),
     ).toBe(true);
   });
 });
@@ -666,15 +671,14 @@ describe('the deeper body', () => {
     expect(pullText({ ...input, cause: ' ' }).body).not.toContain('**Cause.**');
   });
 
-  test("shows the verifier's risk when it differs from the plan's, and only then", () => {
+  test("gives the later check's risk in place of the plan's when it differs", () => {
     const vetting = { risk: 'medium', riskReason: 'The retry path has no test' } as const;
     const { body } = pullText({ ...input, plan: { ...input.plan, tests: [] }, vetting });
     expect(
       body.endsWith(
-        "**Risk.** Low: Only the button's click handler changes.\n\nThe verifier rated it Medium: The retry path has no test.\n\n</details>",
+        '**Merge risk.**\n\n- Level: Medium\n- The retry path has no test.\n\n</details>',
       ),
     ).toBe(true);
-    expect(pullText(input).body).not.toContain('The verifier rated it');
   });
 
   test('gives no account of rounds when no review read the change', () => {

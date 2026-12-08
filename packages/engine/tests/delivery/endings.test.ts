@@ -5,7 +5,7 @@ describe('endedText', () => {
   test.each<readonly [Ending, string]>([
     [
       'failed',
-      'This is a fault in me rather than in this card. If it looks like a one-off, retry the run from its page and I will pick it up again.',
+      "This is a fault in me, not in this card, and it is recorded with EDGAR's own errors. If it looks like a one-off, retry the run from its page and I will pick it up again.",
     ],
     [
       'deadline',
@@ -29,7 +29,7 @@ describe('endedText', () => {
   test.each<readonly [Ending, string]>([
     [
       'crashed',
-      'This is a fault in me rather than in this card, and its run page shows where it broke off.',
+      'This is a fault in me, not in this card, and its run page shows where it broke off.',
     ],
     ['unknown', 'Look at the branch and the pull request before you decide on its run page.'],
   ])('hands a %s run back to a person, never with a retry it cannot take', (ending, next) => {

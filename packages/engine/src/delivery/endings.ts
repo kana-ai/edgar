@@ -16,7 +16,7 @@ export const partEndedSignal = 'part.ended';
 /** What the card is told for each way the engine itself ends a run, as earlier versions handed a card back: why it stopped, whose fault it is, and what a person does next; a failed run can be retried, a parked one waits for a person. */
 const endings = {
   failed:
-    'I stopped: a step of this run failed, and I could not get past it. This is a fault in me rather than in this card. If it looks like a one-off, retry the run from its page and I will pick it up again.',
+    "I stopped: this run failed, and I could not get past it. This is a fault in me, not in this card, and it is recorded with EDGAR's own errors. If it looks like a one-off, retry the run from its page and I will pick it up again.",
   deadline:
     'I stopped: the run ran out of time. If it was just a slow day, retry the run from its page and I will try again with a fresh deadline.',
   budget:
@@ -24,7 +24,7 @@ const endings = {
   unanswered:
     'I stopped: what I was waiting for did not come in time. Once it has come, retry the run from its page and I will pick it up again.',
   crashed:
-    'I stopped: the run broke off too many times, so a person needs to look at it. This is a fault in me rather than in this card, and its run page shows where it broke off.',
+    'I stopped: the run broke off too many times, so a person needs to look at it. This is a fault in me, not in this card, and its run page shows where it broke off.',
   unknown:
     "I stopped: I can't tell whether my last change went through, so a person needs to check it. Look at the branch and the pull request before you decide on its run page.",
   changed:
