@@ -340,7 +340,7 @@ const instructions = z.array(z.string()).default([]);
 /** The most times a run plans its change again, for every reason together: a plan the implementer found wrong, an empty change, spent refusals and a review loop that stopped short of clean. */
 export const maxReplans = 2;
 
-/** Why the plan went back to the planner and what was learned, the plan it found wrong, the checkout and questions the next attempt keeps, the work already in that checkout included, and how many times the run planned again so far; a replan stored before the count was kept is the first. */
+/** Why the plan went back to the planner and what was learned, the plan it found wrong, the checkout and questions the next attempt keeps, the work already in that checkout included, how many times the run planned again so far, and how many review rounds sent findings to the fixer under the plans before it; a replan stored before the count was kept is the first, and one stored before the rounds were kept counts none. */
 const Replan = z.strictObject({
   reason: z.string().min(1),
   previous: z.string(),
@@ -348,6 +348,7 @@ const Replan = z.strictObject({
   asked,
   instructions,
   count: z.int().min(1).max(maxReplans).default(1),
+  rounds: z.int().min(0).exactOptional(),
 });
 
 /** What the analyst found before the plan: why the problem happens, where in the code, and what shows it. */

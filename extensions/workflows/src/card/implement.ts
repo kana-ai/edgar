@@ -17,7 +17,7 @@ import {
   noWork,
 } from '../shared/state';
 import { current, teamOnly } from './guards';
-import { outsideFindings, personFindings } from '../verdicts/review';
+import { fixRounds, outsideFindings, personFindings } from '../verdicts/review';
 import { halted } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 
@@ -93,7 +93,8 @@ export function replanOf(
   const count = (state.replan?.count ?? 0) + 1;
   if (count > maxReplans) return undefined;
   const { plan, slot, asked, instructions } = state;
-  const replan = { reason, previous: plan.summary, slot, asked, instructions, count };
+  const rounds = (state.replan?.rounds ?? 0) + fixRounds(state.rounds);
+  const replan = { reason, previous: plan.summary, slot, asked, instructions, count, rounds };
   const personChecks = personFindings(state);
   const outsideDefects = outsideFindings(state);
   return {

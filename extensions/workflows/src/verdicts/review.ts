@@ -74,7 +74,7 @@ export function reviewsFixOnly(
   fullFirst: boolean,
   saved: string | undefined,
 ): boolean {
-  const fixed = (rounds.at(-1)?.upheld.length ?? 0) > 0;
+  const fixed = rounds.at(-1)?.upheld.some(drives) ?? false;
   return fullFirst && saved !== undefined && fixed && rounds.length + 1 < passes;
 }
 
@@ -188,6 +188,64 @@ export type DroppedFinding = RoundFacts['dropped'][number];
 
 /** The kind of a drop: disproved, unreproduced, taste, duplicate, or a real defect outside the change. */
 export type DropKind = NonNullable<DroppedFinding['kind']>;
+
+/**
+ * Tells whether an upheld finding keeps the review loop going: a blocker or a major, or one nobody rated, as a reply from before reviewers rated findings has; a minor or a suggestion never starts another round.
+ * @param finding The finding.
+ * @returns Whether it drives the loop.
+ */
+export function drives(finding: Finding): boolean {
+  return (
+    finding.severity === undefined || finding.severity === 'blocker' || finding.severity === 'major'
+  );
+}
+
+/** How one round's upheld findings settle: those the fixer gets, and those left for later, which the pull request lists and no fix round answers. */
+export interface Settled {
+  readonly fix: readonly Finding[];
+  readonly later: readonly Finding[];
+}
+
+/**
+ * Settles one round's upheld findings: every finding that drives the loop goes to the fixer; a minor or a suggestion goes with them only in a round that has one, only the first time any round upholds it, and only in a file the first round's change touched; every other one is left for later, so minor findings never keep the loop going.
+ * @param rounds The rounds so far.
+ * @param index Which round, from 0.
+ * @returns The findings to fix and those left for later.
+ */
+export function settled(rounds: readonly RoundFacts[], index: number): Settled {
+  const upheld = rounds[index]?.upheld ?? [];
+  const seen = new Set(rounds.slice(0, index).flatMap((round) => round.upheld.map(findingKey)));
+  const own = new Set(rounds[0]?.changedPaths ?? []);
+  const driving = upheld.some(drives);
+  const fix = upheld.filter(
+    (finding) =>
+      drives(finding) || (driving && !seen.has(findingKey(finding)) && own.has(finding.path)),
+  );
+  return { fix, later: upheld.filter((finding) => !fix.includes(finding)) };
+}
+
+/**
+ * Counts the rounds that sent findings to the fixer, which the round limit counts across a replan.
+ * @param rounds The rounds of one plan.
+ * @returns How many upheld a finding that drives the loop.
+ */
+export function fixRounds(rounds: readonly RoundFacts[]): number {
+  return rounds.filter((round) => round.upheld.some(drives)).length;
+}
+
+/**
+ * Lists every finding a round left for later, once by path and summary, oldest first.
+ * @param rounds The rounds so far.
+ * @returns The findings left for later.
+ */
+export function laterOf(rounds: readonly RoundFacts[]): Finding[] {
+  const later = new Map<string, Finding>();
+  rounds.forEach((_round, index) => {
+    for (const finding of settled(rounds, index).later)
+      if (!later.has(findingKey(finding))) later.set(findingKey(finding), finding);
+  });
+  return [...later.values()];
+}
 
 /**
  * Tells whether an upheld finding blocks shipping: a blocker, or one nobody rated, as a reply from before reviewers rated findings has; a major, minor or suggestion still open is listed, never blocking.
@@ -386,31 +444,36 @@ function shrinking(history: readonly RoundFacts[]): boolean {
 }
 
 /**
- * Decides the next review round from recorded facts only. Clean wins, then growth, a tree seen before and the same findings again, then the round limit, past which only findings that shrink every round keep the loop going. A round that upheld nothing, as one whose reviewer could not read the change or one that reviewed only a fix, sends no fixer, so the next round reviews the same tree: the tree, the findings and their count are compared only with the rounds that upheld some, while every round counts toward the limit. Takes the plan's paths beside the design's two arguments, since growth is measured against them.
+ * Decides the next review round from recorded facts only, counting only the findings that drive the loop: a round whose upheld findings are all minor or suggestions is clean, and those findings are left for later. Clean wins, then growth, a tree seen before and the same findings again, then the round limit, past which only findings that shrink every round keep the loop going. A round that upheld nothing, as one whose reviewer could not read the change or one that reviewed only a fix, sends no fixer, so the next round reviews the same tree: the tree, the findings and their count are compared only with the rounds that upheld some. Only rounds that sent findings to the fixer count toward the limit, with those of the plans before a replan, though never so many that a new plan gets no fix round. Takes the plan's paths beside the design's two arguments, since growth is measured against them.
  * @param history The rounds so far, numbered from 1 in order; anything else is a bug and throws.
  * @param limits The loop's limits.
  * @param planPaths The plan's expected paths.
+ * @param earlier The rounds that sent findings to the fixer under the plans before a replan.
  * @returns Go on, or the stop.
  */
 export function nextRound(
   history: readonly RoundFacts[],
   limits: ReviewLimits,
   planPaths: readonly string[],
+  earlier = 0,
 ): NextRound {
   if (history.some((facts, index) => facts.round !== index + 1))
     throw new Error('review rounds must be numbered from 1 in order');
-  const last = history.at(-1);
+  const driven = history.map((facts) => ({ ...facts, upheld: facts.upheld.filter(drives) }));
+  const last = driven.at(-1);
   if (last === undefined) return { continue: true };
   if (last.unreviewed !== null)
     return { continue: false, stop: { kind: 'unreviewed', reason: last.unreviewed } };
   if (last.reReviewed && last.upheld.length === 0)
     return { continue: false, stop: { kind: 'clean' } };
   const plan = new Set(planPaths);
-  const fixed = [...history.slice(0, -1).filter((facts) => facts.upheld.length > 0), last];
-  const stop = growth(history, limits, plan) ?? noProgress(fixed) ?? repeated(fixed);
+  const fixed = [...driven.slice(0, -1).filter((facts) => facts.upheld.length > 0), last];
+  const stop = growth(driven, limits, plan) ?? noProgress(fixed) ?? repeated(fixed);
   if (stop !== undefined) return { continue: false, stop };
-  if (history.length >= limits.passes && !shrinking(fixed))
-    return { continue: false, stop: { kind: 'passes', rounds: history.length } };
+  const carried = Math.min(earlier, Math.max(0, limits.passes - 2));
+  const spent = carried + fixed.filter((facts) => facts.upheld.length > 0).length;
+  if (spent >= limits.passes && !shrinking(fixed))
+    return { continue: false, stop: { kind: 'passes', rounds: spent } };
   return { continue: true };
 }
 

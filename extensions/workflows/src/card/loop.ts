@@ -314,7 +314,7 @@ export function afterRound(
     maxExtraFiles: extraFiles,
     passes: ports.limits.reviewPasses,
   };
-  const next = nextRound(state.rounds, limits, state.plan.paths);
+  const next = nextRound(state.rounds, limits, state.plan.paths, state.replan?.rounds ?? 0);
   const wider = widened(state);
   if (next.continue) return { kind: 'fix', state: wider };
   const { stop } = next;

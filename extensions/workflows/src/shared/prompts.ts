@@ -18,6 +18,7 @@ import {
   type RecordedRuns,
   rerunnable,
   reviewedTree,
+  settled,
   type Finding,
   type RoundFacts,
 } from '../verdicts/review';
@@ -1293,7 +1294,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     personRule('"evidence"', installsOf(state.project)),
     upholdRule(state.context !== undefined),
     dropRule,
-    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "kind": ${dropKinds}, "reason": string, "of"?: string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each defect you found yourself and reproduced, whatever its severity, rated ${severityWords}, or leave it [].`,
+    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${severityField}, ${personField}}], "dropped": [{"id": string, "kind": ${dropKinds}, "reason": string, "of"?: string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. Give each finding you uphold the severity your proof shows, rated ${severityWords}, or "suggestion", whatever the reviewer rated it. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each defect you found yourself and reproduced, whatever its severity, rated ${severityWords}, or leave it [].`,
     ...changeSummary(state),
     ...bounceChecks(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
@@ -1330,11 +1331,10 @@ function bySeverity(findings: readonly Finding[]): Finding[] {
  */
 export function fixPrompt(state: z.infer<typeof Reviewed>): string {
   const readFirst = state.project.knobs.bounceReadsFirst;
-  const findings = bySeverity(state.rounds.at(-1)?.upheld ?? []).flatMap((finding) =>
-    explained(finding, readFirst),
-  );
+  const sent = settled(state.rounds, state.rounds.length - 1).fix;
+  const findings = bySeverity(sent).flatMap((finding) => explained(finding, readFirst));
   return [
-    'Fix each upheld review finding in the checkout, minor ones too, most severe first. Change only what the findings need; when a finding needs a file outside the plan, such as code the change calls or depends on, change it too, and Edgar adds it to the plan.',
+    'Fix each review finding listed below in the checkout, most severe first. These are the only findings sent to you: any other the review raised is left for later, so do not fix it. Change only what the findings need; when a blocker or a major needs a file outside the plan, such as code the change calls or depends on, change it too, and Edgar adds it to the plan. A minor or a suggestion is fixed only in the files the change already touches: when one cannot be fixed there, leave it and say so in "changed". Refuse only when a blocker or a major cannot be fixed.',
     planned(state),
     whole(findings.join('\n'), 'the reviewer'),
     ...earlierChanges(state.rounds),

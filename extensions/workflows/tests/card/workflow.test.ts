@@ -2217,7 +2217,7 @@ describe('a check only a person can run', () => {
     expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
     expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
-    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld')) ?? '';
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding')) ?? '';
     expect(fix).toContain('Double submit.');
     expect(fix).not.toContain('database server');
     expect(state.drafts[0]?.body).toContain('**Checks a person must run.**');
@@ -2899,7 +2899,9 @@ describe('the bouncer', () => {
     state.replies.bounce = JSON.stringify({ upheld: [], dropped: [elsewhere], ...rated });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.prompts.some((prompt) => prompt.startsWith('Fix each upheld'))).toBe(false);
+    expect(state.prompts.some((prompt) => prompt.startsWith('Fix each review finding'))).toBe(
+      false,
+    );
     expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
     const opened = comments(state)[0]?.[1] ?? '';
     expect(opened).toContain('real defect outside this change');
@@ -2929,7 +2931,7 @@ describe('the bouncer', () => {
     const asked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain('f1 is dropped without a kind');
-    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld'));
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
     expect(fix).toContain('src/button.ts: Double submit on Enter.');
     expect(comments(state)[0]?.[1] ?? '').not.toContain('outside this change');
   });
@@ -2964,7 +2966,7 @@ describe('the bouncer', () => {
       ...rated,
     });
     await drive(flow(state), state, team);
-    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
     expect(fix).toContain('bouncer-f1 src/form.ts: The form resets before the submit ends.');
   });
 
@@ -2983,7 +2985,7 @@ describe('the bouncer', () => {
     });
     await drive(flow(state), state, team);
     expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
-    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
     expect(fix).toContain('- f1 src/button.ts: Double submit on Enter.\n- f2 src/form.ts');
     expect(fix).toContain(
       [
@@ -3010,7 +3012,7 @@ describe('the bouncer', () => {
     state.replies.bounce = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
     await drive(flow(state), state, team);
     const bounce = state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding'));
-    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
     expect([bounce?.includes('Ran it.'), fix?.includes('Ran it.')]).toEqual([false, false]);
     expect(fix).toContain('- f1 src/button.ts: Double submit on Enter.');
   });
@@ -3031,7 +3033,7 @@ describe('the bouncer', () => {
       ...rated,
     });
     await drive(flow(state), state, team);
-    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
     expect([fix?.includes('[clipped'), fix?.includes('- f12 src/button.ts: Finding 12.')]).toEqual([
       false,
       true,
@@ -3150,7 +3152,7 @@ describe("the bouncer's verdict as its agent definition writes it", () => {
     });
     await drive(flow(state), state, team);
     expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
-    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each upheld review finding'));
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
     expect(fix).toContain('  Reproduced: Pressed Enter twice: two requests.');
   });
 });
@@ -3508,7 +3510,7 @@ describe('implementer retry', () => {
     state.answers.push({ answer: 'one_more_round', text: 'Keep the public API as it is' });
     const driven = await drive(flow(state), state, parked, 'park');
     expect(driven.reached).toContain('answered');
-    const fixes = state.prompts.filter((prompt) => prompt.startsWith('Fix each upheld'));
+    const fixes = state.prompts.filter((prompt) => prompt.startsWith('Fix each review finding'));
     expect(before.prompts.some((prompt) => prompt.includes('Keep the public API'))).toBe(false);
     const note = /<<<data-([0-9a-f]+)\n[^\n]*\nKeep the public API as it is\ndata-\1>>>/;
     expect(fixes[0]).toMatch(note);
