@@ -56,7 +56,8 @@ export async function copyOf(
     await remove();
     return changed;
   }
-  const ready = (await checkout.prepare?.(path, source.project, signal)) ?? true;
+  const prepared = await checkout.prepare?.(path, source.project, signal);
+  const ready = prepared === undefined || prepared.ok;
   return ok({ path, project: source.project, ready, [Symbol.asyncDispose]: remove });
 }
 

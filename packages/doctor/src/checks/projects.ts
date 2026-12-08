@@ -28,15 +28,35 @@ function uncheckedWarning(project: Project): Check {
 }
 
 /**
- * Checks that every project names the `[[checks]]` run before its pull requests open, and names the projects whose repositories have CI turned off.
+ * Tells whether a project has checks and each one runs only when a change touches its paths, so most changes run none.
+ * @param project The project.
+ * @returns True when every check sets paths.
+ */
+function pathBound(project: Project): boolean {
+  const { checks } = project.file;
+  return checks.length > 0 && checks.every((check) => (check.paths ?? []).length > 0);
+}
+
+/**
+ * Checks that every project names the `[[checks]]` run before its pull requests open, with one that runs on every change, and names the projects whose repositories have CI turned off.
+ * shortcut: a project whose every check sets paths is only a warning, since a doctor error fails a live deploy; make it an error for a repository with CI off once live workspaces are clean.
  * @param workspace The workspace, when it loaded.
- * @returns No line without projects; else one warning per project with no checks, or one pass.
+ * @returns No line without projects; else one warning per project with no checks or no check that always runs, or one pass.
  */
 export function checkProjects(workspace: Workspace | undefined): readonly Check[] {
   const projects = workspace?.projects ?? [];
   if (projects.length === 0) return [];
   const unchecked = projects.filter((project) => project.file.checks.length === 0);
-  if (unchecked.length > 0) return unchecked.map(uncheckedWarning);
+  const bound = projects
+    .filter(pathBound)
+    .map((project) =>
+      warning(
+        'projects',
+        problem(errors, 'error_project_checks_path_bound', { project: project.file.project.name }),
+      ),
+    );
+  if (unchecked.length > 0 || bound.length > 0)
+    return [...unchecked.map(uncheckedWarning), ...bound];
   const quiet = projects.filter(ciOff).map((project) => project.file.project.name);
   const off = quiet.length === 0 ? '' : `; CI off for ${quiet.join(', ')}`;
   return [pass('projects', `checks set for ${projects.length}${off}`)];

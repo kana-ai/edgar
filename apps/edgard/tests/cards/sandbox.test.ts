@@ -1,5 +1,7 @@
 import {
+  err,
   ok,
+  problem,
   runId as runIdSchema,
   type Problem,
   type Result,
@@ -12,6 +14,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChecksContext } from '../../src/cards/checks';
 import { sandboxOf } from '../../src/cards/sandbox';
+import { errors } from '../../src/error';
 
 const root = await mkdtemp(join(tmpdir(), 'edgar-sandbox-'));
 
@@ -119,7 +122,12 @@ function worldWith(overrides: Overrides = {}) {
       runsRoot: join(root, 'runs'),
       prepare: async (path) => {
         asked.push('prepare');
-        return overrides.prepare?.(path) ?? true;
+        const ready = (await overrides.prepare?.(path)) ?? true;
+        return ready
+          ? ok(undefined)
+          : err(
+              problem(errors, 'error_setup_failed', { step: 'native', code: '2', output: 'none' }),
+            );
       },
     },
     logger: {

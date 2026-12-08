@@ -42,7 +42,7 @@ import {
   type SandboxContract,
   type UnitLimits,
   mountedProviders,
-  registryTunnel,
+  registryTunnelOf,
   sealingKey,
   startTunnel,
   type DeclaredCheck,
@@ -375,6 +375,16 @@ export function declaredOf(project: Project): readonly DeclaredCheck[] {
 }
 
 /**
+ * Starts the registry tunnel on the registries the workspace names.
+ * @param workspace The loaded workspace.
+ * @param port The loopback port, 0 for a free one.
+ * @returns The running tunnel.
+ */
+function tunnelOf(workspace: Workspace, port: number): ReturnType<typeof startTunnel> {
+  return startTunnel(registryTunnelOf(workspace.file.sandbox.registry_hosts), port);
+}
+
+/**
  * Lists the bare mirrors of the workspace's repositories, where the slot service keeps them, whether fetched yet or not.
  * @param workspace The workspace.
  * @param mirrorsRoot The mirrors folder.
@@ -612,7 +622,7 @@ export async function startSessions(
   const started = await modelProxyOf(settings, context, send);
   if (!started.ok) return err([started.error]);
   const proxy = started.value;
-  const tunnel = startTunnel(registryTunnel, settings.registryTunnelPort);
+  const tunnel = tunnelOf(workspace, settings.registryTunnelPort);
   const registryProxyUrl = `http://127.0.0.1:${tunnel.port}`;
   const folders = { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot };
   const git = gitPortFor({ ...gitOptions(context.forges), warn: warningsOf(logger) });

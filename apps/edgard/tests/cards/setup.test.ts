@@ -119,7 +119,7 @@ const quiet = gitWith().git;
 describe('setupOf', () => {
   test("runs each setup step in a unit with the slot read-only and the project's cache writable, and says the checkout is ready", async () => {
     const { context, asked } = contextWith([]);
-    expect(await setupOf(context, [web], quiet)(slot, 'web', signal)).toBe(true);
+    expect(await setupOf(context, [web], quiet)(slot, 'web', signal)).toEqual(ok(undefined));
     const cache = join(root, 'projects', 'web');
     expect((await stat(cache)).isDirectory()).toBe(true);
     expect(asked.log).toEqual([
@@ -131,37 +131,69 @@ describe('setupOf', () => {
     expect(asked.files[0]).toContain('GOMODCACHE="/srv/cache/go/mod"');
   });
 
-  test('logs a failed step with the end of its output, goes on to the next, and says the checkout is not ready', async () => {
-    const { context, asked } = contextWith([2]);
-    expect(await setupOf(context, [web], quiet)(slot, 'web', signal)).toBe(false);
-    expect(asked.log).toHaveLength(2);
+  test('setup stops at the first failed step, logged with the end of its output, and fails with the step and its exit', async () => {
+    const { context, asked } = contextWith([3]);
+    expect(await setupOf(context, [web], quiet)(slot, 'web', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_setup_failed' },
+    });
+    expect(asked.log).toHaveLength(1);
     expect(asked.logged).toEqual([
-      'warn project setup failed {"project":"web","step":"lancedb","code":2,"output":"error: linker cc not found"}',
-      'info project setup finished {"project":"web","step":"assets"}',
+      'warn project setup failed {"project":"web","step":"lancedb","code":3,"output":"error: linker cc not found"}',
     ]);
   });
 
-  test('logs a step the launcher refuses, and runs nothing once the signal fired; neither checkout is ready', async () => {
+  test('the output a failed step quotes is redacted and keeps its last 40 lines', async () => {
+    const { context } = contextWith([1]);
+    const lines = Array.from({ length: 50 }, (_line, index) => `line ${index}`);
+    const loud: UnitContext = {
+      ...context,
+      secrets: ['hunter2-token'],
+      effects: {
+        ...context.effects,
+        capture: async () => ({
+          code: 1,
+          output: [...lines, 'auth hunter2-token refused'].join('\n'),
+        }),
+      },
+    };
+    const failed = await setupOf(loud, [web], quiet)(slot, 'web', signal);
+    const message = failed.ok ? '' : failed.error.message;
+    expect(message).not.toContain('hunter2-token');
+    expect(message).not.toContain('line 10\n');
+    expect(message).toContain('line 49');
+  });
+
+  test('fails with the problem of a step the launcher refuses, and runs nothing once the signal fired', async () => {
     const refused = contextWith([64, 0]);
-    expect(await setupOf(refused.context, [web], quiet)(slot, 'web', signal)).toBe(false);
-    expect(refused.asked.logged[0]).toBe(
-      'warn project setup failed {"project":"web","step":"lancedb","reason":"error_check_refused"}',
+    expect(await setupOf(refused.context, [web], quiet)(slot, 'web', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_check_refused' },
+    });
+    expect(refused.asked.logged[0]).toStartWith(
+      'warn project setup failed {"project":"web","step":"lancedb","reason":"error_check_refused",',
     );
     const stopped = contextWith([]);
     const controller = new AbortController();
     controller.abort();
-    expect(await setupOf(stopped.context, [web], quiet)(slot, 'web', controller.signal)).toBe(
-      false,
-    );
+    expect(
+      await setupOf(stopped.context, [web], quiet)(slot, 'web', controller.signal),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'error_setup_failed' },
+    });
     expect(stopped.asked.log).toEqual([]);
   });
 
   test('runs nothing for a project with no setup steps, which is ready, and skips them with no cache folder, which is not', async () => {
     const plain = contextWith([]);
-    expect(await setupOf(plain.context, [web], quiet)(slot, 'api', signal)).toBe(true);
+    expect(await setupOf(plain.context, [web], quiet)(slot, 'api', signal)).toEqual(ok(undefined));
     expect(plain.asked.log).toEqual([]);
     const uncached = contextWith([], false);
-    expect(await setupOf(uncached.context, [web], quiet)(slot, 'web', signal)).toBe(false);
+    expect(await setupOf(uncached.context, [web], quiet)(slot, 'web', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_setup_no_cache_folder' },
+    });
     expect(uncached.asked.log).toEqual([]);
     expect(uncached.asked.logged).toEqual([
       'warn project setup skipped {"project":"web","reason":"no cache folder is set"}',
@@ -190,7 +222,7 @@ describe('a setup step that writes the checkout', () => {
   test('runs read-write with the cache mount, its own timeout and its folder', async () => {
     const { context, asked } = contextWith([]);
     const { git, calls } = gitWith();
-    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(true);
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toEqual(ok(undefined));
     const cache = join(root, 'projects', 'api');
     expect(asked.log[0]).toEndWith(
       ` rw ${slot} 6442450944 1024 900 --cache ${cache} -- /bin/sh -c cd 'web' && yarn install`,
@@ -205,7 +237,10 @@ describe('a setup step that writes the checkout', () => {
   test('fails and names the path when it changed a tracked file', async () => {
     const { context, asked } = contextWith([]);
     const { git } = gitWith({ status: [ok(''), ok(' M package.json\n')] });
-    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(false);
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_setup_changed_tracked_files' },
+    });
     expect(asked.logged.at(-1)).toContain('"reason":"error_setup_changed_tracked_files"');
     expect(asked.logged.at(-1)).toContain('package.json');
   });
@@ -213,7 +248,10 @@ describe('a setup step that writes the checkout', () => {
   test('fails and names the path when it put back a file a merge had changed', async () => {
     const { context, asked } = contextWith([]);
     const { git } = gitWith({ status: [ok('M  src/a.ts\n'), ok('')] });
-    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(false);
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_setup_changed_tracked_files' },
+    });
     expect(asked.logged.at(-1)).toContain('src/a.ts');
   });
 
@@ -221,14 +259,17 @@ describe('a setup step that writes the checkout', () => {
     const { context } = contextWith([]);
     const merged = ok('M  src/a.ts\nUU src/b.ts\n');
     const { git } = gitWith({ status: [merged, merged] });
-    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(true);
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toEqual(ok(undefined));
   });
 
   test('fails when git cannot read the checkout', async () => {
     const { context, asked } = contextWith([]);
     const broken = problem(errors, 'error_setup_exclude_unwritable', { path: 'x', reason: 'y' });
     const { git } = gitWith({ status: [err(broken)] });
-    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(false);
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toMatchObject({
+      ok: false,
+      error: { code: 'error_setup_exclude_unwritable' },
+    });
     expect(asked.log).toEqual([]);
     expect(asked.logged.at(-1)).toContain('"reason":"error_setup_exclude_unwritable"');
   });
@@ -240,7 +281,7 @@ describe('a setup step that writes the checkout', () => {
       'ls-files': [ok('node_modules/\0generated/x.txt\0')],
       'rev-parse': [ok(`${exclude}\n`)],
     });
-    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toBe(true);
+    expect(await setupOf(context, [api], git)(slot, 'api', signal)).toEqual(ok(undefined));
     expect(await readFile(exclude, 'utf8')).toBe('/node_modules/\n/generated/x.txt\n');
   });
 
@@ -254,7 +295,7 @@ describe('a setup step that writes the checkout', () => {
 });
 
 describe('prepareOf', () => {
-  test('readies the toolchains before it runs the setup steps, and says what the setup said', async () => {
+  test('readies the toolchains before it runs the setup steps, and passes on what the setup said', async () => {
     const order: string[] = [];
     const prepare = prepareOf(
       async (path, project, run) => {
@@ -263,11 +304,16 @@ describe('prepareOf', () => {
       },
       async (path, project) => {
         order.push(`setup ${path} ${project}`);
-        return false;
+        return err(
+          problem(errors, 'error_setup_failed', { step: 'native', code: '2', output: 'none' }),
+        );
       },
     );
     const run = runId.parse(crypto.randomUUID());
-    expect(await prepare(slot, 'web', signal, run)).toBe(false);
+    expect(await prepare(slot, 'web', signal, run)).toMatchObject({
+      ok: false,
+      error: { code: 'error_setup_failed' },
+    });
     expect(order).toEqual([`toolchains ${slot} web ${run}`, `setup ${slot} web`]);
   });
 });
