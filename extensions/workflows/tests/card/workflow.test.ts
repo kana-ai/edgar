@@ -1914,6 +1914,30 @@ describe('review loop', () => {
     expect(state.log).toContain('forge:ready');
   });
 
+  test('a fixer that refuses once the run planned again as often as it may, with no blocker upheld, puts back the tree the last round saved and ships it as a held draft', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', severity: 'major', summary: 'Double submit on Enter.' },
+      ],
+    });
+    state.replies.bounce = upheld;
+    state.replies.fix = JSON.stringify({
+      refusal: 'The finding asks for a change to the public API',
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+    const restore = driven.reached.indexOf('restore');
+    expect(driven.reached.slice(restore - 2, restore + 1)).toEqual(['fix', 'fixed', 'restore']);
+    const after = state.log.slice(state.log.lastIndexOf('agent:fix'));
+    expect(after.slice(0, 2)).toEqual(['agent:fix', `place:${savedHead(3)}`]);
+    expect(after).toContain('forge:openDraft');
+    expect(after.some((entry) => entry.includes(':held:'))).toBe(true);
+    expect(state.log).not.toContain('forge:ready');
+  });
+
   test('a fixer reply that is not the documented JSON stops the run', async () => {
     const state = world();
     state.replies.bounce = upheld;
