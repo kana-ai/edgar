@@ -15,6 +15,7 @@ import {
   everyRound,
   personFindings,
   recordedRuns,
+  type RecordedRuns,
   rerunnable,
   reviewedTree,
   type Finding,
@@ -1560,17 +1561,14 @@ function heldByEdgar(state: z.infer<typeof Drafted>): string[] {
 }
 
 /**
- * Lists the checks only a person can run beside Edgar's own checks that passed on the tree the verifier judges, each under its id, with the one way a check is lifted: one of those checks that already did what it asks, cited by both ids, never a check that needs a person's access and never a bouncer's attempt; nothing when either list is empty.
+ * Lists the checks only a person can run beside Edgar's own checks that passed on the tree the verifier judges with a known command, the only ones that can lift a check, each under its id, with the one way a check is lifted: one of those checks that already did what it asks, as `covers` reads it, cited by both ids, never a check that needs a person's access and never a bouncer's attempt; nothing when either list is empty.
  * @param state The review rounds and the checks carried across a plan sent back.
- * @param runs The runs recorded on that tree, by id, of which only Edgar's own passed checks are listed.
+ * @param runs The runs recorded on that tree, of which only the passed checks' commands are listed.
  * @returns The paragraphs.
  */
-function liftLines(
-  state: Parameters<typeof personFindings>[0],
-  runs: ReadonlyMap<string, string>,
-): string[] {
+function liftLines(state: Parameters<typeof personFindings>[0], runs: RecordedRuns): string[] {
   const checks = personFindings(state);
-  const passed = [...runs].filter(([id]) => id.startsWith('verify:'));
+  const passed = [...runs.commands];
   if (checks.length === 0 || passed.length === 0) return [];
   return [
     'These checks are held for a person to run:',
@@ -1580,7 +1578,7 @@ function liftLines(
     ),
     "These of Edgar's own checks passed on the tree you judge, each with its command:",
     fence(
-      untrusted(passed.map(([id, text]) => `- ${id}: ${text}`).join('\n')),
+      untrusted(passed.map(([id, command]) => `- ${id}: \`${command}\` passed`).join('\n')),
       'the passed checks',
     ),
     'A check stays held unless one of these passed checks already did what it asks on this tree: that check\'s command contains the path the person check is about, or the person check\'s summary names that command as a whole word, never its why or evidence, which name the command that failed for want of the environment it needs. Then lift it: add {"finding": its id, "run": the passed check\'s id} to "lifted", in your reply\'s JSON object as "lifted"?: [{"finding": string, "run": string}]. Never lift a check that needs a person\'s access, never lift one by a bouncer\'s attempt or any run not listed here, and never lift one no listed check covers; Edgar keeps a lift only when it cites one of these passed checks that way.',

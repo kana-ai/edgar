@@ -747,11 +747,19 @@ describe('every judge reads the whole review history', () => {
     const round = { ...rounds[0], upheld: [], personChecks: [live] };
     const verify = {
       verdict: 'passed',
-      checks: [{ name: 'unit', verdict: 'passed', exitCode: 0 }],
+      checks: [
+        { name: 'unit', verdict: 'passed', exitCode: 0 },
+        { name: 'smoke', verdict: 'passed', exitCode: 0 },
+      ],
     };
     const prompt = vetPrompt(Reviewed.parse({ ...verified, verify, rounds: [round] }), true);
     expect(prompt).toContain('- verify:unit: `bun test` passed');
+    expect(prompt).not.toContain('verify:smoke');
     expect(prompt).not.toContain('bounce:');
+    expect(prompt).not.toContain('names that check or');
+    expect(prompt).toContain(
+      "that check's command contains the path the person check is about, or the person check's summary names that command as a whole word, never its why or evidence",
+    );
     expect(prompt).toContain("Never lift a check that needs a person's access");
     expect(prompt).toContain("never lift one by a bouncer's attempt");
   });
