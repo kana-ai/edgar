@@ -20,14 +20,15 @@ function heldBy(state: DraftedState): string[] {
 }
 
 /**
- * Tells whether a pull request left a draft owes its one question: the run speaks for the card, CI did not stop it, and the verifier's verdict holds it for checks only a person can run or for what review left open, which a person has not answered on this head.
+ * Tells whether a pull request left a draft owes its one question: the run speaks for the card, CI did not stop it, and the verifier's verdict holds it for checks only a person can run or for what review left open, which a person has not answered on this head, and no push nobody judged holds it, since a person's word cannot ready that one.
  * @param state The drafted state.
  * @param marked What the pull request is now.
  * @returns Whether it owes the question.
  */
 export function owesQuestion(state: DraftedState, marked: 'draft' | 'ready'): boolean {
   const checked = state.asks?.head === state.head && state.asks.checked === true;
-  const holds = state.vetting.verdict === 'hold' && heldBy(state).length > 0;
+  const { verdict, unjudged } = state.vetting;
+  const holds = verdict === 'hold' && unjudged !== true && heldBy(state).length > 0;
   return speaks(state) && state.ci.stopped === null && holds && marked === 'draft' && !checked;
 }
 
