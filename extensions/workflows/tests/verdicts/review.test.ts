@@ -4,6 +4,8 @@ import {
   diffStat,
   findingKey,
   laterOf,
+  leftOf,
+  openOf,
   settled,
   rerunnable,
   statPathLimit,
@@ -293,6 +295,23 @@ describe('settled', () => {
     expect(settled(rounds, 0)).toEqual({ fix: [], later: [minor] });
     expect(settled(rounds, 1)).toEqual({ fix: [major], later: [{ ...minor, id: 'm2' }] });
     expect(laterOf(rounds)).toEqual([minor]);
+  });
+
+  test('a finding a fixer left is never sent again, and a left blocker or major stays open, listed first when it is a blocker', () => {
+    const blocker: Finding = {
+      ...finding,
+      id: 'b1',
+      severity: 'blocker',
+      summary: 'Drops the data.',
+    };
+    const rounds = [
+      round(1, { upheld: [blocker, minor], left: ['b1', 'f2'] }),
+      round(2, { upheld: [{ ...blocker, id: 'b2' }, major] }),
+    ];
+    expect(settled(rounds, 1)).toEqual({ fix: [major], later: [] });
+    expect(leftOf(rounds)).toEqual([blocker]);
+    expect(laterOf(rounds)).toEqual([minor]);
+    expect(openOf(rounds)).toEqual([blocker, major]);
   });
 });
 

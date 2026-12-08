@@ -1874,6 +1874,38 @@ describe('review loop', () => {
     expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
   });
 
+  test('a major the fixer leaves for the budget is never sent to it again, and the pull request opens ready with it open before merge', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({
+      upheld: [{ id: 'f1', evidence: 'Pressing Enter twice submits twice.', severity: 'major' }],
+      dropped: [],
+      ...rated,
+    });
+    state.replies.fix = JSON.stringify({
+      changed: 'Nothing: the fix needs a new queue.',
+      left: [{ id: 'f1', cause: 'budget', reason: 'A real fix needs a new submit queue.' }],
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.log).not.toContain('forge:toDraft');
+    expect(state.open?.draft).toBe(false);
+    expect(state.drafts[0]?.body).toContain('Double submit on Enter');
+  });
+
+  test('a fixer that leaves findings for any cause but the budget or the design is refused, and the run plans again rather than ending clean', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.replies.fix = JSON.stringify({
+      changed: 'Nothing.',
+      left: [{ id: 'f1', cause: 'hard', reason: 'It looks risky to touch.' }],
+    });
+    state.effects.fix = [fixTo('tree-2', clean)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan').length).toBeGreaterThan(1);
+  });
+
   test('blocking findings run the fixer, then verify and review again until clean, then the verifier', async () => {
     const state = world();
     state.tree = {
