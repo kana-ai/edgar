@@ -2383,6 +2383,36 @@ describe('a check only a person can run', () => {
     expect(PullWatch.parse(plain.stored.get('merge')).until).toBe(until);
   });
 
+  test('a watch kept before merge waits had an end gets one from now, once, when a word wakes it and it waits again', async () => {
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    plain.pulls.push({ number: 7, state: 'draft', url: 'u', head: made });
+    const watch = { mount: 'github', repository: 'octo/example', number: 7 };
+    const back = await drive(flow(plain), plain, watch, 'merge');
+    expect(back.reached.slice(0, 3)).toEqual(['merge', 'merged', 'merge']);
+    const until = new Date(plain.now.getTime() + mergeWaitSeconds * 1000).toISOString();
+    expect(PullWatch.parse(plain.stored.get('merge')).until).toBe(until);
+  });
+
+  test('a fresh decision on a pushed head the run takes starts a new end for the wait after it', async () => {
+    const state = world();
+    state.pulls = [heldPush(later)];
+    state.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, later);
+        next.replies.revet = JSON.stringify(hold);
+        next.now = new Date(next.now.getTime() + 24 * 3600 * 1000);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.reached).toContain('pushed-slot');
+    expect(driven.waiting).toBe('held');
+    const first = Date.parse(PullWatch.parse(state.stored.get('merge')).until ?? '');
+    const fresh = PullWatch.parse(state.stored.get('held')).until;
+    expect(fresh).toBe(new Date(state.now.getTime() + mergeWaitSeconds * 1000).toISOString());
+    expect(Date.parse(fresh ?? '')).toBeGreaterThan(first);
+  });
+
   test('a push word the held draft does not take sends it back to the merge wait with its one reminder still due', async () => {
     const state = await heldDraft();
     const held = z.object({ remindAt: z.string() }).parse(state.stored.get('held'));
