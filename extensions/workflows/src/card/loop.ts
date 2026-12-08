@@ -22,6 +22,7 @@ import {
   personFindings,
   reviewLimits,
   reviewsFixOnly,
+  drives,
   settled,
 } from '../verdicts/review';
 import {
@@ -38,6 +39,7 @@ import {
   roundChangedLimit,
   FixLine,
   maxReplans,
+  reaskReplyLimit,
   upheldLimit,
 } from '../shared/state';
 import { offBaseCode, replanOf, reslotOf } from './implement';
@@ -46,12 +48,24 @@ import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { heard } from './questions';
 
-/** A finding the fixer left unfixed, by its id, with the cause it gives and why; only `budget` and `design` are causes Edgar takes, and any other is a refusal. */
-const LeftEntry = z.strictObject({
+/** A finding the fixer left unfixed, by its id, with the cause it gives and why, read leniently: unknown keys are dropped, a long reason is cut at a word, and a cause that is not text reads as none; only `budget` and `design` are causes Edgar takes, and any other is a refusal. */
+const LeftEntry = z.object({
   id: z.string().min(1).max(100),
-  cause: z.string().max(100),
-  reason: prose(300),
+  cause: z.string().max(100).catch(''),
+  reason: z.string().transform((text) => cutAtWord(text.trim(), 300)),
 });
+
+/** The findings the fixer left, keeping each entry that reads and dropping one that does not, so a model's reply never stops a run on its shape alone. */
+const LeftList = z
+  .array(z.unknown())
+  .catch([])
+  .transform((entries) =>
+    entries.flatMap((entry) => {
+      const read = LeftEntry.safeParse(entry);
+      return read.success ? [read.data] : [];
+    }),
+  )
+  .pipe(z.array(LeftEntry).max(upheldLimit).catch([]));
 
 /** The causes for which a fixer may leave a finding: it does not fit what the change may still grow by, or it needs a change to the approved design. */
 const leftCauses: ReadonlySet<string> = new Set(['budget', 'design']);
@@ -61,7 +75,7 @@ export const FixAnswer = z.union([
   z.strictObject({
     changed: z.string(),
     fixes: z.array(FixLine).max(upheldLimit).catch([]),
-    left: z.array(LeftEntry).max(upheldLimit).optional(),
+    left: LeftList.optional(),
   }),
   z.strictObject({ refusal: prose(1000) }),
 ]);
@@ -345,7 +359,7 @@ export function afterRound(
 }
 
 /**
- * Decides after the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review, with what the fixer said kept on the round; a refusal keeps the fixer's edits and is stuck with the refusal.
+ * Decides after the fixer's reply: a fixed change goes back to verify, which runs the checks again before the next review, with what the fixer said kept on the round; a refusal keeps the fixer's edits and is stuck with the refusal, and so is a blocker or a major the fixer left, since only a minor finding may be left, so the plan goes back to the planner with it.
  * @param state The reviewed state the fixer worked on.
  * @param said The fixer's reply.
  * @returns Verify, or stuck.
@@ -360,7 +374,10 @@ export function afterFix(
       state,
       reason: `My fixer could not fix every finding: ${said.refusal}`,
     };
-  const loose = (said.left ?? []).filter((entry) => !leftCauses.has(entry.cause));
+  const loose = [
+    ...(said.left ?? []).filter((entry) => !leftCauses.has(entry.cause)),
+    ...heavyLeft(state, said),
+  ];
   if (loose.length > 0)
     return {
       kind: 'stuck',
@@ -369,6 +386,46 @@ export function afterFix(
     };
   const { verify: _verify, rounds, ...proved } = state;
   return { kind: 'verify', state: { ...proved, rounds: withChanged(rounds, said) } };
+}
+
+/**
+ * The blockers and majors the fixer was sent and left anyway, whatever the cause it gives: the growth budget covers minor findings only, and a design the plan cannot hold goes back to the planner.
+ * @param state The reviewed state the fixer worked on.
+ * @param said The fixer's reply.
+ * @returns The entries that leave such a finding.
+ */
+function heavyLeft(
+  state: z.infer<typeof Reviewed>,
+  said: { readonly left?: readonly z.infer<typeof LeftEntry>[] | undefined },
+): readonly z.infer<typeof LeftEntry>[] {
+  const sent = settled(state.rounds, state.rounds.length - 1).fix;
+  const heavy = new Set(sent.filter(drives).map((finding) => finding.id));
+  return (said.left ?? []).filter((entry) => heavy.has(entry.id));
+}
+
+/** What the fixer hears when it left a blocker or a major for the growth budget. */
+const fixHeavyAsk =
+  'left: a blocker or a major is never left for the growth budget, which covers minor findings only. Fix each one, also beyond the plan\'s files; leave one only with "cause": "design" when it needs a change to the approved design.';
+
+/**
+ * Sends a fixer that left a blocker or a major for the growth budget back once, telling it to fix them; a second such reply is read as a refusal, which sends the plan back to the planner.
+ * @param stored The state the fixer step was stored with, which tells whether this reply is already the second try.
+ * @param state The reviewed state the fixer worked on.
+ * @param said The fixer's reply.
+ * @param text The reply's text, kept for the agent to see.
+ * @returns The jump back to the fixer, or undefined.
+ */
+function budgetAsked(
+  stored: z.infer<typeof Reviewed>,
+  state: z.infer<typeof Reviewed>,
+  said: z.infer<typeof FixAnswer>,
+  text: string,
+): Jump<'fix', z.infer<typeof Reviewed>> | undefined {
+  if ('refusal' in said || stored.reask?.step === 'fix') return undefined;
+  const budget = heavyLeft(state, said).filter((entry) => entry.cause === 'budget');
+  if (budget.length === 0) return undefined;
+  const reask = { step: 'fix', problems: [fixHeavyAsk], reply: text.slice(0, reaskReplyLimit) };
+  return new Jump('fix', { ...state, reask });
 }
 
 /**
@@ -477,6 +534,8 @@ export async function fixed(
   const read = reread('fix', reply, FixAnswer, stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
+  const asked = budgetAsked(stored.value, read.value.state, read.value.value, reply.text);
+  if (asked !== undefined) return ok(asked);
   const next = afterFix(read.value.state, read.value.value);
   if (next.kind === 'verify') return ok(new Jump('verify', next.state));
   if (shipsOpen(next.state) && next.state.slot.saved !== undefined)
