@@ -3388,6 +3388,63 @@ describe('CI', () => {
     expect(driven.failure).toMatchObject({ code: 'error_ci_pending', retry: 'temporary' });
   });
 
+  test('a head whose only check skipped keeps waiting, since a check that did not run proves nothing', async () => {
+    const state = world();
+    state.checks = [[{ id: '1', name: 'scan', verdict: 'skipped' }]];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toMatchObject({ code: 'error_ci_pending', retry: 'temporary' });
+    expect(state.log).not.toContain('forge:ready');
+  });
+
+  test('a head whose every check skipped until the CI wait ran out rests on Edgar verify and says no tests ran in CI', async () => {
+    const state = world();
+    state.checks = [[{ id: '1', name: 'scan', verdict: 'skipped' }]];
+    const start = state.now;
+    const later = new Date(start.getTime() + state.limits.ciWaitMinutes * 60_000);
+    const timed = { ...ports(state), now: () => (state.stored.has('opened') ? later : start) };
+    const built = cardToPr(timed);
+    if (!built.ok) throw new Error(built.error.code);
+    const driven = await drive(built.value, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.stored.get('ready')).toMatchObject({ ci: { ready: { basis: 'edgar_verify' } } });
+    expect(state.edits[0]?.body).toContain('No tests ran in CI');
+  });
+
+  test('a first head waits for the checks the newest merged pull request into the same base ran', async () => {
+    const state = world();
+    const merged = 'f'.repeat(40);
+    state.closedPulls = ok([
+      {
+        number: 3,
+        url: 'https://example.com/3',
+        title: 'Earlier change',
+        state: 'merged',
+        closedAt: state.now,
+        paths: [],
+      },
+    ]);
+    state.pullReads.set(
+      3,
+      ok({
+        number: 3,
+        url: 'https://example.com/3',
+        head: 'earlier',
+        headSha: merged,
+        draft: false,
+        state: 'merged',
+      }),
+    );
+    state.shaChecks.set(merged, [
+      { id: '8', name: 'unit', verdict: 'passed' },
+      { id: '9', name: 'jest', verdict: 'passed' },
+      { id: '10', name: 'scan', verdict: 'skipped' },
+    ]);
+    state.checks = [[{ id: '1', name: 'unit', verdict: 'passed' }]];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toMatchObject({ code: 'error_ci_pending', retry: 'temporary' });
+    expect(state.log).not.toContain('forge:ready');
+  });
+
   test('after CI decides, the body is updated once with its outcome, keyed by the head, before ready', async () => {
     const state = world();
     const driven = await drive(flow(state), state, team);

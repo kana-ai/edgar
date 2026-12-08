@@ -415,6 +415,28 @@ describe('pullText', () => {
     expect(pullText(input).body).not.toContain('no CI');
   });
 
+  test('says plainly that no tests ran in CI when every CI check skipped, never that the repository has no CI', () => {
+    const skipped = [{ name: 'scan', verdict: 'skipped' as const }];
+    const { body } = pullText({
+      ...input,
+      ci: { kind: 'ready', basis: 'edgar_verify', flaky: [], baseFailing: [], checks: skipped },
+    });
+    expect(body).toContain('No tests ran in CI');
+    expect(body).not.toContain('no CI');
+  });
+
+  test('names each CI check that skipped beside the ones that passed', () => {
+    const checks = [
+      { name: 'scan', verdict: 'skipped' as const },
+      { name: 'unit', verdict: 'passed' as const },
+    ];
+    const { body } = pullText({
+      ...input,
+      ci: { kind: 'ready', basis: 'forge', flaky: [], baseFailing: [], checks },
+    });
+    expect(body).toContain('- `scan` did not run on the head commit: it skipped.');
+  });
+
   test('quotes the lines a check failing on the base commit too fails with there, after what ran', () => {
     const ran =
       'My checks ran on this change: suites failed, and fails the same way on the base commit.';

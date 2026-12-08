@@ -289,7 +289,7 @@ describe('the check against pull requests merged or closed lately', () => {
   test('reads the forge as background work, so a low quota refuses it before any step', async () => {
     const state = world();
     await drive(flow(state), state, team);
-    expect(state.closedReads.map((read) => read.background)).toEqual([true, true, true]);
+    expect(state.closedReads.map((read) => read.background)).toEqual([true, true, true, true]);
   });
 });
 
@@ -438,13 +438,13 @@ describe('a pull request merged or closed lately covers only the very same chang
     expect((await drive(flow(blind, withoutContains), blind, team)).cancelled).toBeUndefined();
   });
 
-  test('a run that already claimed its branch, and a replay, read nothing', async () => {
+  test('a run that already claimed its branch, and a replay, read nothing before the branch', async () => {
     const claimed = world();
     await drive(flow(claimed), claimed, team);
     const again = world();
     const state = Vetted.parse(claimed.stored.get('branch'));
     await drive(flow(again), again, state, 'landed');
-    expect(again.closedReads).toEqual([]);
+    expect(again.closedReads.filter(({ request }) => request.pages > 1)).toEqual([]);
     const replay = world();
     replay.replay = true;
     await drive(flow(replay), replay, team);

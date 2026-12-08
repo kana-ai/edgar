@@ -1,7 +1,14 @@
 import type { CheckRun, CheckVerdict } from '@edgar/core';
 
-/** How a head check reads: passed, flaky (passed after a rerun), pending, already failing on the base, to retry, or real. */
-export type CheckClass = 'passed' | 'flaky' | 'pending' | 'base_failing' | 'retry' | 'real';
+/** How a head check reads: passed, flaky (passed after a rerun), pending, skipped (finished without running, so it proves nothing), already failing on the base, to retry, or real. */
+export type CheckClass =
+  | 'passed'
+  | 'flaky'
+  | 'pending'
+  | 'skipped'
+  | 'base_failing'
+  | 'retry'
+  | 'real';
 
 /** A head check and its class. */
 export interface ClassifiedCheck {
@@ -53,6 +60,7 @@ export type CiAction =
 function classify(check: CheckRun, input: CiInput): CheckClass {
   const reruns = input.reruns.get(check.name) ?? 0;
   if (check.verdict === 'pending') return 'pending';
+  if (check.verdict === 'skipped') return 'skipped';
   if (check.verdict === 'passed') return reruns > 0 ? 'flaky' : 'passed';
   const onBase = input.base?.some(
     (entry) => entry.name === check.name && entry.verdict === 'failed',
@@ -101,7 +109,7 @@ function actionOf(classes: readonly ClassifiedCheck[]): CiAction {
 }
 
 /**
- * Classifies the head commit's checks and decides the next CI action.
+ * Classifies the head commit's checks and decides the next CI action: a head on which no check ran, none reported or each skipped, is no proof, so it waits, or once CI counts as none decides on Edgar's verify, never ready on the forge.
  * @param input The head checks, the re-run base checks, the reruns spent, whether CI exists, and verify.
  * @returns Each head check's class and the action.
  */
@@ -109,11 +117,20 @@ export function decideCi(input: CiInput): {
   readonly classes: readonly ClassifiedCheck[];
   readonly action: CiAction;
 } {
-  if (input.head.length === 0)
+  const classes = input.head.map((check) => ({ check, kind: classify(check, input) }));
+  if (!classes.some((entry) => entry.kind !== 'skipped'))
     return {
-      classes: [],
+      classes,
       action: input.ci === 'none' ? withoutCi(input.verify) : { kind: 'wait' },
     };
-  const classes = input.head.map((check) => ({ check, kind: classify(check, input) }));
   return { classes, action: actionOf(classes) };
+}
+
+/**
+ * Tells whether a check ran its work on the commit: anything but skipped.
+ * @param check The check.
+ * @returns True when it ran or still runs.
+ */
+export function ranCheck(check: Pick<CheckRun, 'verdict'>): boolean {
+  return check.verdict !== 'skipped';
 }

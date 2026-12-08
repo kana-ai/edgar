@@ -194,8 +194,8 @@ export interface ReviewDismissal {
   readonly message: string;
 }
 
-/** A check's verdict; a check with no conclusion yet is pending, and one the forge could not report is unavailable, never passed. */
-export type CheckVerdict = 'passed' | 'failed' | 'pending' | 'unavailable';
+/** A check's verdict; a check with no conclusion yet is pending, one the forge could not report is unavailable, never passed, and one that finished without running its work, as one skipped by its trigger, is skipped: it neither fails nor proves anything. */
+export type CheckVerdict = 'passed' | 'failed' | 'pending' | 'unavailable' | 'skipped';
 
 /** One check run on a commit. */
 export interface CheckRun {

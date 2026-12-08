@@ -23,6 +23,9 @@ export const commitId = z.string().regex(/^[0-9a-f]{40}$/);
 /** A check's verdict. */
 export const checkVerdict = z.enum(['passed', 'failed', 'pending', 'unavailable']);
 
+/** A CI check's verdict as the forge reports it, which may also be skipped: finished without running, so it proves nothing. */
+const ciVerdict = z.enum([...checkVerdict.options, 'skipped']);
+
 /** The card a feeder run carries, as the engine's poll builds it, with where and when it was seen, and what stays the same across its sightings, when it is a sighting.; `comments` are its newest comments, newest first, `links` its attachment and linked-card links, and `findings` the stable keys of the findings a scanner card holds, `fixable` whether a fixed version exists for what it names, unknown when absent, `places` the repository paths a scanner finding names, `owner` the person the card belongs to in its tracker, `request` what asked for the run, such as a pull request's head commit or the comment that mentioned Edgar, and `branch` the branch a pull request's change is on, each absent on a card with none and on a run stored before they existed. */
 const CardItem = z.strictObject({
   upstreamId,
@@ -474,7 +477,7 @@ export const conversationLimits = { comments: 30, characters: 1000 };
 
 /** What a review of a person's pull request reads besides its diff, all untrusted: the forge's checks on its head that did not pass, with their verdicts, its newest comments, oldest first, and the names of Edgar's own checks it failed before any fix, which a fix may not add to; while its checks run on a head the review caught up with, the fingerprint of the tree there, empty until they ran or when it cannot be read. */
 export const PullContext = z.strictObject({
-  checks: z.array(z.strictObject({ name: z.string().max(200), verdict: checkVerdict })).max(50),
+  checks: z.array(z.strictObject({ name: z.string().max(200), verdict: ciVerdict })).max(50),
   conversation: z
     .array(z.string().max(conversationLimits.characters))
     .max(conversationLimits.comments),
@@ -706,7 +709,7 @@ export const Committed = Branched.extend({
   held: z.array(z.string().min(1)).default([]),
 });
 
-const CheckRun = z.strictObject({ id: z.string(), name: z.string(), verdict: checkVerdict });
+const CheckRun = z.strictObject({ id: z.string(), name: z.string(), verdict: ciVerdict });
 
 /** The most check names the CI progress keeps of one head, and the characters it keeps of each. */
 const nameLimits = { count: 200, length: 500 };
@@ -745,7 +748,7 @@ const CiProgress = z.strictObject({
       basis: z.enum(['forge', 'edgar_verify']),
       flaky: z.array(z.string()),
       baseFailing: z.array(z.string()),
-      checks: z.array(z.strictObject({ name: z.string(), verdict: checkVerdict })).exactOptional(),
+      checks: z.array(z.strictObject({ name: z.string(), verdict: ciVerdict })).exactOptional(),
       unreported: z.array(z.string().max(nameLimits.length)).max(nameLimits.count).exactOptional(),
     })
     .nullable(),
@@ -766,7 +769,7 @@ const CiProgress = z.strictObject({
 /** What CI reported about one check on a head, as the verifier reads it: its name and verdict, its own report, its annotations, the end of its test job's log, null when the forge served none, and, when the change edits files that define the check, that mark, since what it printed then proves nothing. */
 const CheckReport = z.strictObject({
   name: z.string().max(500),
-  verdict: checkVerdict,
+  verdict: ciVerdict,
   report: z.string().max(2000),
   annotations: z.array(z.string().max(1200)).max(20),
   log: z.string().max(6000).nullable(),

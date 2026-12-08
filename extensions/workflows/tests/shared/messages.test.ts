@@ -198,6 +198,12 @@ describe('openedText', () => {
     );
   });
 
+  test('says no tests ran in CI when every CI check skipped', () => {
+    expect(openedText('link', ran, 'unran', undefined)).toBe(
+      'I opened a pull request for this: link. My checks ran on this change: unit passed. No tests ran in CI: every check skipped. It needs a review and a merge.',
+    );
+  });
+
   test('names a person known only by address by the part before the @, and nobody for a blank name', () => {
     expect(openedText('link', ran, 'none', 'ada@example.com')).toStartWith(
       'I opened a pull request for this on behalf of ada: link.',

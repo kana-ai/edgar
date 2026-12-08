@@ -8,11 +8,14 @@ import type { PartPull } from '../shared/ports';
 import type { EvidenceEntry } from '../shared/state';
 import { advisoryText, failsOnBaseText, type VerifyOutcome } from '../verdicts/verify';
 
-/** The forge's CI as the body reports it: no CI, still running, the ready decision with the checks the head before reported that had not reported on this one when CI decided, or why CI stopped with the checks it names. */
+/** The forge's CI as the body reports it: no CI, still running, the ready decision with the checks it read on the head and the checks the head before reported that had not reported on this one when CI decided, or why CI stopped with the checks it names. */
 export type CiState =
   | { readonly kind: 'none' }
   | { readonly kind: 'running' }
-  | (ReadyAction & { readonly unreported?: readonly string[] })
+  | (ReadyAction & {
+      readonly unreported?: readonly string[];
+      readonly checks?: readonly { readonly name: string; readonly verdict: string }[];
+    })
   | {
       readonly kind: 'stopped';
       readonly reason: 'real_failures' | 'unverified' | 'timed_out';
@@ -67,6 +70,9 @@ const noCi = "This repository has no CI. Readiness rests on Edgar's own checks l
 
 const noCiNoChecks =
   'This repository has no CI, and Edgar ran no checks, so nothing ran this change.';
+
+const unran =
+  "No tests ran in CI: every check on the head commit skipped. Readiness rests on Edgar's own checks listed above.";
 
 const fault = 'The fault was reproduced before the change, and is gone after it.';
 
@@ -132,9 +138,12 @@ function ciLines(ci: CiState, checked: boolean): string[] {
         "Edgar marks this pull request ready for review only after the repository's CI passes.",
       ];
     case 'ready':
-      if (ci.basis === 'edgar_verify') return [none];
+      if (ci.basis === 'edgar_verify') return [(ci.checks ?? []).length > 0 ? unran : none];
       return [
         "The repository's CI passed on the head commit.",
+        ...skippedOf(ci).map(
+          (name) => `- ${code(name)} did not run on the head commit: it skipped.`,
+        ),
         ...ci.flaky.map((name) => `- ${code(name)} failed, then passed on a rerun.`),
         ...ci.baseFailing.map((name) => `- ${code(name)} fails on the base commit too.`),
         ...(ci.unreported ?? []).map(
@@ -148,6 +157,17 @@ function ciLines(ci: CiState, checked: boolean): string[] {
       ci satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * Names the CI checks that skipped on the head, which ran nothing and prove nothing.
+ * @param ci The ready decision, with the checks it read.
+ * @returns The names.
+ */
+function skippedOf(ci: Extract<CiState, { readonly kind: 'ready' }>): string[] {
+  return (ci.checks ?? [])
+    .filter((check) => check.verdict === 'skipped')
+    .map((check) => check.name);
 }
 
 /**

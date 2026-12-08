@@ -55,8 +55,8 @@ type Conclusion =
 const conclusions: ReadonlyMap<string, CheckVerdict> = new Map(
   Object.entries({
     success: 'passed',
-    neutral: 'passed',
-    skipped: 'passed',
+    neutral: 'skipped',
+    skipped: 'skipped',
     failure: 'failed',
     timed_out: 'failed',
     cancelled: 'failed',
@@ -67,7 +67,7 @@ const conclusions: ReadonlyMap<string, CheckVerdict> = new Map(
 );
 
 /**
- * Maps a check run's status and conclusion to a verdict; anything GitHub adds later is unavailable, never passed.
+ * Maps a check run's status and conclusion to a verdict: neutral and skipped did not run the check's work, so they are skipped, never passed; anything GitHub adds later is unavailable, never passed.
  * @param status The run's status.
  * @param conclusion The run's conclusion, null until it completes.
  * @returns The verdict.

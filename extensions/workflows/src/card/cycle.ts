@@ -1,5 +1,6 @@
 import {
   err,
+  inBackground,
   ok,
   operationId,
   problem,
@@ -25,7 +26,7 @@ import type { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle, reviewComment, type CiState } from './body';
 import { Announcement, type FirstWords } from './announce';
-import { decideCi, type CiAction, type CiInput } from '../verdicts/ci';
+import { decideCi, ranCheck, type CiAction, type CiInput } from '../verdicts/ci';
 import { unjudged } from './revet';
 import { deployWatchOf } from './deploy';
 import { mergeWaitSeconds, partsPollSeconds } from './catalog';
@@ -124,7 +125,7 @@ function waitedOf(ports: CardPorts, state: DraftedState): number {
 }
 
 /**
- * Whether the head's repository runs CI: as the project says, except that a head no check reported on within three minutes of the push has none.
+ * Whether the head's repository runs CI: as the project says, except that a head no check reported on within three minutes of the push has none, and so does a head whose every check skipped once the minutes `ci_wait_minutes` allows have passed, so no test ran in CI and readiness rests on Edgar's own checks.
  * @param ports The ports, for the time.
  * @param state The drafted state.
  * @param head The head's finished checks.
@@ -135,7 +136,9 @@ function ciOf(
   state: DraftedState,
   head: readonly CheckRun[],
 ): 'expected' | 'none' {
-  if (head.length === 0 && waitedOf(ports, state) >= noCiMinutes * 60_000) return 'none';
+  if (head.some(ranCheck)) return state.project.ci;
+  const minutes = head.length === 0 ? noCiMinutes : ports.limits.ciWaitMinutes;
+  if (waitedOf(ports, state) >= minutes * 60_000) return 'none';
   return state.project.ci;
 }
 
@@ -199,7 +202,9 @@ async function based(
   signal: AbortSignal,
 ): Promise<Result<DraftedState['ci'] | 'pending', CallFailure>> {
   const failing = new Set(
-    head.filter((check) => check.verdict !== 'passed').map((check) => check.name),
+    head
+      .filter((check) => check.verdict !== 'passed' && ranCheck(check))
+      .map((check) => check.name),
   );
   if (failing.size === 0 || state.ci.base !== null) return ok(state.ci);
   const base = await finished(forge, state, state.slot.base, signal);
@@ -342,18 +347,48 @@ function inputOf(
 const settleMinutes = 10;
 
 /**
- * Names the checks the head before reported that this head has not reported yet.
- * @param state The drafted state.
+ * Names the expected checks this head has not reported yet.
+ * @param expected The checks the head waits for.
  * @param head This head's finished checks.
  * @returns The names, none once every one reported.
  */
-function unreportedOf(state: DraftedState, head: readonly CheckRun[]): string[] {
+function unreportedOf(expected: readonly string[], head: readonly CheckRun[]): string[] {
   const names = new Set(head.map((check) => keptName(check.name)));
-  return state.ci.expected.filter((name) => !names.has(name));
+  return expected.filter((name) => !names.has(name));
+}
+
+/** How far back the pull requests merged into the base are read for the checks a first head waits for. */
+const learnDays = 30;
+
+/**
+ * The checks a head waits for a while before CI decides ready: those the head before reported, or, for a head with none, those that ran on the head of the newest pull request merged lately into the same base, since a check another app starts can register a while after the push. A forge that cannot list merged pull requests, or a read that fails, waits for none.
+ * @param ports The ports, for the time.
+ * @param forge The forge.
+ * @param state The drafted state.
+ * @param signal Stops the reads.
+ * @returns The names.
+ */
+async function expectedOf(
+  ports: CardPorts,
+  forge: Forge,
+  state: DraftedState,
+  signal: AbortSignal,
+): Promise<readonly string[]> {
+  if (state.ci.expected.length > 0 || forge.closedPulls === undefined) return state.ci.expected;
+  const { repository, defaultBranch } = state.project;
+  const since = new Date(ports.now().getTime() - learnDays * 24 * 60 * 60_000);
+  const request = { repository, base: defaultBranch, since, fresh: false, pages: 1 };
+  const closed = await forge.closedPulls(request, inBackground(signal));
+  const merged = closed.ok ? closed.value.find((pull) => pull.state === 'merged') : undefined;
+  if (merged === undefined) return [];
+  const pull = await forge.pull(repository, merged.number, signal);
+  if (!pull.ok) return [];
+  const checks = await forge.checks(repository, pull.value.headSha, signal);
+  return checks.ok ? keptNames(checks.value.filter(ranCheck).map((check) => check.name)) : [];
 }
 
 /**
- * Whether the head still waits for a check the head before reported, since a check another app starts can register a while after the push: at most `settleMinutes`, and never past `ci_wait_minutes`. A check that ran on the head before only for some paths or events may never come, so the wait stays bounded.
+ * Whether the head still waits for a check it expects, as `expectedOf` says, since a check another app starts can register a while after the push: at most `settleMinutes`, and never past `ci_wait_minutes`. A check that ran on the head before only for some paths or events may never come, so the wait stays bounded.
  * @param ports The ports, for the time and the limit.
  * @param state The drafted state.
  * @param missing The checks not reported yet.
@@ -365,7 +400,7 @@ function settling(ports: CardPorts, state: DraftedState, missing: readonly strin
 }
 
 /**
- * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, and, before it decides ready, for the checks the head before reported to start on this one, at most `settleMinutes`, while a real failure goes to the fixer at once; re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer, with the names this head reported; a cycle after the decision passes the state on.
+ * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, and for a check that ran rather than skipped within `ci_wait_minutes`, and, before it decides ready, for the checks it expects, as `expectedOf` says, to start on this one, at most `settleMinutes`, while a real failure goes to the fixer at once; re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer, with the names this head reported; a cycle after the decision passes the state on.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state.
@@ -393,7 +428,11 @@ export async function cycled(
   if (ci.value === 'pending') return pending(ports, state);
   const reported = { ...ci.value, reported: keptNames(head.value.map((check) => check.name)) };
   const action = decideCi(inputOf(ports, state, head.value, ci.value)).action;
-  const missing = unreportedOf(state, head.value);
+  const expected =
+    action.kind === 'ready' && action.basis === 'forge'
+      ? await expectedOf(ports, forge.value, state, signal)
+      : state.ci.expected;
+  const missing = unreportedOf(expected, head.value);
   if (action.kind === 'ready' && settling(ports, state, missing)) return pending(ports, state);
   const decided = { forge: forge.value, head: head.value, missing };
   return acted(ports, { ...state, ci: reported }, action, decided, { key, signal });
@@ -1019,12 +1058,13 @@ function firstWords(
 }
 
 /**
- * What CI said of the head, as the announcement words it: passed when every check passed with none excused or missing, none for a repository with no CI, and otherwise shown on the pull request.
+ * What CI said of the head, as the announcement words it: passed when every check passed with none excused, skipped or missing, unran when every CI check skipped, none for a repository with no CI, and otherwise shown on the pull request.
  * @param state The drafted state.
- * @returns Passed, shown or none.
+ * @returns Passed, shown, unran or none.
  */
-function ciWord(state: DraftedState): 'passed' | 'shown' | 'none' {
+function ciWord(state: DraftedState): 'passed' | 'shown' | 'none' | 'unran' {
   const { ready, stopped } = state.ci;
+  if (ready?.basis === 'edgar_verify' && (ready.checks ?? []).length > 0) return 'unran';
   const noCi =
     state.project.ci === 'none' ||
     ready?.basis === 'edgar_verify' ||
@@ -1035,6 +1075,7 @@ function ciWord(state: DraftedState): 'passed' | 'shown' | 'none' {
     stopped === null &&
     ready.flaky.length === 0 &&
     ready.baseFailing.length === 0 &&
+    (ready.checks ?? []).every(ranCheck) &&
     (ready.unreported ?? []).length === 0;
   return clean ? 'passed' : 'shown';
 }
