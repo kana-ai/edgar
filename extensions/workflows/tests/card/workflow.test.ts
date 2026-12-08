@@ -5881,6 +5881,30 @@ describe('no question after implementation', () => {
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(4);
   });
 
+  test('a plan sent back covers only the findings sent to the fixer, never a minor one left for later', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', severity: 'major', summary: 'Double submit on Enter.' },
+        { id: 'f2', path: 'src/other.ts', severity: 'minor', summary: 'Logs the click twice.' },
+      ],
+    });
+    state.replies.bounce = JSON.stringify({ upheld: ['f1', 'f2'], dropped: [], ...rated });
+    state.effects.fix = [
+      fixTo('tree-1', state.replies.bounce),
+      fixTo('tree-1', state.replies.bounce),
+    ];
+    await drive(flow(state), state, team);
+    const replans = state.prompts.filter((prompt) =>
+      prompt.includes('The review upheld these findings'),
+    );
+    expect(replans.length).toBeGreaterThan(0);
+    expect(
+      replans.every((prompt) => prompt.includes('src/button.ts: Double submit on Enter.')),
+    ).toBe(true);
+    expect(replans.some((prompt) => prompt.includes('Logs the click twice'))).toBe(false);
+  });
+
   test.each(['major'])(
     'a review loop that never gets clean with only a %s finding left plans again twice, then opens a held draft naming the finding as open, since only a blocker blocks shipping',
     async (severity) => {

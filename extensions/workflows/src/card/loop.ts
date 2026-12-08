@@ -22,6 +22,7 @@ import {
   personFindings,
   reviewLimits,
   reviewsFixOnly,
+  settled,
 } from '../verdicts/review';
 import {
   Reviewed,
@@ -224,14 +225,15 @@ function widened(state: z.infer<typeof Reviewed>): z.infer<typeof Reviewed> {
 }
 
 /**
- * Says what the review loop learned for the planner that plans again: why it stopped, every finding the last round upheld, which the new plan must cover, the checks only a person can run, which it must not build work around, and the files the work in the checkout already changes.
+ * Says what the review loop learned for the planner that plans again: why it stopped, every finding the last round sent to the fixer, which the new plan must cover, never one left for later, the checks only a person can run, which it must not build work around, and the files the work in the checkout already changes.
  * @param state The reviewed state.
  * @param reason Why the loop stopped.
  * @returns What the planner reads as the reason the last plan went wrong.
  */
 function learnedFrom(state: z.infer<typeof Reviewed>, reason: string): string {
   const last = state.rounds.at(-1);
-  const upheld = (last?.upheld ?? []).map((finding) => `- ${finding.path}: ${finding.summary}`);
+  const sent = settled(state.rounds, state.rounds.length - 1).fix;
+  const upheld = sent.map((finding) => `- ${finding.path}: ${finding.summary}`);
   const findings =
     upheld.length === 0
       ? []
@@ -324,7 +326,7 @@ export function afterRound(
   return {
     kind: 'stuck',
     state: wider,
-    reason: parkReason(stop, state.rounds.at(-1)?.upheld ?? []),
+    reason: parkReason(stop, settled(state.rounds, state.rounds.length - 1).fix),
   };
 }
 
