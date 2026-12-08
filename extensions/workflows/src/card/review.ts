@@ -256,7 +256,7 @@ function dropKind(
 }
 
 /**
- * Lists what a verdict leaves out: a reviewer finding neither upheld nor dropped, an upheld finding without evidence when evidence is required, and a drop without a kind the engine takes when kinds are required.
+ * Lists what a verdict leaves out: a reviewer finding neither upheld nor dropped, an upheld finding without evidence when evidence is required, and a drop without a kind the engine takes when kinds are required, with, beside a duplicate among them, the id each of the bouncer's own findings renamed apart from a reviewer's is kept with.
  * @param state The state with the reviewer's findings.
  * @param value The bouncer's verdicts.
  * @param demands What the verdicts must carry.
@@ -269,6 +269,9 @@ function gapsOf(
 ): { readonly path: 'upheld' | 'dropped'; readonly message: string }[] {
   const named = new Set([...value.upheld.map(upheldId), ...value.dropped.map((entry) => entry.id)]);
   const scope = scopeOf(state, value, demands.evidence);
+  const unkinded = demands.kinds
+    ? value.dropped.filter((entry) => dropKind(entry, scope) === undefined)
+    : [];
   return [
     ...state.findings
       .map((finding) => finding.id)
@@ -282,15 +285,31 @@ function gapsOf(
             message: `${upheldId(entry)} is upheld without evidence`,
           }))
       : []),
-    ...(demands.kinds
-      ? value.dropped
-          .filter((entry) => dropKind(entry, scope) === undefined)
-          .map((entry) => ({
-            path: 'dropped' as const,
-            message: `${entry.id} is dropped without a kind: ${kindRule}`,
-          }))
-      : []),
+    ...unkinded.map((entry) => ({
+      path: 'dropped' as const,
+      message: `${entry.id} is dropped without a kind: ${kindRule}`,
+    })),
+    ...(unkinded.some((entry) => entry.kind === 'duplicate') ? renamedGaps(state, value) : []),
   ];
+}
+
+/**
+ * Tells the bouncer the id each of its own findings is kept with when it reuses a reviewer finding's id, as `ownFindings` renames it, since a duplicate must name it that way and the bouncer never sees the new id.
+ * @param state The state with the reviewer's findings.
+ * @param value The bouncer's verdicts.
+ * @returns One gap for each finding renamed.
+ */
+function renamedGaps(
+  state: z.infer<typeof Findings>,
+  value: z.infer<typeof Verdicts>,
+): { readonly path: 'dropped'; readonly message: string }[] {
+  const taken = new Set(state.findings.map((finding) => finding.id));
+  return value.own
+    .filter((finding) => taken.has(finding.id))
+    .map(({ id }) => ({
+      path: 'dropped' as const,
+      message: `your own finding ${id} is kept as bouncer-${id}, so a duplicate of it names bouncer-${id}`,
+    }));
 }
 
 /** What a drop's kind must be, as a verdict that lacks one is told. */

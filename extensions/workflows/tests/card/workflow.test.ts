@@ -2744,6 +2744,9 @@ describe('the bouncer', () => {
     const asked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain('f2 is dropped without a kind');
+    expect(asked[0]).toContain(
+      'your own finding f1 is kept as bouncer-f1, so a duplicate of it names bouncer-f1',
+    );
     const kept = Reviewed.parse(state.stored.get('fix'));
     expect(kept.rounds[0]?.upheld.map(({ id }) => id)).toEqual(['f2', 'bouncer-f1']);
     expect(kept.rounds[0]?.dropped.map(({ finding, kind }) => [finding.id, kind])).toEqual([
