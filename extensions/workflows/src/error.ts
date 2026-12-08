@@ -58,6 +58,12 @@ export const errors = {
       '"#{title}" may make the same change but has not been updated in #{days} days, so the run did not wait for it.',
     fix: 'Nothing to do; the run went on. Close that pull request if it is abandoned.',
   },
+  error_wait_released: {
+    kind: 'conflict',
+    description:
+      '"#{title}" no longer holds this run: it ended, parked, or no longer changes the same files, so the run went on.',
+    fix: 'Nothing to do; the run went on. Read that run if it parked, and retry or cancel it.',
+  },
   error_flow_read_only: {
     kind: 'denied',
     description: "The card's author is outside the team, so the run answered without pushing.",
