@@ -38,7 +38,8 @@ const locationCharacters = 200;
 const siteRefusals = /ALERT|^ERR_SSL_UNSUPPORTED_PROTOCOL$|^ECONNRESET$/;
 
 /** The handshake errors that mean the certificate did not verify, after the protocol was agreed. */
-const certificateFailures = /^CERT_|^DEPTH_ZERO_SELF_SIGNED_CERT$|^SELF_SIGNED_CERT_IN_CHAIN$|^UNABLE_TO_|^ERR_TLS_CERT_ALTNAME_INVALID$/;
+const certificateFailures =
+  /^CERT_|^DEPTH_ZERO_SELF_SIGNED_CERT$|^SELF_SIGNED_CERT_IN_CHAIN$|^UNABLE_TO_|^ERR_TLS_CERT_ALTNAME_INVALID$/;
 
 /**
  * Reads the code of an error a socket or the resolver raised.

@@ -112,7 +112,9 @@ describe('httpsFailure', () => {
     ['UNABLE_TO_VERIFY_LEAF_SIGNATURE'],
     ['ERR_TLS_CERT_ALTNAME_INVALID'],
   ])('names %p as a certificate that does not verify', (code) => {
-    expect(httpsFailure(code)).toBe(`https on port 443: the certificate chain does not verify (${code}).`);
+    expect(httpsFailure(code)).toBe(
+      `https on port 443: the certificate chain does not verify (${code}).`,
+    );
   });
 
   test.each([['ECONNREFUSED'], ['ETIMEDOUT'], ['timed out']])(
