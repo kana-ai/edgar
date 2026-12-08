@@ -45,6 +45,7 @@ import {
   registryTunnel,
   sealingKey,
   startTunnel,
+  type DeclaredCheck,
 } from '@edgar/runtime';
 import { chmodSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -245,7 +246,7 @@ export function repositoryOf(
     return ok({
       repository,
       project: project.file.project.name,
-      checks: project.file.checks.map(({ run, cwd }) => ({ run, cwd })),
+      checks: declaredOf(project),
       stages: project.file.stages,
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(base === undefined ? {} : { base }),
@@ -362,6 +363,15 @@ async function memberKeysOf(
     key: key.value,
     seen: new Set(values.value),
   });
+}
+
+/**
+ * Lists the shell lines a project declares, which its sessions may run as they are, without the policy or the judge: its checks, then its setup steps.
+ * @param project The project.
+ * @returns Each line with the folder it runs from.
+ */
+export function declaredOf(project: Project): readonly DeclaredCheck[] {
+  return [...project.file.checks, ...project.file.setup].map(({ run, cwd }) => ({ run, cwd }));
 }
 
 /**

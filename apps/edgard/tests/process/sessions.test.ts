@@ -1,4 +1,4 @@
-import { loadWorkspace } from '@edgar/configuration';
+import { loadWorkspace, ProjectFile } from '@edgar/configuration';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -7,6 +7,7 @@ import { ok, Secret, type GitAccess, type LogSource } from '@edgar/core';
 import { z } from 'zod';
 import {
   catalogsOf,
+  declaredOf,
   gitOptions,
   projectLogs,
   projectStageProblems,
@@ -182,5 +183,20 @@ describe('catalogsOf', () => {
 
   test('lets a workspace start whose modes name tools the mounts offer', async () => {
     expect(await catalogsWith('"fs.read", "vendor__look"')).toMatchObject({ ok: true });
+  });
+});
+
+describe('declaredOf', () => {
+  test('a setup line runs without the judge, like a check line', () => {
+    const file = ProjectFile.parse({
+      project: { name: 'api' },
+      repositories: [{ url: 'https://github.com/octo/api.git' }],
+      checks: [{ name: 'unit-tests', run: 'yarn test', cwd: 'web' }],
+      setup: [{ name: 'install', run: 'yarn install --immutable', writes: 'checkout' }],
+    });
+    expect(declaredOf({ folder: '/w/projects/api', file })).toEqual([
+      { run: 'yarn test', cwd: 'web' },
+      { run: 'yarn install --immutable', cwd: undefined },
+    ]);
   });
 });
