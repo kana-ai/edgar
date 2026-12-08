@@ -84,7 +84,10 @@ interface SessionReviewer {
 }
 
 /** Builds the reviewer of one session from its request. */
-export type ReviewerFactory = (request: AgentRequest) => SessionReviewer;
+export type ReviewerFactory = (
+  request: AgentRequest,
+  commands: readonly DeclaredCheck[],
+) => SessionReviewer;
 
 /** The port's own state: each runtime built once, and the sessions still open. */
 export interface PortState {
