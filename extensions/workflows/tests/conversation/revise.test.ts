@@ -1164,7 +1164,7 @@ describe('a point asking for what Edgar does itself is left to Edgar, never refu
     'When I decide again on the pull request, once its checks pass, I will:\n- Mark it ready for review, unless a check fails or my review still upholds a finding.';
 
   /**
-   * Builds a revisable world whose opened run's verifier held its draft for missing proof.
+   * Builds a revisable world whose opened run's verifier held the change for missing proof.
    * @returns The world.
    */
   async function heldRevisable(): Promise<World> {
@@ -1173,14 +1173,13 @@ describe('a point asking for what Edgar does itself is left to Edgar, never refu
     const opened = cardToPr(ports(first));
     if (!opened.ok) throw new Error(opened.error.code);
     await drive(opened.value, first, card);
-    expect(first.log).not.toContain('forge:ready');
     const state = await revisable();
     state.parent = first.stored.get('opened');
     return state;
   }
 
   /**
-   * Drives the run that opened the pull request to the push a revision handed over, whose verifier keeps its hold for missing proof, so only the person's ask can lift it.
+   * Drives the run that opened the pull request to the push a revision handed over, whose verifier keeps its hold for missing proof, which leaves the pull request ready.
    * @param pushed What the revision handed over.
    * @returns The run's world.
    */
@@ -1208,7 +1207,7 @@ describe('a point asking for what Edgar does itself is left to Edgar, never refu
     );
   });
 
-  test('a mark-ready point with an edit is never refused, and lifts a hold for missing proof once the gates pass', async () => {
+  test('a mark-ready point with an edit is never refused, and the pull request held for missing proof is marked ready once', async () => {
     const state = await heldRevisable();
     state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), left: [readyPoint] });
     expect((await drive(flow(state), state, comment)).failure).toBeUndefined();

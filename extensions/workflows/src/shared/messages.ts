@@ -778,7 +778,7 @@ function listed(names: readonly string[]): string {
 }
 
 /**
- * Says why the verifier's hold leaves a pull request a draft, and what a person reviewing it should check, to follow "as a draft".
+ * Says why the verifier held a change, and what a person reviewing it should check, to follow "as a draft", or what a reviewer must check when the hold asks only for proof.
  * @param riskReason The verifier's reason for the risk.
  * @param question What the verifier said a person must judge, when it said.
  * @returns The words, from "because" on.
