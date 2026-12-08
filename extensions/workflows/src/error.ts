@@ -64,6 +64,12 @@ export const errors = {
       '"#{title}" no longer holds this run: it ended, parked, or no longer changes the same files, so the run went on.',
     fix: 'Nothing to do; the run went on. Read that run if it parked, and retry or cancel it.',
   },
+  error_wait_end_unread: {
+    kind: 'unavailable',
+    description:
+      'The end a wait kept could not be read (#{reason}), so the run went back to the merge wait without it.',
+    fix: 'Nothing to do; the run went on, and the merge wait ends by the other end it kept, or by its own length.',
+  },
   error_flow_read_only: {
     kind: 'denied',
     description: "The card's author is outside the team, so the run answered without pushing.",

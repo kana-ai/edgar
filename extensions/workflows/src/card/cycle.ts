@@ -926,6 +926,30 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
   };
 }
 
+/** The code the stored port gives for a step this run never stored, as a wait it never entered. */
+const neverStored = 'error_step_input_missing';
+
+/**
+ * The end a wait kept in its stored watch; none for a wait the run never entered, and none, logged, for a watch that cannot be read.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param step The wait.
+ * @returns The end, or undefined.
+ */
+async function keptUntil(
+  ports: Pick<CardPorts, 'stored' | 'unkept'>,
+  context: StepContext,
+  step: string,
+): Promise<string | undefined> {
+  const raw = await ports.stored(context, step);
+  if (!raw.ok && 'code' in raw.error && raw.error.code === neverStored) return undefined;
+  const watch = raw.ok ? PullWatch.safeParse(raw.value) : undefined;
+  if (watch?.success === true) return watch.data.until;
+  const reason = raw.ok ? 'it has another shape' : raw.error.kind;
+  ports.unkept(context, problem(errors, 'error_wait_end_unread', { reason }));
+  return undefined;
+}
+
 /**
  * The merge wait's watch for a run that goes back to it with no new decision while its pull request stays open, keeping the end of the merge wait or held draft's question it rested in last, so going back never restarts it: the later of the two, since a new decision only moves the end later, and never sooner than `endFrom` allows; with no end before either kept one, or when neither reads, so the wait gets its own length.
  * @param ports The ports.
@@ -934,17 +958,11 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
  * @returns The watch.
  */
 async function restingWatch(
-  ports: Pick<CardPorts, 'stored' | 'now'>,
+  ports: Pick<CardPorts, 'stored' | 'unkept' | 'now'>,
   context: StepContext,
   state: DraftedState,
 ): Promise<z.infer<typeof PullWatch>> {
-  const ends = await Promise.all(
-    ['merge', 'held'].map(async (step) => {
-      const raw = await ports.stored(context, step);
-      const watch = raw.ok ? PullWatch.safeParse(raw.value) : undefined;
-      return watch?.success === true ? watch.data.until : undefined;
-    }),
-  );
+  const ends = await Promise.all(['merge', 'held'].map((step) => keptUntil(ports, context, step)));
   const kept = ends.filter((end) => end !== undefined);
   const until = kept.sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
   return { ...watchOf(state), ...(until === undefined ? {} : { until: endFrom(ports, until) }) };

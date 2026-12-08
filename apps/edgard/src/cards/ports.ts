@@ -286,18 +286,19 @@ function loggedOf(
 }
 
 /**
- * Builds the ports a run compares its change with other changes through: the other open runs' claims, the pull requests its own card's runs opened, and the log of a change it could not compare and of a run it waited on that stopped holding it, with the log of a note it could not post on its pull request.
+ * Builds the ports a run compares its change with other changes through: the other open runs' claims, the pull requests its own card's runs opened, and the log of a change it could not compare and of a run it waited on that stopped holding it, with the log of a wait end it could not read and of a note it could not post on its pull request.
  * @param context What the worker holds.
  * @returns The ports.
  */
 function comparingOf(
   context: CardContext,
-): Pick<CardPorts, 'claims' | 'family' | 'unchecked' | 'unheld' | 'unposted'> {
+): Pick<CardPorts, 'claims' | 'family' | 'unchecked' | 'unheld' | 'unkept' | 'unposted'> {
   return {
     claims: claimsOf(context.logger),
     family: familyOf(context.database),
     unchecked: loggedOf(context.logger, 'warn', 'change not compared'),
     unheld: loggedOf(context.logger, 'info', 'a run this one waited on stopped holding it'),
+    unkept: loggedOf(context.logger, 'warn', 'kept wait end not read'),
     unposted: loggedOf(context.logger, 'warn', 'pull request note not posted'),
   };
 }

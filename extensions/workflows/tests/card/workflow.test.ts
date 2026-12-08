@@ -2457,6 +2457,16 @@ describe('a check only a person can run', () => {
     expect(PullWatch.parse(state.stored.get('merge')).until).toBe(end);
   });
 
+  test('a kept watch that does not read is logged, and the end the other wait kept still holds', async () => {
+    const state = await heldDraft();
+    const held = PullWatch.parse(state.stored.get('held'));
+    state.stored.set('merge', { until: 'never' });
+    state.answers.push({ answer: 'close_pull' });
+    await drive(unclosing(state), state, held, 'held');
+    expect(state.log).toContain('unkept:error_wait_end_unread');
+    expect(PullWatch.parse(state.stored.get('merge')).until).toBe(held.until);
+  });
+
   test('a push word the held draft does not take sends it back to the merge wait with its one reminder still due', async () => {
     const state = await heldDraft();
     const held = z.object({ remindAt: z.string() }).parse(state.stored.get('held'));

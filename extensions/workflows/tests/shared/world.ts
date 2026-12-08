@@ -892,6 +892,9 @@ export function ports(state: World): CardPorts {
     unjudged: (_context, failure) => {
       state.log.push(`unjudged:${failure.code}`);
     },
+    unkept: (_context, failure) => {
+      state.log.push(`unkept:${failure.code}`);
+    },
     unposted: (_context, failure) => {
       state.log.push(`unposted:${failure.code}`);
     },

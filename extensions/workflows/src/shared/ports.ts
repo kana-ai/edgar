@@ -143,7 +143,7 @@ export type WriterClaim = 'free' | 'claimed' | 'opener' | 'revision' | 'review';
 
 /** Every outside effect of card.to-pr; edgard provides them, tests fake them. Push credentials stay behind `forges`, which only remote steps on the host call. */
 export interface CardPorts {
-  /** Reads the input an earlier step of this run was stored with, which is how state crosses agent and wait steps. */
+  /** Reads the input an earlier step of this run was stored with, which is how state crosses agent and wait steps; a step never stored reads as `error_step_input_missing`. */
   readonly stored: (context: StepContext, step: string) => Promise<Result<unknown, CallFailure>>;
   /** The run's project as the workspace configures it now. */
   readonly project: (context: StepContext) => Promise<Result<ProjectFacts, CallFailure>>;
@@ -191,6 +191,8 @@ export interface CardPorts {
   readonly unchecked: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
   /** Hears that a run or pull request this run waited on stopped holding it, so the run went on; it never stops the run. */
   readonly unheld: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
+  /** Hears that the end a wait kept could not be read, so the wait the run goes back to gets the other end, or its own length; it never stops the run. */
+  readonly unkept: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
   /** Hears a registry answer that said nothing of a package's releases, such as a CDN's refusal or a body that does not read, so the dependency check left the package unjudged; it never stops the run. */
   readonly unjudged: (context: StepContext, failure: ProviderError) => void;
   /** Hears why a note on the run's pull request that decides nothing, such as the comment that says what the review did, could not be posted; it never stops the run. */
