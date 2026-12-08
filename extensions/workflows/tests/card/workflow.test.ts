@@ -2751,6 +2751,27 @@ describe('the bouncer', () => {
     expect(comments(state)[0]?.[1] ?? '').not.toContain('outside this change');
   });
 
+  test('a finding whose path is written another way than a path the change touches is never dropped as unrelated', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [{ id: 'f1', path: './src//button.ts', summary: 'Double submit on Enter.' }],
+    });
+    const elsewhere = { id: 'f1', kind: 'unrelated', reason: 'An older bug in this file.' };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [elsewhere], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const asked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('f1 is dropped without a kind');
+    expect(comments(state)[0]?.[1] ?? '').not.toContain('outside this change');
+  });
+
   test('problems the bouncer found itself are upheld beside the reviewer findings and reach the fixer', async () => {
     const state = world();
     state.replies.bounce = JSON.stringify({

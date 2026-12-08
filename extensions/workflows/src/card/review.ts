@@ -211,13 +211,27 @@ function scopeOf(
       ...upheld.map(upheldId),
       ...ownFindings(state, verdicts).map((finding) => finding.id),
     ]),
-    paths: new Map(state.findings.map((finding) => [finding.id, finding.path])),
-    touched: new Set([
-      ...state.plan.paths,
-      ...(state.diffStat?.paths ?? []),
-      ...(state.rounds.at(-1)?.changedPaths ?? []),
-    ]),
+    paths: new Map(state.findings.map((finding) => [finding.id, segments(finding.path)])),
+    touched: new Set(
+      [
+        ...state.plan.paths,
+        ...(state.diffStat?.paths ?? []),
+        ...(state.rounds.at(-1)?.changedPaths ?? []),
+      ].map(segments),
+    ),
   };
+}
+
+/**
+ * Writes a path relative to the repository root one way, by its segments as `repositoryPath` reads them, with no empty or `.` segment, so `./src//x.ts` and `src/x.ts` are the same file.
+ * @param path The path.
+ * @returns The path written one way.
+ */
+function segments(path: string): string {
+  return path
+    .split('/')
+    .filter((part) => part !== '' && part !== '.')
+    .join('/');
 }
 
 /**
