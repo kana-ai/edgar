@@ -29,7 +29,7 @@ import { Announcement, type FirstWords } from './announce';
 import { decideCi, ranCheck, type CiAction, type CiInput } from '../verdicts/ci';
 import { unjudged } from './revet';
 import { deployWatchOf } from './deploy';
-import { mergeWaitSeconds, partsPollSeconds } from './catalog';
+import { mergeWaitSeconds, partsPollSeconds, watchPassSeconds } from './catalog';
 import {
   changeMergedText,
   changeOpenedText,
@@ -699,7 +699,7 @@ function askedOn(state: DraftedState): DraftedState['asks'] {
 }
 
 /**
- * Writes CI's outcome into the body, then marks the pull request as Edgar decides, as `heldForChange` holds it for a change across repositories, whose pull requests all turn ready together, as `releasedMembers` says: ready once CI decided so, also for a hold that asks only for proof, as `decisionOf` says; a draft for a change held for more than proof, also after the verifier judged it again with CI's result, or one CI stopped, as a later push can find it ready. A pull request merged or closed meanwhile goes straight back to the merge wait, which hears it. A branch head that moved past the head CI and the verifier decided on, as a push nobody handed over yet makes, is held as unjudged, so the pull request stays a draft until the merge wait decides on that head. A draft or ready a person set holds only on the head Edgar last decided on; on every new head Edgar decides afresh, and keeps the choice it overrode for the card. A forge that cannot turn one back into a draft leaves it as it is; a cycle that never decided ends the run.
+ * Writes CI's outcome into the body, then marks the pull request as Edgar decides, as `heldForChange` holds it for a change across repositories, whose pull requests all turn ready together, as `releasedMembers` says: ready once CI decided so, also for a hold that asks only for proof, as `decisionOf` says; a draft for a change held for more than proof, also after the verifier judged it again with CI's result, or one CI stopped, as a later push can find it ready. A pull request merged or closed meanwhile goes straight back to the merge wait with no kept end, since its watcher hears it at once. A branch head that moved past the head CI and the verifier decided on, as a push nobody handed over yet makes, is held as unjudged, so the pull request stays a draft until the merge wait decides on that head. A draft or ready a person set holds only on the head Edgar last decided on; on every new head Edgar decides afresh, and keeps the choice it overrode for the card. A forge that cannot turn one back into a draft leaves it as it is; a cycle that never decided ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state after the CI cycles.
@@ -723,7 +723,7 @@ export async function readied(
   if (!forge.ok) return forge;
   const pull = await forge.value.pull(state.project.repository, state.pull.number, signal);
   if (!pull.ok) return pull;
-  if (pull.value.state !== 'open') return ok(await restingWatch(ports, context, state));
+  if (pull.value.state !== 'open') return ok(watchOf(state));
   if (askedOn(state)?.close === true)
     return closedAsked(ports, context, { forge: forge.value, state, signal });
   const { overrode: _overrode, ...fresh } = state;
@@ -749,11 +749,11 @@ export async function readied(
 }
 
 /**
- * Closes the pull request a person asked to close, in answer to its held draft's question, and goes back to the merge wait, which hears the close and ends the run as for any pull request closed without a merge; a forge that cannot close one leaves it open, and the wait goes on.
+ * Closes the pull request a person asked to close, in answer to its held draft's question, and goes back to the merge wait with no kept end, since its watcher hears the close at once and ends the run as for any pull request closed without a merge; a forge that cannot close one leaves it open, and the wait goes on with the end the question kept.
  * @param ports The ports.
  * @param context The step's context.
  * @param asked The forge, the drafted state and what stops the call.
- * @returns The merge wait's watch, with the end the question kept, or the failure of the close.
+ * @returns The merge wait's watch, or the failure of the close.
  */
 async function closedAsked(
   ports: CardPorts,
@@ -761,9 +761,9 @@ async function closedAsked(
   asked: { readonly forge: Forge; readonly state: DraftedState; readonly signal: AbortSignal },
 ): Promise<Result<z.infer<typeof PullWatch>, CallFailure>> {
   const { forge, state, signal } = asked;
-  const closed = await forge.close?.(state.project.repository, state.pull.number, signal);
-  if (closed !== undefined && !closed.ok) return closed;
-  return ok(await restingWatch(ports, context, state));
+  if (forge.close === undefined) return ok(await restingWatch(ports, context, state));
+  const closed = await forge.close(state.project.repository, state.pull.number, signal);
+  return closed.ok ? ok(watchOf(state)) : closed;
 }
 
 /**
@@ -927,14 +927,14 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
 }
 
 /**
- * The merge wait's watch for a run that goes back to it with no new decision, keeping the end of the merge wait or held draft's question it rested in last, so going back never restarts it: the later of the two, since a new decision only moves the end later; with no end before either kept one, or when neither reads, so the wait gets its own length.
+ * The merge wait's watch for a run that goes back to it with no new decision while its pull request stays open, keeping the end of the merge wait or held draft's question it rested in last, so going back never restarts it: the later of the two, since a new decision only moves the end later, and never sooner than `endFrom` allows; with no end before either kept one, or when neither reads, so the wait gets its own length.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state.
  * @returns The watch.
  */
 async function restingWatch(
-  ports: Pick<CardPorts, 'stored'>,
+  ports: Pick<CardPorts, 'stored' | 'now'>,
   context: StepContext,
   state: DraftedState,
 ): Promise<z.infer<typeof PullWatch>> {
@@ -947,7 +947,18 @@ async function restingWatch(
   );
   const kept = ends.filter((end) => end !== undefined);
   const until = kept.sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
-  return { ...watchOf(state), ...(until === undefined ? {} : { until }) };
+  return { ...watchOf(state), ...(until === undefined ? {} : { until: endFrom(ports, until) }) };
+}
+
+/**
+ * A kept end, moved to one pull watch pass from now when it is sooner, so the watcher always checks the pull request once before the wait ends; an end already passed would otherwise end the wait before anyone heard a merge.
+ * @param ports The ports, for the time.
+ * @param until The kept end.
+ * @returns The end.
+ */
+function endFrom(ports: Pick<CardPorts, 'now'>, until: string): string {
+  const floor = ports.now().getTime() + watchPassSeconds * 1000;
+  return Date.parse(until) < floor ? new Date(floor).toISOString() : until;
 }
 
 /**
@@ -969,7 +980,7 @@ export function endOf(watch: z.infer<typeof PullWatch>): Date | undefined {
 }
 
 /**
- * Keeps the end of the wait a word woke the run from on the wait it goes back to, so waking to ask, to remind or to go back never restarts the merge wait; a watch kept before it had an end gets one from now, once.
+ * Keeps the end of the wait a word woke the run from on the wait it goes back to, so waking to ask, to remind or to go back never restarts the merge wait, never sooner than `endFrom` allows; a watch kept before it had an end gets one from now, once.
  * @param ports The ports, for the time.
  * @param next Where the word takes the run.
  * @param woken The watch of the wait the word woke.
@@ -981,7 +992,7 @@ function keptEnd(
   woken: z.infer<typeof PullWatch>,
 ): Merged {
   if (next.goto !== 'merge' && next.goto !== 'held') return next;
-  const until = woken.until ?? mergeEnd(ports);
+  const until = woken.until === undefined ? mergeEnd(ports) : endFrom(ports, woken.until);
   return new Jump(next.goto, { ...next.output, until });
 }
 
@@ -1794,7 +1805,7 @@ function roundsHanded(
 const noneRan: DraftedState['verify'] = { verdict: 'no_checks', checks: [] };
 
 /**
- * Puts the run's checkout exactly at the pushed head, which holds the push handed over and any later one, so CI, the verifier and a CI repair all work on that head; a later push nobody judged holds the change for a person. A head that came with no check of Edgar's run on it gets the project's checks here. The commit the change is read against stays. A pull request merged or closed meanwhile goes back to the merge wait, which hears it; a branch that is gone ends the run.
+ * Puts the run's checkout exactly at the pushed head, which holds the push handed over and any later one, so CI, the verifier and a CI repair all work on that head; a later push nobody judged holds the change for a person. A head that came with no check of Edgar's run on it gets the project's checks here. The commit the change is read against stays. A pull request merged or closed meanwhile goes back to the merge wait with no kept end, since its watcher hears it at once; a branch that is gone ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The state after the hand-over.
@@ -1814,7 +1825,7 @@ export async function reslotted(
   const { repository } = state.project;
   const pull = await forge.value.pull(repository, state.pull.number, signal);
   if (!pull.ok) return pull;
-  if (pull.value.state !== 'open') return ok(await restingWatch(ports, context, state));
+  if (pull.value.state !== 'open') return ok(watchOf(state));
   const head = await pushedHead(forge.value, state, signal);
   if (!head.ok) return head;
   const path = await ports.place(context, repository, head.value, signal);

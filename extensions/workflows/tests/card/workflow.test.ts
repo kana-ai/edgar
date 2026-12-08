@@ -32,6 +32,7 @@ import {
   deployWaitSeconds,
   evidenceSeconds,
   mergeWaitSeconds,
+  watchPassSeconds,
 } from '../../src/card/catalog';
 import { cardAnswers } from '../../src/card/catalog';
 import { cardToPr } from '../../src/card/workflow';
@@ -2342,6 +2343,7 @@ describe('a check only a person can run', () => {
     expect(state.log).toContain('forge:close');
     expect(readies(state)).toBe(readied);
     expect(moves(state).at(-1)).toBe('waiting:requester');
+    expect(state.stored.get('merge')).not.toHaveProperty('until');
   });
 
   test('one reminder goes out after the wait in the same question thread, then nothing more', async () => {
@@ -2413,17 +2415,26 @@ describe('a check only a person can run', () => {
     expect(Date.parse(fresh ?? '')).toBeGreaterThan(first);
   });
 
-  test('close it on a forge that cannot close a pull request goes back to the merge wait with the end the question kept', async () => {
-    const state = await heldDraft();
-    const held = PullWatch.parse(state.stored.get('held'));
+  /**
+   * Builds the workflow over the world with a forge that cannot close a pull request.
+   * @param state The world.
+   * @returns The workflow.
+   */
+  function unclosing(state: World): ReturnType<typeof flow> {
     const world = ports(state);
     const github = world.forges.get('github');
     if (github === undefined) throw new Error('the world has no github forge');
-    const { close: _close, ...unclosing } = github;
-    const built = cardToPr({ ...world, forges: new Map([['github', unclosing]]) });
+    const { close: _close, ...forge } = github;
+    const built = cardToPr({ ...world, forges: new Map([['github', forge]]) });
     if (!built.ok) throw new Error(built.error.code);
+    return built.value;
+  }
+
+  test('close it on a forge that cannot close a pull request goes back to the merge wait with the end the question kept', async () => {
+    const state = await heldDraft();
+    const held = PullWatch.parse(state.stored.get('held'));
     state.answers.push({ answer: 'close_pull' });
-    const driven = await drive(built.value, state, held, 'held');
+    const driven = await drive(unclosing(state), state, held, 'held');
     expect(driven.reached.slice(0, 5)).toEqual([
       'held',
       'held-heard',
@@ -2433,6 +2444,17 @@ describe('a check only a person can run', () => {
     ]);
     expect(state.log).not.toContain('forge:close');
     expect(PullWatch.parse(state.stored.get('merge')).until).toBe(held.until);
+  });
+
+  test('a kept end that already passed is moved to one pull watch pass from now, so the watcher hears the pull request before the wait ends', async () => {
+    const state = await heldDraft();
+    const held = PullWatch.parse(state.stored.get('held'));
+    state.now = new Date(Date.parse(held.until ?? '') + 1000);
+    state.answers.push({ answer: 'close_pull' });
+    const driven = await drive(unclosing(state), state, held, 'held');
+    expect(driven.reached).toContain('merge');
+    const end = new Date(state.now.getTime() + watchPassSeconds * 1000).toISOString();
+    expect(PullWatch.parse(state.stored.get('merge')).until).toBe(end);
   });
 
   test('a push word the held draft does not take sends it back to the merge wait with its one reminder still due', async () => {
@@ -6864,6 +6886,48 @@ describe('every push to its own pull request ends with one fresh decision on tha
     const after = driven.reached.slice(driven.reached.indexOf('pushed-slot'));
     expect(after).toEqual(['pushed-slot', 'pushed-next', 'merge', 'merged', 'ended']);
     expect(state.log).not.toContain(`slot:${revisedHead}`);
+  });
+
+  test('a pull request merged after the kept end of the merge wait passed goes back to the merge wait with no kept end, so the watcher hears the merge before the wait times out', async () => {
+    const state = pushedTo(shipVetting);
+    state.effects.merge = [
+      (next) => {
+        next.pullRead = ok({
+          number: 7,
+          url: pullUrl,
+          head: `edgar/${run}`,
+          headSha: revisedHead,
+          draft: false,
+          state: 'merged',
+        });
+        next.now = new Date(next.now.getTime() + (mergeWaitSeconds + 60) * 1000);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-3)).toEqual(['merge', 'merged', 'ended']);
+    expect(state.stored.get('merge')).not.toHaveProperty('until');
+  });
+
+  test('a pull request closed before the ready step after the kept end passed goes back to the merge wait with no kept end', async () => {
+    const state = pushedTo(holdVetting);
+    state.effects.revet = [
+      (next) => {
+        next.pullRead = ok({
+          number: 7,
+          url: pullUrl,
+          head: `edgar/${run}`,
+          headSha: revisedHead,
+          draft: false,
+          state: 'closed',
+        });
+        next.now = new Date(next.now.getTime() + (mergeWaitSeconds + 60) * 1000);
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.slice(-4)).toEqual(['ready-next', 'merge', 'merged', 'ended']);
+    expect(state.stored.get('merge')).not.toHaveProperty('until');
   });
 
   test('a pull request closed before the ready step is left to the merge wait, with no ready or draft call', async () => {
