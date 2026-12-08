@@ -88,6 +88,13 @@ type RunSources = {
   };
   readonly project: { readonly checks: readonly { readonly name: string; readonly run: string }[] };
   readonly rounds: readonly RoundFacts[];
+  readonly personChecks?: readonly Finding[];
+};
+
+/** The runs recorded on the tree a verdict judges, by id, with what a lift that cites one is checked against: the command of each of Edgar's own checks that passed, by its run id, and the checks only a person can run. */
+export type RecordedRuns = ReadonlyMap<string, string> & {
+  readonly commands: ReadonlyMap<string, string>;
+  readonly checks: readonly Finding[];
 };
 
 /**
@@ -104,20 +111,24 @@ export function reviewedTree(state: {
 }
 
 /**
- * Lists the runs recorded on the tree a verdict judges, each under the id a verifier cites to lift a check only a person can run with it: `verify:<check>` for each of Edgar's own checks that passed, with its command, and `bounce:<round>:<finding>` for what the bouncer ran for each finding it upheld in the last round. A tree that changed since, as after a push no round read, has none.
- * @param state Edgar's checks, the project's commands and the review rounds.
+ * Lists the runs recorded on the tree a verdict judges, each under the id a verifier cites to lift a check only a person can run with it: `verify:<check>` for each of Edgar's own checks that passed, with its command, and `bounce:<round>:<finding>` for what the bouncer ran for each finding it upheld in the last round, which shows a defect or a check's own failed attempt, so only the passed checks' commands can lift one. A tree that changed since, as after a push no round read, has none.
+ * @param state Edgar's checks, the project's commands, the review rounds and the checks carried across a plan sent back.
  * @param sameTree Whether the tree judged is the one the last round and the checks read.
- * @returns What each run ran and showed, by its id.
+ * @returns What each run ran and showed, by its id, with the passed checks' commands and the checks only a person can run.
  */
-export function recordedRuns(state: RunSources, sameTree: boolean): ReadonlyMap<string, string> {
-  if (!sameTree) return new Map();
+export function recordedRuns(state: RunSources, sameTree: boolean): RecordedRuns {
+  const checks = personFindings(state);
+  if (!sameTree) return Object.assign(new Map<string, string>(), { commands: new Map(), checks });
   const commands = new Map(state.project.checks.map((check) => [check.name, check.run]));
-  const verified = state.verify.checks
-    .filter((check) => check.verdict === 'passed')
-    .map((check): [string, string] => [
-      `verify:${check.name}`,
-      `\`${commands.get(check.name) ?? 'command unknown'}\` passed`,
-    ]);
+  const passed = state.verify.checks.filter((check) => check.verdict === 'passed');
+  const verified = passed.map((check): [string, string] => [
+    `verify:${check.name}`,
+    `\`${commands.get(check.name) ?? 'command unknown'}\` passed`,
+  ]);
+  const ran = passed.flatMap((check): [string, string][] => {
+    const command = commands.get(check.name)?.trim() ?? '';
+    return command === '' ? [] : [[`verify:${check.name}`, command]];
+  });
   const last = state.rounds.at(-1);
   const findings = last === undefined ? [] : [...last.upheld, ...(last.personChecks ?? [])];
   const bounced = findings.flatMap((finding): [string, string][] =>
@@ -125,7 +136,7 @@ export function recordedRuns(state: RunSources, sameTree: boolean): ReadonlyMap<
       ? []
       : [[`bounce:${last.round}:${finding.id}`, finding.evidence]],
   );
-  return new Map([...verified, ...bounced]);
+  return Object.assign(new Map([...verified, ...bounced]), { commands: new Map(ran), checks });
 }
 
 /**

@@ -184,9 +184,9 @@ describe('runs a second look may cite', () => {
     expect(recordedRuns({ verify, project, rounds: [evidenced] }, false).size).toBe(0);
   });
 
-  test('a lift that cites a recorded run lets a second look ship past the check, and one that cites none is dropped', () => {
+  test('a lift that cites a recorded run the check names lets a second look ship past the check, and one that cites none is dropped', () => {
     const runs = recordedRuns({ verify, project, rounds: [evidenced] }, true);
-    const lifted = vouched({ ...ship, lifted: [{ finding: 'f1', run: 'bounce:1:f1' }] }, runs);
+    const lifted = vouched({ ...ship, lifted: [{ finding: 'f1', run: 'verify:unit' }] }, runs);
     expect(stillHeld(lifted, ownHold, { rounds: [evidenced] }).personChecks ?? []).toEqual([]);
     const unknown = vouched({ ...ship, lifted: [{ finding: 'f1', run: 'verify:e2e' }] }, runs);
     expect(unknown.lifted).toEqual([]);
@@ -194,5 +194,56 @@ describe('runs a second look may cite', () => {
       verdict: 'hold',
       personChecks: [line],
     });
+  });
+
+  /**
+   * Keeps the lifts a second look gives for check f1 when every lift cites this run.
+   * @param personCheck The check as the bouncer upheld it.
+   * @param run The run the lift cites.
+   * @param commands The project's command for the passed unit check.
+   * @returns The lifts kept.
+   */
+  function kept(personCheck: object, run: string, commands = project) {
+    const runs = recordedRuns(
+      { verify, project: commands, rounds: [roundWith([personCheck])] },
+      true,
+    );
+    return vouched({ ...ship, lifted: [{ finding: 'f1', run }] }, runs).lifted;
+  }
+
+  /** The check after the bouncer's own run of it failed for want of a database server. */
+  const attempted = {
+    ...check,
+    personNeeds: 'environment',
+    evidence: 'Tried a live run: no database server in the session.',
+  };
+
+  test('never lift the check with its own failed bounce attempt', () => {
+    expect(kept(attempted, 'bounce:1:f1')).toEqual([]);
+  });
+
+  test('never lift the check with a passed check it does not name and whose command misses its path', () => {
+    expect(kept(attempted, 'verify:unit')).toEqual([]);
+  });
+
+  test('lift the check with a passed check it names by its command', () => {
+    const named = { ...attempted, evidence: 'Needs ./run-tests against a real server.' };
+    expect(kept(named, 'verify:unit')).toEqual([{ finding: 'f1', run: 'verify:unit' }]);
+  });
+
+  test("lift the check with a passed check whose command covers the check's path", () => {
+    const covering = { checks: [{ name: 'unit', run: 'bun test src/store.ts' }] };
+    expect(kept(attempted, 'verify:unit', covering)).toEqual([
+      { finding: 'f1', run: 'verify:unit' },
+    ]);
+  });
+
+  test("never lift a check that needs a person's access with a session run", () => {
+    const access = {
+      ...attempted,
+      personNeeds: 'access',
+      evidence: 'Needs ./run-tests on production.',
+    };
+    expect(kept(access, 'verify:unit')).toEqual([]);
   });
 });

@@ -2440,10 +2440,10 @@ describe('a check only a person can run', () => {
     expect(heldComments(state)).toBe(2);
   });
 
-  /** A bouncer that ran the check against a real server itself, red then green. */
+  /** A bouncer that could not run the check, which names the command of Edgar's unit check. */
   const ran = {
     ...live,
-    evidence: 'Ran `./run-tests store` against a real server: red before the change, green after.',
+    evidence: 'Needs `bun test` against a real server, which the session has none of.',
   };
 
   /**
@@ -2461,20 +2461,20 @@ describe('a check only a person can run', () => {
     });
   }
 
-  test('a verifier that cites a run the bouncer recorded on the same tree lifts the check, and the pull request is marked ready', async () => {
+  test("a verifier that cites a check of Edgar's that passed on the same tree and that the check names lifts the check, and the pull request is marked ready", async () => {
     const state = world();
     state.replies.review = JSON.stringify({ findings: [liveRun] });
     state.replies.bounce = JSON.stringify({ upheld: [ran], dropped: [], ...rated });
-    state.replies.vet = lifting('bounce:1:f1');
+    state.replies.vet = lifting('verify:unit');
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    const vet = state.prompts.find((prompt) => prompt.includes('bounce:1:f1')) ?? '';
+    const vet = state.prompts.find((prompt) => prompt.includes('verify:unit')) ?? '';
     expect(vet).toContain('"lifted"');
     expect(state.log).toContain('forge:ready');
     expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'ship' } });
   });
 
-  test("a run whose loop stopped short of clean ships the tree its last round read, so a verifier citing the bouncer's run there lifts the check, and the draft stays held for what review left open", async () => {
+  test("a run whose loop stopped short of clean ships the tree its last round read, so a verifier citing a check of Edgar's that passed there lifts the check, and the draft stays held for what review left open", async () => {
     const state = world();
     const minor = { ...defect, severity: 'minor' };
     state.replies.review = JSON.stringify({ findings: [liveRun, minor] });
@@ -2486,10 +2486,7 @@ describe('a check only a person can run', () => {
       risk: 'low',
       riskReason: 'The bouncer ran the store tests against a real server.',
       verdict: 'ship',
-      lifted: Array.from({ length: 9 }, (_, index) => ({
-        finding: 'f1',
-        run: `bounce:${index + 1}:f1`,
-      })),
+      lifted: [{ finding: 'f1', run: 'verify:unit' }],
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();

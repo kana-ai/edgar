@@ -23,7 +23,13 @@ import {
   type Halt,
   type HoldAnswer,
 } from '../shared/state';
-import { blocking, outsideFindings, personFindings, recordedRuns } from '../verdicts/review';
+import {
+  blocking,
+  outsideFindings,
+  personFindings,
+  recordedRuns,
+  type RecordedRuns,
+} from '../verdicts/review';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
@@ -62,17 +68,35 @@ function decided(reply: z.infer<typeof VetAnswer>): z.infer<typeof VetAnswer> {
 }
 
 /**
- * Keeps only the lifts of a verdict that cite a run recorded on the tree it judged, so a check only a person can run is lifted by evidence, never by the verifier's word alone.
+ * Keeps only the lifts of a verdict that cite a check of Edgar's own that passed on the tree it judged and covers the check only a person can run that it lifts, as `covers` says, so such a check is lifted by evidence, never by the verifier's word alone, nor by the bouncer's own failed attempt at it.
  * @param vetting The verdict.
- * @param runs The runs recorded on that tree, by id.
+ * @param runs The runs recorded on that tree, with the passed checks' commands and the checks only a person can run.
  * @returns The verdict with the lifts it may keep.
  */
-export function vouched<T extends z.infer<typeof Vetting>>(
-  vetting: T,
-  runs: ReadonlyMap<string, string>,
-): T {
+export function vouched<T extends z.infer<typeof Vetting>>(vetting: T, runs: RecordedRuns): T {
   if (vetting.lifted === undefined) return vetting;
-  return { ...vetting, lifted: vetting.lifted.filter((lift) => runs.has(lift.run)) };
+  return { ...vetting, lifted: vetting.lifted.filter((lift) => covers(lift, runs)) };
+}
+
+/**
+ * Tells whether a lift's run covers the check it lifts: the run is a check of Edgar's own that passed, every check only a person can run under that id names its command in its text or evidence or has its path in that command, and none needs a person's access, which no run in the session has.
+ * @param lift The lift.
+ * @param runs The runs recorded on the tree judged.
+ * @returns Whether the lift is kept.
+ */
+function covers(
+  lift: NonNullable<z.infer<typeof Vetting>['lifted']>[number],
+  runs: RecordedRuns,
+): boolean {
+  const command = runs.commands.get(lift.run);
+  const checks = runs.checks.filter((check) => check.id === lift.finding);
+  if (command === undefined || checks.length === 0) return false;
+  return checks.every(
+    (check) =>
+      check.personNeeds !== 'access' &&
+      ([check.summary, check.why, check.evidence].some((text) => text?.includes(command)) ||
+        command.includes(check.path)),
+  );
 }
 
 /**
