@@ -246,7 +246,39 @@ export const OpenChange = z.strictObject({
 /** An open pull request of a repository of the workspace. */
 export type OpenChange = z.infer<typeof OpenChange>;
 
-/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, and the open pull requests of the workspace's repositories, each read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. `rebased` is the merged pull request a run waited for and then started again from on a fresh checkout of the new base, kept through every later jump so that happens at most once a run; `reslotted` is set once a run whose checkout did not hold its base commit went back to a fresh checkout of the base, kept the same way, so that happens at most once a run too. */
+/** The most runs and pull requests one wait names. */
+export const holdersLimit = 10;
+
+/** Why a run or pull request holds a waiting run: triage named it, its plan changes a path this plan changes, its cards fix a target this card fixes, it may make this change, or it changes some of the same lines differently; and, for a review's push, the run that opened the pull request, a revision of it, or another review of it still writes to it. */
+export const HoldReason = z.enum([
+  'named',
+  'paths',
+  'targets',
+  'change',
+  'lines',
+  'opener',
+  'revision',
+  'review',
+]);
+/** Why a run or pull request holds a waiting run. */
+export type HoldReason = z.infer<typeof HoldReason>;
+
+/** One run or pull request a wait waits for: a run by its card's title and link, or its key when it has no link, a pull request by its title and link, and why it holds the run. */
+export const Holder = z.strictObject({
+  title: z.string().max(1000),
+  link: z.string().max(2000).exactOptional(),
+  why: HoldReason,
+});
+/** One run or pull request a wait waits for. */
+export type Holder = z.infer<typeof Holder>;
+
+/** What a timed wait on other work waits for, which the run page shows on the wait: each run or pull request that holds it, and when it checks again. */
+export const Held = z.strictObject({
+  until: z.iso.datetime(),
+  by: z.array(Holder).max(holdersLimit),
+});
+
+/** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, and the open pull requests of the workspace's repositories, each read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. `rebased` is the merged pull request a run waited for and then started again from on a fresh checkout of the new base, kept through every later jump so that happens at most once a run; `reslotted` is set once a run whose checkout did not hold its base commit went back to a fresh checkout of the base, kept the same way, so that happens at most once a run too. `holding` is what the timed wait the run is in waits for, set only on the jump into a wait on other work and dropped by the step after it; `overlapWaited` is how many seconds the run has spent in its overlap waits so far, at triage, before its checkout, before review and before its claim, which share one 3-day limit, kept through a plan made again, absent before the first; and `overlapFrom` is when the overlap wait the run is in, or coming back from, began, absent once it goes on. */
 export const Seen = z.strictObject({
   input: RunInput,
   project: ProjectFacts,
@@ -260,6 +292,9 @@ export const Seen = z.strictObject({
   reask,
   rebased: LandedPull.exactOptional(),
   reslotted: z.literal(true).exactOptional(),
+  holding: Held.exactOptional(),
+  overlapWaited: z.int().min(0).exactOptional(),
+  overlapFrom: z.iso.datetime().exactOptional(),
 });
 
 /** A run's checkout: its folder, the commit it was made at, when that commit was read as the head of the default branch, absent for a pinned base and a checkout stored before it was kept, and the local commit the last review round saved the change in, which the push lays on the branch with the commits before it, with how many review fix passes it saved, so a pass number is never used twice, across a plan made again or a retry too; a checkout no round saved yet, or one stored before rounds were saved, has neither. */
@@ -350,7 +385,7 @@ export const Finding = z.strictObject({
   personNeeds: z.enum(['access', 'environment']).exactOptional(),
 });
 
-/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any; `outsideDefects` are the real defects outside the change the bouncer found before the plan went back, so the card and the pull request still name them, absent before any; `planWaits` how many times the run waited for a time its planner named, and `planWaitFrom` when its first such wait was decided, which the waits' days count from, both absent before the first; `namedRun` is the earlier run triage named in its own "run" when it decided "wait" and the card was worked instead, which the run waits for before its checkout until it opens its pull request, absent otherwise; `overlapWaited` is how many seconds the run has spent in its overlap waits so far, before its checkout, before review and before its claim, which share one 3-day limit, kept through a plan made again, absent before the first. */
+/** After triage decided to work; `replan` is set once the plan went back to the planner, at most `maxReplans` times a run; `analysis` is the analyst's, when the project turns analysis on; `facts` are the facts triage cited, absent on a state stored before they were kept and on a run that skipped triage; `decisions` are what was decided when the planner asked, oldest first, absent before the first; `typedValueRefused` is set once a question was sent back for offering an option that needs a person to type a value; `askLimitReached` once a question was sent back because people had already answered as many as a run may ask; `moveRefused` says why Edgar could not move the card where the planner said, once it sent the planner back for it; `declineRefused` why Edgar did not take the planner's decline of a scanner finding, once it sent the planner back for it; `personChecks` are the checks only a person can run that a review upheld before the plan went back, so a new plan's review loop still holds the change for them, absent before any; `outsideDefects` are the real defects outside the change the bouncer found before the plan went back, so the card and the pull request still name them, absent before any; `planWaits` how many times the run waited for a time its planner named, and `planWaitFrom` when its first such wait was decided, which the waits' days count from, both absent before the first; `namedRun` is the earlier run triage named in its own "run" when it decided "wait" and the card was worked instead, which the run waits for before its checkout until it opens its pull request, absent otherwise. */
 export const Triaged = Seen.extend({
   reason: z.string(),
   replan: Replan.nullable(),
@@ -366,7 +401,6 @@ export const Triaged = Seen.extend({
   planWaits: z.int().min(1).max(planWaitLimit).exactOptional(),
   planWaitFrom: z.iso.datetime({ offset: true }).exactOptional(),
   namedRun: z.string().min(1).max(600).exactOptional(),
-  overlapWaited: z.int().min(0).exactOptional(),
 });
 
 /** While the run waits for the time its planner named before planning again: that time, as an ISO time with its offset. */
@@ -392,11 +426,10 @@ export const Deciding = Triaged.extend({
   }),
 });
 
-/** After the plan was saved and the input and configuration frozen; `overlapFrom` is when the overlap wait the run is in, or coming back from, began, before its checkout, before review or before its claim, absent once it goes on. */
+/** After the plan was saved and the input and configuration frozen. */
 export const Planned = Triaged.extend({
   plan: Plan,
   frozen: z.strictObject({ input: json, configuration: json, digest: z.string() }),
-  overlapFrom: z.iso.datetime().exactOptional(),
 });
 
 /** The bouncer's risk of the change as it will ship once the upheld findings are fixed, with its reason. */

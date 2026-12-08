@@ -186,6 +186,8 @@ const loopOnly = new Set([
   'pace-again',
   'triage-wait',
   'triage-again',
+  'named-wait',
+  'named-again',
   'hear-ci-fix',
   'ci-fix',
   'ci-fixed',
@@ -4909,6 +4911,39 @@ describe('catching up with the base', () => {
       }));
     expect(steps.map((step) => step.name)).toEqual(recorded);
     expect(adoptable(workflow, { steps, waitingOn: null, waitSignal: null })).toBe(true);
+  });
+
+  test('a run recorded waiting before its checkout adopts the step list with the wait on a named run added', () => {
+    const workflow = flow(world());
+    const added = new Set(['named-wait', 'named-again']);
+    expect(workflow.steps.filter((step) => added.has(step.name))).toMatchObject([
+      { name: 'named-wait', stage: 0, kind: 'wait', on: 'time', outlivesDeadline: true },
+      { name: 'named-again', stage: 0, kind: 'local' },
+    ]);
+    const recorded = [
+      'seen',
+      'stage-triage',
+      'triage',
+      'confirmed',
+      'triaged',
+      'plan',
+      'plan-confirmed',
+      'planned',
+      'plan-open',
+      'plan-overlap',
+      'plan-overlap-wait',
+    ];
+    const steps = workflow.steps
+      .filter((step) => recorded.includes(step.name))
+      .map((step): RecordedStep => ({
+        name: step.name,
+        stage: step.stage,
+        kind: step.kind,
+        status: step.name === 'plan-overlap-wait' ? 'waiting' : 'succeeded',
+        jumpTo: step.name === 'plan-overlap' ? 'plan-overlap-wait' : null,
+      }));
+    expect(steps.map((step) => step.name)).toEqual(recorded);
+    expect(adoptable(workflow, { steps, waitingOn: 'time', waitSignal: null })).toBe(true);
   });
 });
 

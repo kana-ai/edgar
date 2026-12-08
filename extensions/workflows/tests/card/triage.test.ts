@@ -609,6 +609,27 @@ describe('triage waits for an earlier run of the project to plan', () => {
     });
   });
 
+  test('records on its wait the run it waits for, why and when it checks again, and keeps no record once triage reads again', async () => {
+    const state = waited();
+    state.effects['triage-wait'] = [
+      (next) => {
+        next.replies.triage = JSON.stringify({
+          decision: 'work',
+          reason: 'Only Dockerfile.base is left.',
+          facts: [],
+        });
+      },
+    ];
+    await drive(flow(state), state, finding);
+    expect(state.stored.get('triage-wait')).toMatchObject({
+      holding: {
+        until: '2026-01-02T03:14:05.000Z',
+        by: [{ title: unplanned.title, link: earlier, why: 'named' }],
+      },
+    });
+    expect(state.stored.get('plan')).not.toHaveProperty('holding');
+  });
+
   test('once the earlier run planned, triage decides as it always does', async () => {
     const state = waited();
     state.effects['triage-wait'] = [
@@ -688,5 +709,122 @@ describe('triage waits for an earlier run of the project to plan', () => {
     expect(driven.reached.filter((name) => name === 'triage-wait')).toHaveLength(1);
     expect(seen).toEqual([{ slots: ['reaction:seen'], notices: 0 }]);
     expect(state.asked).toEqual([]);
+  });
+});
+
+describe('a refused "nothing" on a scanner finding that names a live earlier run', () => {
+  const earlier = {
+    title: 'Upgrade docling and pypdf',
+    key: 'ACME-3039',
+    url: 'https://example.com/tracker/ACME-3039',
+    targets: ['octo/example|pypi|pypdf'],
+    paths: ['worker/other-requirements.txt'],
+  };
+  const pull = {
+    title: 'Upgrade docling and pypdf',
+    url: 'https://example.com/octo/example/pull/9',
+  };
+  const scanned = {
+    ...team,
+    item: {
+      ...team.item,
+      title: 'Vulnerable docling',
+      findings: ['scanner/finding-45'],
+      targets: ['octo/example|pypi|docling'],
+    },
+  };
+  const covered = (named: { readonly run?: string; readonly link?: string }) =>
+    JSON.stringify({
+      decision: 'nothing',
+      reason: `My run for ACME-3039 already upgrades docling${named.link === undefined ? '' : ` (${named.link}).`}`,
+      facts: [],
+      ...(named.run === undefined ? {} : { run: named.run }),
+    });
+
+  /**
+   * Builds a world whose earlier run is live, planned and without a pull request, and whose triage declines naming it.
+   * @param named How triage names the earlier run.
+   * @returns The world.
+   */
+  function live(named: { readonly run?: string; readonly link?: string }): World {
+    const state = world();
+    state.others = [earlier];
+    state.replies.triage = covered(named);
+    return state;
+  }
+
+  test.each([
+    ['in its own "run"', { run: earlier.url }],
+    ['by its exact link in the reason', { link: earlier.url }],
+  ])(
+    'names it %s: waits on that run before any plan, silently, and triages again once it opened its pull request',
+    async (_name, named) => {
+      const state = live(named);
+      const seen: { slots: readonly string[]; notices: number }[] = [];
+      state.effects['named-wait'] = [
+        (next) => {
+          seen.push({ slots: next.owed.map((write) => write.slot), notices: next.notified.length });
+          next.others = [{ ...earlier, pull }];
+        },
+      ];
+      const workflow = flow(state);
+      const driven = await drive(workflow, state, scanned);
+      expect(driven.failure).toBeUndefined();
+      const from = driven.reached.indexOf('triage');
+      expect(driven.reached.slice(from, from + 9)).toEqual([
+        'triage',
+        'confirmed',
+        'triaged',
+        'named-wait',
+        'named-again',
+        'triage',
+        'confirmed',
+        'triaged',
+        'plan',
+      ]);
+      expect(driven.reached.filter((name) => name === 'plan')).toHaveLength(1);
+      expect(workflow.steps.find((step) => step.name === 'named-wait')).toMatchObject({
+        kind: 'wait',
+        on: 'time',
+        timeoutSeconds: 1800,
+        outlivesDeadline: true,
+        stage: 0,
+      });
+      expect(state.stored.get('named-wait')).toMatchObject({
+        holding: {
+          until: '2026-01-02T03:34:05.000Z',
+          by: [{ title: earlier.title, link: earlier.url, why: 'named' }],
+        },
+      });
+      expect(state.stored.get('plan')).not.toHaveProperty('holding');
+      expect(state.stored.get('plan')).not.toHaveProperty('namedRun');
+      expect(seen).toEqual([{ slots: ['reaction:seen'], notices: 0 }]);
+      expect(state.asked).toEqual([]);
+    },
+  );
+
+  test('checks again every 30 minutes without triaging again, and plans once the overlap days are spent', async () => {
+    const state = live({ run: earlier.url });
+    const later = (hours: number) => (next: World) => {
+      next.now = new Date(next.now.getTime() + hours * 3600 * 1000);
+    };
+    state.effects['named-wait'] = [later(1), later(4 * 24)];
+    const driven = await drive(flow(state), state, scanned);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((name) => name === 'named-wait')).toHaveLength(2);
+    expect(driven.reached.filter((name) => name === 'triage')).toHaveLength(2);
+    expect(driven.reached).toContain('plan');
+    expect(state.stored.get('plan')).toMatchObject({ overlapWaited: 3600 + 4 * 24 * 3600 });
+  });
+
+  test.each([
+    ['ended', []],
+    ['opened its pull request', [{ ...earlier, pull }]],
+  ])('plans as before when the named run %s', async (_name, others) => {
+    const state = live({ run: earlier.url });
+    state.others = others;
+    const driven = await drive(flow(state), state, scanned);
+    expect(driven.reached).not.toContain('named-wait');
+    expect(driven.reached).toContain('plan');
   });
 });

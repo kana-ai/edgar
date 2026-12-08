@@ -3,9 +3,16 @@ import { Jump, type LocalContext, type StepContext } from '@edgar/engine';
 import type { z } from 'zod';
 import { errors } from '../error';
 import type { CardPorts } from '../shared/ports';
-import { openLimit, type OpenChange, type OtherCard, type Planned } from '../shared/state';
+import {
+  openLimit,
+  type HoldReason,
+  type Holder,
+  type OpenChange,
+  type OtherCard,
+  type Planned,
+} from '../shared/state';
 import { namesCard } from '../verdicts/triage';
-import { overlapBudget, released } from './claim';
+import { heldOf, overlapBudget, overlapCheckSeconds, released, runHolder } from './claim';
 import { names, staleDays } from './landed';
 import { listed, listerOf, ownLimit } from './open';
 
@@ -25,31 +32,40 @@ function packagesOf(state: z.infer<typeof Planned>): readonly string[] {
 }
 
 /**
- * Whether an earlier open run's plan changes a path the run's plan changes, or its cards fix a target the run's cards fix.
+ * Why an earlier open run's plan overlaps the run's: it changes a path the run's plan changes, or its cards fix a target the run's cards fix.
  * @param state The planned state.
  * @param other The earlier run's card.
- * @returns True when they overlap.
+ * @returns Why, or undefined when they do not overlap.
  */
-function overlaps(state: z.infer<typeof Planned>, other: OtherCard): boolean {
+function overlapOf(state: z.infer<typeof Planned>, other: OtherCard): HoldReason | undefined {
   const { item, riders } = state.input;
   const targets = new Set([item, ...riders].flatMap((card) => card.targets ?? []));
   const paths = new Set(state.plan.paths);
-  return (
-    (other.paths ?? []).some((path) => paths.has(path)) ||
-    (other.targets ?? []).some((target) => targets.has(target))
-  );
+  if ((other.paths ?? []).some((path) => paths.has(path))) return 'paths';
+  if ((other.targets ?? []).some((target) => targets.has(target))) return 'targets';
+  return undefined;
 }
 
 /**
- * Whether the plan waits for an earlier open run that has no pull request yet: its plan changes a path this plan changes, or its cards fix a target this card fixes, or it is the run triage waited for, named exactly in its own "run".
+ * Why the plan waits for an earlier open run that has no pull request yet: it is the run triage waited for, named exactly in its own "run", or its plan changes a path this plan changes, or its cards fix a target this card fixes.
+ * @param state The planned state.
+ * @param other The earlier run's card.
+ * @returns Why, or undefined when the run does not wait for it.
+ */
+function holdOf(state: z.infer<typeof Planned>, other: OtherCard): HoldReason | undefined {
+  if (other.pull !== undefined) return undefined;
+  if (state.namedRun !== undefined && namesCard(other, state.namedRun)) return 'named';
+  return overlapOf(state, other);
+}
+
+/**
+ * Whether the plan waits for an earlier open run, as `holdOf` says.
  * @param state The planned state.
  * @param other The earlier run's card.
  * @returns True when the run waits for it.
  */
 function holds(state: z.infer<typeof Planned>, other: OtherCard): boolean {
-  if (other.pull !== undefined) return false;
-  const named = state.namedRun !== undefined && namesCard(other, state.namedRun);
-  return named || overlaps(state, other);
+  return holdOf(state, other) !== undefined;
 }
 
 /**
@@ -101,7 +117,7 @@ function pendingPulls(
 }
 
 /**
- * Before the checkout, so no implementer works in parallel on a change already under way, compares the plan with the earlier open card runs of the project and of any other project on the same repository, read afresh in the step's own transaction, and with the open pull requests of its repository as last read; it never ends a run as covered, since only the checks of the change's lines before review and at the claim do. An earlier run that holds it, as `holds` says, the run triage waited for among them, and any open pull request that may make the change, as `mayMake` says, make the run wait silently, its deadline clock stopped, and check again every 30 minutes, the pull requests read afresh, until none is left, within the 3 days every overlap wait of the run shares, as `overlapBudget` counts them, then go on. An overlapping run that opened its pull request holds nothing, since the check before the first review round compares its lines with it. A replay is never held.
+ * Before the checkout, so no implementer works in parallel on a change already under way, compares the plan with the earlier open card runs of the project and of any other project on the same repository, read afresh in the step's own transaction, and with the open pull requests of its repository as last read; it never ends a run as covered, since only the checks of the change's lines before review and at the claim do. An earlier run that holds it, as `holdOf` says, the run triage waited for among them, and any open pull request that may make the change, as `mayMake` says, make the run wait silently, its deadline clock stopped, and check again every 30 minutes, the pull requests read afresh, until none is left, within the 3 days every overlap wait of the run shares, as `overlapBudget` counts them, then go on. The wait records each run and pull request that holds it, why, and when it checks again, for the run page. An overlapping run that opened its pull request holds nothing, since the check before the first review round compares its lines with it. A replay is never held.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The planned state, with the open pull requests read afresh after a wait.
@@ -116,19 +132,29 @@ export async function planOverlap(
   if (!replay.ok) return replay;
   if (replay.value) return ok(new Jump('slot', state));
   const others = await ports.others(context);
-  const held =
-    others.some((other) => holds(state, other)) ||
-    pendingPulls(ports, context, state, others).length > 0;
-  if (!held && state.overlapFrom !== undefined)
+  const holders = [
+    ...others.flatMap((other) => {
+      const why = holdOf(state, other);
+      return why === undefined ? [] : [runHolder(other, why)];
+    }),
+    ...pendingPulls(ports, context, state, others).map((pull): Holder => ({
+      title: pull.title,
+      link: pull.url,
+      why: 'change',
+    })),
+  ];
+  if (holders.length === 0 && state.overlapFrom !== undefined)
     released(
       ports,
       context,
       state.others.filter((other) => holds(state, other)),
     );
   const { overlapWaited: _waited, overlapFrom: _from, ...rest } = state;
-  const budget = overlapBudget(ports, state, held);
+  const budget = overlapBudget(ports, state, holders.length > 0);
   const kept = { ...rest, ...budget.kept };
-  return ok(budget.waits ? new Jump('plan-overlap-wait', kept) : new Jump('slot', kept));
+  if (!budget.waits) return ok(new Jump('slot', kept));
+  const holding = heldOf(ports, overlapCheckSeconds, holders);
+  return ok(new Jump('plan-overlap-wait', { ...kept, holding }));
 }
 
 /**

@@ -202,6 +202,55 @@ describe('the check after the plan against earlier open runs', () => {
     ]);
   });
 
+  test('records on its wait each earlier run that holds it, by its card title and link, why, and when it checks again, and keeps no record once it goes on', async () => {
+    const state = world();
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [{ ...earlier, pull: earlierPull }];
+      },
+    ];
+    await drive(flow(state, { reason: 'Raise the floors.' }), state, finding);
+    expect(state.stored.get('plan-overlap-wait')).toMatchObject({
+      holding: {
+        until: '2026-01-02T03:34:05.000Z',
+        by: [{ title: earlier.title, link: earlier.url, why: 'paths' }],
+      },
+    });
+    expect(state.stored.get('slot')).not.toHaveProperty('holding');
+  });
+
+  test('records the run triage waited for as named, and a run that shares only a fix target by that target', async () => {
+    const named = world();
+    const elsewhere = {
+      ...earlier,
+      targets: ['octo/example|npm|left-pad'],
+      paths: ['web/package.json'],
+    };
+    named.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [{ ...elsewhere, pull: earlierPull }];
+      },
+    ];
+    const first = flow(named, { reason: 'Covered.', run: earlier.url, decision: 'wait' });
+    named.others = [elsewhere];
+    await drive(first, named, finding);
+    expect(named.stored.get('plan-overlap-wait')).toMatchObject({
+      holding: { by: [{ title: earlier.title, link: earlier.url, why: 'named' }] },
+    });
+    const target = world();
+    target.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [];
+      },
+    ];
+    const second = flow(target, { reason: 'Raise the floors.' });
+    target.others = [{ ...earlier, paths: ['web/package.json'] }];
+    await drive(second, target, finding);
+    expect(target.stored.get('plan-overlap-wait')).toMatchObject({
+      holding: { by: [{ title: earlier.title, link: earlier.url, why: 'targets' }] },
+    });
+  });
+
   test('goes on at its next wake once the only earlier run that held it parks or ends, and names it on the log once', async () => {
     const state = world();
     state.effects['plan-overlap-wait'] = [
@@ -307,6 +356,24 @@ describe('the check after the plan against the open pull requests of its reposit
     expect(driven.reached.indexOf('plan-overlap-wait')).toBeLessThan(
       driven.reached.indexOf('slot'),
     );
+  });
+
+  test('records on its wait the pull request that may make the change, by its title and link', async () => {
+    const state = holding(stranded());
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.openLists.set('octo/example', ok({ pulls: [], complete: true }));
+      },
+    ];
+    const workflow = flow(state, { reason: 'Raise the floors.' });
+    state.others = [];
+    await drive(workflow, state, finding);
+    expect(state.stored.get('plan-overlap-wait')).toMatchObject({
+      holding: {
+        until: '2026-01-02T03:34:05.000Z',
+        by: [{ title: stranded().title, link: stranded().url, why: 'change' }],
+      },
+    });
   });
 
   test('never waits for one a run of its own card opened, which a retry takes over instead', async () => {

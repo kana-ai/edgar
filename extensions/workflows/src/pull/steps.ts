@@ -35,6 +35,7 @@ import { unjudged } from '../card/revet';
 import { evidenceLines } from '../card/body';
 import { collectSeconds } from '../card/catalog';
 import { takenAgain, unread } from '../card/collect';
+import { heldOf } from '../card/claim';
 import { carried, reread, type Reply } from '../shared/reply';
 import { performedText, plain, reviewDone } from '../shared/messages';
 import type { CardPorts, MergeFacts, SlotFacts, TreeFacts, WriterClaim } from '../shared/ports';
@@ -63,7 +64,14 @@ import {
   unreadText,
 } from './answers';
 import { summarized } from './review';
-import { Opened, Posted, writerWaitLimit, type ReviewedPull, type Unreviewable } from './state';
+import {
+  Opened,
+  Posted,
+  writerWaitLimit,
+  writerWaitSeconds,
+  type ReviewedPull,
+  type Unreviewable,
+} from './state';
 
 const pullId = /^(.+)#([1-9][0-9]{0,9})$/;
 
@@ -883,7 +891,7 @@ const keptOff = {
 } satisfies Record<Exclude<WriterClaim, 'free' | 'claimed'>, string>;
 
 /**
- * Claims the pull request's branch before the push, so only one run writes to it: a person's pull request is free, and one Edgar opened is the review's only while the run that opened it rests with no revision or other review of it under way; while one keeps the push off, the review waits five minutes at a time, an hour at most, and then gives the fixes up, naming what kept them off.
+ * Claims the pull request's branch before the push, so only one run writes to it: a person's pull request is free, and one Edgar opened is the review's only while the run that opened it rests with no revision or other review of it under way; while one keeps the push off, the review waits five minutes at a time, an hour at most, recording on the wait for the run page the pull request, what keeps the push off and when it tries again, and then gives the fixes up, naming what kept them off.
  * @param ports The ports.
  * @param context The step's context, whose transaction the claim joins.
  * @param state The posted state, about to push.
@@ -903,15 +911,17 @@ export async function writable(
   const { waits: _waits, ...review } = state.review;
   if (claim === 'free' || claim === 'claimed') return ok(new Jump('push', { ...state, review }));
   const waits = (state.review.waits ?? 0) + 1;
+  const holder = { title: state.input.item.title, link: state.pull.url, why: claim };
+  const holding = heldOf(ports, writerWaitSeconds, [holder]);
   if (waits <= writerWaitLimit)
-    return ok(new Jump('writer-wait', { ...state, review: { ...review, waits } }));
+    return ok(new Jump('writer-wait', { ...state, review: { ...review, waits }, holding }));
   const text = `I did not push my fixes: ${keptOff[claim]} for an hour. Ask me again once it settles, and I will apply them.`;
   const why = { step: 'push', reason: `${keptOff[claim]} for an hour`, text };
   return ok(await givenUp(ports, context, { ...state, review }, why));
 }
 
 /**
- * Tries the claim again after a wait, from the state the wait kept.
+ * Tries the claim again after a wait, from the state the wait kept, less what the wait waited for.
  * @param ports The ports.
  * @param context The step's context, whose transaction the claim joins.
  * @returns The jump to the push, to the wait, or the give-up's jump, or the failure.
@@ -926,7 +936,9 @@ export async function writableAgain(
   >
 > {
   const state = await carried(ports, context, 'writer-wait', Posted);
-  return state.ok ? writable(ports, context, state.value) : state;
+  if (!state.ok) return state;
+  const { holding: _holding, ...rest } = state.value;
+  return writable(ports, context, rest);
 }
 
 /**

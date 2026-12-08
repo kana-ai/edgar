@@ -8,6 +8,7 @@ import type { CardPorts } from '../shared/ports';
 import {
   changedFilesLimit,
   changedRangesLimit,
+  holdersLimit,
   nearLimit,
   Planned,
   Reviewable,
@@ -15,7 +16,11 @@ import {
   type LandedPull,
   type ChangedLines,
   type Halt,
+  type Held,
+  type HoldReason,
+  type Holder,
   type NearChange,
+  type OtherCard,
 } from '../shared/state';
 import { carried } from '../shared/reply';
 import { plannedFields } from './implement';
@@ -243,6 +248,51 @@ export function overlapBudget(
 }
 
 /**
+ * What a wait on other work records for the run page: each run or pull request that holds the run, the first `holdersLimit` of them, and when the wait checks again.
+ * @param ports The ports, for the time.
+ * @param seconds How long the wait lasts before it checks again.
+ * @param by What holds the run.
+ * @returns The record.
+ */
+export function heldOf(
+  ports: Pick<CardPorts, 'now'>,
+  seconds: number,
+  by: readonly Holder[],
+): z.infer<typeof Held> {
+  const until = new Date(ports.now().getTime() + seconds * 1000).toISOString();
+  return { until, by: by.slice(0, holdersLimit) };
+}
+
+/**
+ * Names an earlier run that holds a wait by its card: its title, its link, else its key, and why.
+ * @param other The earlier run's card.
+ * @param why Why it holds the run.
+ * @returns The holder.
+ */
+export function runHolder(other: OtherCard, why: HoldReason): Holder {
+  const link = other.url ?? other.key;
+  return { title: other.title, ...(link === undefined ? {} : { link }), why };
+}
+
+/**
+ * Names the other changes that change some of the run's lines differently as what holds its wait: each by its title, and by its pull request's link once it has one.
+ * @param ports The ports, for the time.
+ * @param near Those changes.
+ * @returns The record.
+ */
+function nearHeld(
+  ports: CardPorts,
+  near: readonly z.infer<typeof NearChange>[],
+): z.infer<typeof Held> {
+  const by = near.map(({ title, url }): Holder => ({
+    title,
+    ...(url === undefined ? {} : { link: url }),
+    why: 'lines',
+  }));
+  return heldOf(ports, overlapCheckSeconds, by);
+}
+
+/**
  * Notes on the run's log, by its title, each run or pull request it waited for, once the run goes on after the wait with nothing left holding it, so the log names what let it go.
  * @param ports The ports.
  * @param context The step's context.
@@ -273,7 +323,8 @@ function onward(
   const wait = waitOf(ports, waiting, near);
   const budget = overlapBudget(ports, state, wait !== undefined);
   const kept = { ...rest, ...budget.kept, ...(wait === undefined ? {} : { waiting: wait }) };
-  if (budget.waits) return new Jump('overlap-wait', kept);
+  if (budget.waits)
+    return new Jump('overlap-wait', { ...kept, holding: nearHeld(ports, wait?.near ?? []) });
   return new Jump('branch', { ...kept, claimed: true as const });
 }
 
@@ -348,7 +399,9 @@ export async function earlyClaimed(
   const budget = overlapBudget(ports, state, wait !== undefined);
   const kept = { ...rest, ...budget.kept };
   if (budget.waits && wait !== undefined)
-    return ok(new Jump('early-wait', { ...kept, waiting: wait }));
+    return ok(
+      new Jump('early-wait', { ...kept, waiting: wait, holding: nearHeld(ports, wait.near) }),
+    );
   const since = (wait ?? waiting)?.since;
   return ok(
     new Jump(
@@ -402,7 +455,7 @@ async function compared(
 }
 
 /**
- * After a wait for other open runs: goes back to the first step of the check before it with the state the wait kept, so both of its steps read afresh.
+ * After a wait for other open runs: goes back to the first step of the check before it with the state the wait kept, less what the wait waited for, so both of its steps read afresh.
  * @param ports The ports.
  * @param context The step's context.
  * @param wait The wait step.
@@ -410,13 +463,15 @@ async function compared(
  * @param next The check's first step.
  * @returns The jump back, or the failure to read the kept state.
  */
-export async function overlapRechecked<S, T extends string>(
+export async function overlapRechecked<S extends { readonly holding?: unknown }, T extends string>(
   ports: CardPorts,
   context: LocalContext,
   wait: string,
   schema: z.ZodType<S>,
   next: T,
-): Promise<Result<Jump<T, S>, CallFailure>> {
+): Promise<Result<Jump<T, Omit<S, 'holding'>>, CallFailure>> {
   const state = await carried(ports, context, wait, schema);
-  return state.ok ? ok(new Jump(next, state.value)) : state;
+  if (!state.ok) return state;
+  const { holding: _holding, ...rest } = state.value;
+  return ok(new Jump(next, rest));
 }

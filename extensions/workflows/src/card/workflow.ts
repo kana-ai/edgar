@@ -30,7 +30,7 @@ import {
 } from './delivery';
 import { withHearings } from './hearing';
 import { answered, checked, decided, fixed, restored, unblocked } from './loop';
-import { asked, Confirmed, confirmed, triaged } from './triage';
+import { asked, Confirmed, confirmed, namedAgain, triaged } from './triage';
 import { released, vetted } from './vetting';
 import type { CardPorts } from '../shared/ports';
 import {
@@ -142,7 +142,7 @@ function triageSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       name: 'triaged',
       stage: 0,
       kind: 'local',
-      jumps: ['analyze', 'plan', 'ended', 'triage', 'triage-wait'],
+      jumps: ['analyze', 'plan', 'ended', 'triage', 'triage-wait', 'named-wait'],
       input: Confirmed,
       output: z.union([Triaged, Asking, Halt, Handed, Moved, Seen]),
       run: (context, reply) => triaged(ports, context, reply),
@@ -174,6 +174,35 @@ function triageWaitSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       input: z.unknown(),
       output: Seen,
       run: (context) => reseen(ports, context),
+    }),
+  ];
+}
+
+/**
+ * The wait triage takes on a live earlier run a scanner finding's refused decline named, its deadline clock stopped, and the step after it, which reads the other cards again and waits again or goes back to triage.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function namedWaitSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineWaitStep({
+      name: 'named-wait',
+      stage: 0,
+      kind: 'wait',
+      on: 'time',
+      timeoutSeconds: overlapCheckSeconds,
+      outlivesDeadline: true,
+      input: Seen,
+      output: z.unknown(),
+    }),
+    defineLocalStep({
+      name: 'named-again',
+      stage: 0,
+      kind: 'local',
+      jumps: ['triage', 'named-wait'],
+      input: z.unknown(),
+      output: Seen,
+      run: (context) => namedAgain(ports, context),
     }),
   ];
 }
@@ -330,6 +359,7 @@ function changeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       run: (context, answer) => asked(ports, context, answer),
     }),
     ...triageWaitSteps(ports),
+    ...namedWaitSteps(ports),
     ...decisionSteps(ports),
     ...planWaitSteps(ports),
     agentStep('analyze', 1, cardAgents.analyze, Triaged, analyzePrompt),
