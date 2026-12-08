@@ -183,7 +183,7 @@ describe('the card ports', () => {
     expect(lines).toEqual([
       [
         'info',
-        'a run this one waited on stopped holding it',
+        'a run or pull request this one waited on stopped holding it',
         {
           run,
           step: 'claim',
