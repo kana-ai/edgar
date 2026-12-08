@@ -170,7 +170,7 @@ const Verdicts = z.strictObject({
 /** What the bouncer's verdicts for one round must carry besides a verdict for every finding: the evidence of each finding it upholds, and a kind for each it drops. */
 type Demands = { readonly evidence: boolean; readonly kinds: boolean };
 
-/** What a drop's kind is checked against: the findings a duplicate may repeat, those upheld and the bouncer's own, each reviewer finding's path, and the paths the change touches, where no defect is unrelated. */
+/** What a drop's kind is checked against: the findings a duplicate may repeat, those the round keeps upheld and the bouncer's own under the ids they end with, each reviewer finding's path, and the paths the change touches, where no defect is unrelated. */
 interface Scope {
   readonly kept: ReadonlySet<string>;
   readonly paths: ReadonlyMap<string, string>;
@@ -178,14 +178,39 @@ interface Scope {
 }
 
 /**
- * Reads what a round's drops are checked against: the ids upheld and the bouncer's own, the reviewer findings' paths, and the paths the change touches, from the plan, the change's files and the last round's.
+ * Names the bouncer's own findings apart from the reviewer's: one whose id a reviewer finding has is renamed `bouncer-<id>`.
  * @param state The state with the reviewer's findings.
  * @param verdicts The bouncer's verdicts.
+ * @returns The bouncer's own findings under the ids they are kept with.
+ */
+function ownFindings(
+  state: z.infer<typeof Findings>,
+  verdicts: z.infer<typeof Verdicts>,
+): z.infer<typeof Finding>[] {
+  const taken = new Set(state.findings.map((finding) => finding.id));
+  return verdicts.own.map((finding) =>
+    taken.has(finding.id) ? { ...finding, id: `bouncer-${finding.id}` } : finding,
+  );
+}
+
+/**
+ * Reads what a round's drops are checked against: the upheld ids that stay upheld, those with evidence when every upheld finding must carry it, and the bouncer's own under the ids they are kept with, so a duplicate never names a finding that ends up dropped; the reviewer findings' paths; and the paths the change touches, from the plan, the change's files and the last round's.
+ * @param state The state with the reviewer's findings.
+ * @param verdicts The bouncer's verdicts.
+ * @param evidenced Whether every upheld finding must carry its evidence.
  * @returns The scope.
  */
-function scopeOf(state: z.infer<typeof Findings>, verdicts: z.infer<typeof Verdicts>): Scope {
+function scopeOf(
+  state: z.infer<typeof Findings>,
+  verdicts: z.infer<typeof Verdicts>,
+  evidenced: boolean,
+): Scope {
+  const upheld = verdicts.upheld.filter((entry) => !evidenced || upheldEvidence(entry).length > 0);
   return {
-    kept: new Set([...verdicts.upheld.map(upheldId), ...verdicts.own.map((finding) => finding.id)]),
+    kept: new Set([
+      ...upheld.map(upheldId),
+      ...ownFindings(state, verdicts).map((finding) => finding.id),
+    ]),
     paths: new Map(state.findings.map((finding) => [finding.id, finding.path])),
     touched: new Set([
       ...state.plan.paths,
@@ -229,7 +254,7 @@ function gapsOf(
   demands: Demands,
 ): { readonly path: 'upheld' | 'dropped'; readonly message: string }[] {
   const named = new Set([...value.upheld.map(upheldId), ...value.dropped.map((entry) => entry.id)]);
-  const scope = scopeOf(state, value);
+  const scope = scopeOf(state, value, demands.evidence);
   return [
     ...state.findings
       .map((finding) => finding.id)
@@ -322,7 +347,6 @@ export async function bounced(
 > {
   const stored = await carried(ports, context, 'bounce', Findings);
   if (!stored.ok) return stored;
-  const ids = stored.value.findings.map((finding) => finding.id);
   const evidenced = stored.value.project.knobs.bounceReadsFirst;
   const first = stored.value.reask?.step !== 'bounce';
   const demands = { evidence: evidenced && first, kinds: first };
@@ -330,12 +354,9 @@ export async function bounced(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: verdicts, state } = read.value;
-  const scope = scopeOf(state, verdicts);
+  const scope = scopeOf(state, verdicts, evidenced);
   const { kept, evidence, drops } = sortedVerdicts(verdicts, evidenced, scope);
-  const taken = new Set(ids);
-  const own = verdicts.own.map((finding) =>
-    taken.has(finding.id) ? { ...finding, id: `bouncer-${finding.id}` } : finding,
-  );
+  const own = ownFindings(state, verdicts);
   const marked = new Map(verdicts.upheld.flatMap(upheldPersonCheck));
   const confirmed = [
     ...state.findings.flatMap((finding) => {

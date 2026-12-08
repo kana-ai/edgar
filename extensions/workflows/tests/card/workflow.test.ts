@@ -2668,6 +2668,41 @@ describe('the bouncer', () => {
     ]);
   });
 
+  test("a duplicate of a dropped reviewer finding whose id the bouncer's own finding reuses goes back to the bouncer once, then is upheld", async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' },
+        { id: 'f2', path: 'src/button.ts', summary: 'Enter submits twice.' },
+      ],
+    });
+    const disproved = { id: 'f1', kind: 'disproved', reason: 'The guard stops it.' };
+    const twin = { id: 'f2', kind: 'duplicate', reason: 'Same root cause.', of: 'f1' };
+    const own = [{ id: 'f1', path: 'src/form.ts', summary: 'The form resets early.' }];
+    state.replies.bounce = JSON.stringify({
+      upheld: [],
+      dropped: [disproved, twin],
+      own,
+      ...rated,
+    });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const asked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('f2 is dropped without a kind');
+    const kept = Reviewed.parse(state.stored.get('fix'));
+    expect(kept.rounds[0]?.upheld.map(({ id }) => id)).toEqual(['f2', 'bouncer-f1']);
+    expect(kept.rounds[0]?.dropped.map(({ finding, kind }) => [finding.id, kind])).toEqual([
+      ['f1', 'disproved'],
+    ]);
+  });
+
   test('a real defect outside the change is kept with its kind, never fixed, and named on the card and in the body under its own heading', async () => {
     const state = world();
     state.replies.review = JSON.stringify({
