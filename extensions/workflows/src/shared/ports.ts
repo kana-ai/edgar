@@ -189,6 +189,8 @@ export interface CardPorts {
   readonly family: (context: StepContext) => Promise<Result<readonly FamilyPull[], CallFailure>>;
   /** Hears why another change could not be compared with the run's, such as a forge that could not be read or lines that could not be, so the run went on without counting it; it never stops the run. */
   readonly unchecked: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
+  /** Hears that a run or pull request this run waited on stopped holding it, so the run went on; it never stops the run. */
+  readonly unheld: (context: StepContext, failure: Pick<Problem, 'code' | 'message'>) => void;
   /** Hears a registry answer that said nothing of a package's releases, such as a CDN's refusal or a body that does not read, so the dependency check left the package unjudged; it never stops the run. */
   readonly unjudged: (context: StepContext, failure: ProviderError) => void;
   /** Hears why a note on the run's pull request that decides nothing, such as the comment that says what the review did, could not be posted; it never stops the run. */

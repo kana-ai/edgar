@@ -220,7 +220,7 @@ describe('the check after the plan against earlier open runs', () => {
       'plan-overlap',
       'slot',
     ]);
-    expect(state.log.filter((line) => line === 'unchecked:error_wait_released')).toHaveLength(1);
+    expect(state.log.filter((line) => line === 'unheld:error_wait_released')).toHaveLength(1);
   });
 
   test('keeps waiting while the earlier run that holds it is still listed, and names nothing when its days run out', async () => {
@@ -232,7 +232,7 @@ describe('the check after the plan against earlier open runs', () => {
     const driven = await drive(flow(state, { reason: 'Raise the floors.' }), state, finding);
     expect(driven.reached.filter((step) => step === 'plan-overlap-wait')).toHaveLength(2);
     expect(driven.reached).toContain('slot');
-    expect(state.log).not.toContain('unchecked:error_wait_released');
+    expect(state.log).not.toContain('unheld:error_wait_released');
   });
 
   test('an earlier run triage did not name that already opened its pull request neither covers nor holds the plan', async () => {

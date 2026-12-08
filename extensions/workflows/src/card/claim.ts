@@ -254,7 +254,7 @@ export function released(
   waited: readonly { readonly title: string }[],
 ): void {
   for (const { title } of waited)
-    ports.unchecked(context, problem(errors, 'error_wait_released', { title }));
+    ports.unheld(context, problem(errors, 'error_wait_released', { title }));
 }
 
 /**

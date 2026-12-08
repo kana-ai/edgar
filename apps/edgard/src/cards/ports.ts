@@ -263,12 +263,17 @@ function missedOf(logger: CardContext['logger']): CardPorts['missed'] {
 }
 
 /**
- * Builds a port that logs, as a warning with the run and why, something the run went on without, such as another change it could not compare with its own or a note it could not post on its pull request.
+ * Builds a port that logs, with the run and why, something the run went on after: as a warning, what it went on without, such as another change it could not compare with its own or a note it could not post on its pull request, and as info, a run it waited on that stopped holding it.
  * @param logger The worker's logger.
- * @param what What the run went on without, the warning's message.
+ * @param level The log level.
+ * @param what What happened, the line's message.
  * @returns The port.
  */
-function warnedOf(logger: CardContext['logger'], what: string): CardPorts['unchecked'] {
+function loggedOf(
+  logger: CardContext['logger'],
+  level: 'info' | 'warn',
+  what: string,
+): CardPorts['unchecked'] {
   return (step, failure) => {
     const fields = {
       run: step.runId,
@@ -276,23 +281,24 @@ function warnedOf(logger: CardContext['logger'], what: string): CardPorts['unche
       code: failure.code,
       reason: failure.message,
     };
-    logger.log('warn', what, fields);
+    logger.log(level, what, fields);
   };
 }
 
 /**
- * Builds the ports a run compares its change with other changes through: the other open runs' claims, the pull requests its own card's runs opened, and the log of a change it could not compare, with the log of a note it could not post on its pull request.
+ * Builds the ports a run compares its change with other changes through: the other open runs' claims, the pull requests its own card's runs opened, and the log of a change it could not compare and of a run it waited on that stopped holding it, with the log of a note it could not post on its pull request.
  * @param context What the worker holds.
  * @returns The ports.
  */
 function comparingOf(
   context: CardContext,
-): Pick<CardPorts, 'claims' | 'family' | 'unchecked' | 'unposted'> {
+): Pick<CardPorts, 'claims' | 'family' | 'unchecked' | 'unheld' | 'unposted'> {
   return {
     claims: claimsOf(context.logger),
     family: familyOf(context.database),
-    unchecked: warnedOf(context.logger, 'change not compared'),
-    unposted: warnedOf(context.logger, 'pull request note not posted'),
+    unchecked: loggedOf(context.logger, 'warn', 'change not compared'),
+    unheld: loggedOf(context.logger, 'info', 'a run this one waited on stopped holding it'),
+    unposted: loggedOf(context.logger, 'warn', 'pull request note not posted'),
   };
 }
 
