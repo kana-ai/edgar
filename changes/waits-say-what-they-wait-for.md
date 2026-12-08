@@ -1,0 +1,3 @@
+### Changed
+
+- A run that waits on another run or pull request now says what it waits for. The waiting step on the run page is tagged with how many runs or pull requests hold it, and its panel, like the API's step view and the new `edgar runs step` command, lists each one with its link, why it holds the run, and when the wait checks again. A scanner finding whose "nothing" Edgar refused for want of a checkable fact, and which names an earlier run that is still open with no pull request, now waits on that run before it plans, within the 3 days every overlap wait shares, instead of paying for a plan first. See [Workflows](docs/concepts/workflows.md).
