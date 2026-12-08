@@ -70,13 +70,7 @@ function callOnce(
   input: unknown,
   key: CallKey,
 ): Promise<Result<unknown, CallFailure> | undefined> {
-  const call = {
-    step: definition.name,
-    key,
-    runSeconds: runSecondsOf(definition),
-    afterEarlier: definition.delivery === 'lookup',
-  };
-  return bounded(execution, call, (signal) =>
+  return bounded(execution, boundedCallOf(definition, key), (signal) =>
     contained(definition.name, 'sent_without_answer', () =>
       definition.call({ runId: execution.fence.runId, step: definition.name }, input, key, signal),
     ),
@@ -84,7 +78,7 @@ function callOnce(
 }
 
 /**
- * How long one remote call may run. A short call stays well inside the lease. An idempotent step that declares a longer limit runs under the run's lease, which the holder renews and whose loss aborts the run's signal, up to that limit: running it again after a lost lease is safe.
+ * How long one remote call may run. A short call stays well inside the lease. An idempotent or lookup step that declares a longer limit runs under the run's lease, which the holder renews and whose loss aborts the run's signal, up to that limit: an idempotent call is safe to run again after a lost lease, and a lookup call is looked up first.
  * @param remainingMilliseconds The lease left, less the margin.
  * @param runSeconds The step's own limit, if it declares one.
  * @returns The limit in milliseconds.
@@ -95,21 +89,27 @@ export function callLimit(remainingMilliseconds: number, runSeconds: number | un
     : runSeconds * 1000;
 }
 
-/**
- * The limit a remote step declares for one call, which only an idempotent step may.
- * @param definition The step.
- * @returns Its limit in seconds, or undefined for a short call.
- */
-function runSecondsOf(definition: Remote): number | undefined {
-  return definition.delivery === 'idempotent' ? definition.runSeconds : undefined;
-}
-
 /** The step a call or lookup belongs to, its call key, the limit it declares, if any, and whether it waits for an earlier call under its key that outlived its limit; an idempotent step sends again at once, which its key makes safe. */
 interface BoundedCall {
   readonly step: string;
   readonly key: CallKey;
   readonly runSeconds: number | undefined;
   readonly afterEarlier: boolean;
+}
+
+/**
+ * What one call of a remote step runs under: the limit the step declares, for an idempotent step that is safe to send again or a lookup step whose call cut at its limit is looked up before it is sent again, and for a lookup step a wait for an earlier call under its key.
+ * @param definition The step.
+ * @param key The call key.
+ * @returns The bounded call.
+ */
+export function boundedCallOf(definition: Remote, key: CallKey): BoundedCall {
+  return {
+    step: definition.name,
+    key,
+    runSeconds: definition.runSeconds,
+    afterEarlier: definition.delivery === 'lookup',
+  };
 }
 
 /**

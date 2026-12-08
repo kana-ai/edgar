@@ -123,6 +123,8 @@ export interface LookupStep<I, O> extends RemoteBase<I, O> {
     key: CallKey,
     signal: AbortSignal,
   ): Promise<Result<O | 'absent', CallFailure>>;
+  /** How long one call may run, for work such as a push of many commits that takes minutes; a call cut at its limit is looked up before it is sent again, so a late effect is found, never made twice. */
+  readonly runSeconds?: number;
 }
 
 /** One call to an outside system; it must say how a crash is resolved, or it does not compile. */

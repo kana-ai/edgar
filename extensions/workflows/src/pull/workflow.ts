@@ -21,7 +21,7 @@ import {
 } from '../shared/state';
 import { roundSteps, verifyStep } from '../card/workflow';
 import { cardAgents, evidenceSeconds } from '../card/catalog';
-import { agentStep, checksSeconds, idempotent } from '../shared/define';
+import { agentStep, checksSeconds, idempotent, pushSeconds } from '../shared/define';
 import { applyPrompt, discussPrompt, pullReviewPrompt } from '../shared/prompts';
 import { Reply } from '../shared/reply';
 import { chosen, discussed, noted, offered } from './answers';
@@ -272,6 +272,28 @@ function writerSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
+ * The push of the fixes to the pull request's branch, looked up before it is sent again, with minutes for a push of many commits.
+ * @param ports The ports.
+ * @returns The step.
+ */
+function pushStep(ports: CardPorts): Step<unknown, unknown> {
+  return defineRemoteStep({
+    kind: 'remote',
+    delivery: 'lookup',
+    retry: defaultRetryPolicy,
+    name: 'push',
+    stage: 6,
+    display: 'commit',
+    input: Posted,
+    output: Posted,
+    target: (state) => state.input.item.upstreamId,
+    call: (context, state, _key, signal) => pushedFixes(ports, context, state, signal),
+    lookup: (context, _key, signal) => fixesFound(ports, context, signal),
+    runSeconds: pushSeconds,
+  });
+}
+
+/**
  * The claim of the pull request's branch with its wait, the push of the fixes, its hand-over to the card run whose branch it went to, the way back to a head the branch moved to meanwhile, the review posted as the fix's summary when it was not posted yet, else the word in each applied note's thread with the withdrawal of the request for changes once no blocker is open, the way back to the author's answers while findings stay open, the summary on the pull request, and the last step.
  * @param ports The ports.
  * @returns The steps.
@@ -279,19 +301,7 @@ function writerSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 function replySteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
     ...writerSteps(ports),
-    defineRemoteStep({
-      kind: 'remote',
-      delivery: 'lookup',
-      retry: defaultRetryPolicy,
-      name: 'push',
-      stage: 6,
-      display: 'commit',
-      input: Posted,
-      output: Posted,
-      target: (state) => state.input.item.upstreamId,
-      call: (context, state, _key, signal) => pushedFixes(ports, context, state, signal),
-      lookup: (context, _key, signal) => fixesFound(ports, context, signal),
-    }),
+    pushStep(ports),
     defineLocalStep({
       name: 'handed',
       stage: 6,

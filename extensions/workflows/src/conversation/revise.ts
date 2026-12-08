@@ -78,7 +78,14 @@ import { Announcement } from '../card/announce';
 import { carried, Reply, reread } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
-import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
+import {
+  agentStep,
+  carry,
+  checksSeconds,
+  idempotent,
+  personWait,
+  pushSeconds,
+} from '../shared/define';
 import { cardAgents, cardAnswers } from '../card/catalog';
 import { afterFix, afterRound, FixAnswer } from '../card/loop';
 import { cleared, heldOpen, unvetted, VetReply, vouched } from '../card/vetting';
@@ -1370,6 +1377,7 @@ function pushSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
       target: (state) => state.branch,
       call: (_context, state, _key, signal) => committed(ports, state, signal),
       lookup: (context, _key, signal) => commitFound(ports, context, signal),
+      runSeconds: pushSeconds,
     }),
     defineLocalStep({
       name: 'replied',

@@ -65,6 +65,9 @@ export function agentStep<
   });
 }
 
+/** How long one push of a change to its branch may take: every commit of the change, its trees and files, and one move of the branch, which on a large change with several review rounds outlasts a short call. */
+export const pushSeconds = 10 * 60;
+
 /** How long the steps that ready a checkout or run project checks may take: every setup step or check of a project, each limited to an hour like a CI job, one after another. */
 export const checksSeconds = 4 * 3600;
 

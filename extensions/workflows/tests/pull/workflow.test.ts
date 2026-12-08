@@ -19,6 +19,7 @@ import { Posted } from '../../src/pull/state';
 import { performedText } from '../../src/shared/messages';
 import { unjudged } from '../../src/card/revet';
 import { pullReview } from '../../src/pull/workflow';
+import { pushSeconds } from '../../src/shared/define';
 import type { TreeFacts } from '../../src/shared/ports';
 import { recorded } from '../fixtures/registries';
 import {
@@ -558,6 +559,14 @@ function expectStopped(state: World, why: string): void {
 }
 
 describe('pullReview', () => {
+  test('the push of the fixes gets ten minutes, not a short call', () => {
+    const push = flow(world()).steps.find((step) => step.name === 'push');
+    expect(push?.kind === 'remote' ? [push.delivery, push.runSeconds] : []).toEqual([
+      'lookup',
+      pushSeconds,
+    ]);
+  });
+
   test('at the default level it fixes and pushes every finding with no question and no wait, then posts one review that names the fixing commit', async () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);

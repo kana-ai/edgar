@@ -39,7 +39,14 @@ import {
   retook,
   watched,
 } from './cycle';
-import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
+import {
+  agentStep,
+  carry,
+  checksSeconds,
+  idempotent,
+  personWait,
+  pushSeconds,
+} from '../shared/define';
 import { deployed } from './deploy';
 import { again, conflicted, resolved, unstuck } from './catchup';
 import { ciHalted, recycled, repaired, unparked } from './ci';
@@ -236,6 +243,7 @@ export function draftSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       target: (state) => state.branch,
       call: (_context, state, _key, signal) => committed(ports, state, signal),
       lookup: (context, _key, signal) => commitFound(ports, context, signal),
+      runSeconds: pushSeconds,
     }),
     ...paceSteps(ports),
     defineRemoteStep({
@@ -328,6 +336,7 @@ export function repairSteps(ports: CardPorts): readonly Step<unknown, unknown>[]
       target: (state) => state.branch,
       call: (_context, state, _key, signal) => repushed(ports, state, signal),
       lookup: (context, _key, signal) => repushFound(ports, context, signal),
+      runSeconds: pushSeconds,
     }),
     defineLocalStep({
       name: 'ci-again',

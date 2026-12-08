@@ -72,9 +72,7 @@ describe('cardAnswer', () => {
   test('the steps that ready a checkout or run checks get hours, and every other remote step a short call', () => {
     const state = world();
     const remote = flow(state).steps.flatMap((step) =>
-      step.kind === 'remote' && step.delivery === 'idempotent' && step.runSeconds !== undefined
-        ? [[step.name, step.runSeconds]]
-        : [],
+      step.kind === 'remote' && step.runSeconds !== undefined ? [[step.name, step.runSeconds]] : [],
     );
     expect(remote).toEqual([['slot', checksSeconds]]);
   });

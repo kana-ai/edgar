@@ -6,7 +6,7 @@ import { cardRevise, reviseAgents } from '../../src/conversation/revise';
 import { ranOf } from '../../src/shared/messages';
 import { PullPushed } from '../../src/shared/state';
 import { cardToPr } from '../../src/card/workflow';
-import { checksSeconds } from '../../src/shared/define';
+import { checksSeconds, pushSeconds } from '../../src/shared/define';
 import { recorded } from '../fixtures/registries';
 import {
   drive,
@@ -128,17 +128,16 @@ function flow(state: World): Workflow {
 }
 
 describe('cardRevise', () => {
-  test('the steps that ready a checkout or run checks get hours, and every other remote step a short call', () => {
+  test('the steps that ready a checkout or run checks get hours, the push ten minutes, and every other remote step a short call', () => {
     const state = world();
     const remote = flow(state).steps.flatMap((step) =>
-      step.kind === 'remote' && step.delivery === 'idempotent' && step.runSeconds !== undefined
-        ? [[step.name, step.runSeconds]]
-        : [],
+      step.kind === 'remote' && step.runSeconds !== undefined ? [[step.name, step.runSeconds]] : [],
     );
     expect(remote).toEqual([
       ['slot', checksSeconds],
       ['check', checksSeconds],
       ['verify', checksSeconds],
+      ['commit', pushSeconds],
     ]);
   });
 
