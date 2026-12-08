@@ -2413,6 +2413,28 @@ describe('a check only a person can run', () => {
     expect(Date.parse(fresh ?? '')).toBeGreaterThan(first);
   });
 
+  test('close it on a forge that cannot close a pull request goes back to the merge wait with the end the question kept', async () => {
+    const state = await heldDraft();
+    const held = PullWatch.parse(state.stored.get('held'));
+    const world = ports(state);
+    const github = world.forges.get('github');
+    if (github === undefined) throw new Error('the world has no github forge');
+    const { close: _close, ...unclosing } = github;
+    const built = cardToPr({ ...world, forges: new Map([['github', unclosing]]) });
+    if (!built.ok) throw new Error(built.error.code);
+    state.answers.push({ answer: 'close_pull' });
+    const driven = await drive(built.value, state, held, 'held');
+    expect(driven.reached.slice(0, 5)).toEqual([
+      'held',
+      'held-heard',
+      'ready',
+      'ready-next',
+      'merge',
+    ]);
+    expect(state.log).not.toContain('forge:close');
+    expect(PullWatch.parse(state.stored.get('merge')).until).toBe(held.until);
+  });
+
   test('a push word the held draft does not take sends it back to the merge wait with its one reminder still due', async () => {
     const state = await heldDraft();
     const held = z.object({ remindAt: z.string() }).parse(state.stored.get('held'));

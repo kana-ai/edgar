@@ -723,8 +723,9 @@ export async function readied(
   if (!forge.ok) return forge;
   const pull = await forge.value.pull(state.project.repository, state.pull.number, signal);
   if (!pull.ok) return pull;
-  if (pull.value.state !== 'open') return ok(watchOf(state));
-  if (askedOn(state)?.close === true) return closedAsked(forge.value, state, signal);
+  if (pull.value.state !== 'open') return ok(await restingWatch(ports, context, state));
+  if (askedOn(state)?.close === true)
+    return closedAsked(ports, context, { forge: forge.value, state, signal });
   const { overrode: _overrode, ...fresh } = state;
   const judged = pull.value.headSha === state.head ? fresh : heldUnjudged(fresh);
   const members = await changeMembersOf(ports, context, judged);
@@ -749,18 +750,20 @@ export async function readied(
 
 /**
  * Closes the pull request a person asked to close, in answer to its held draft's question, and goes back to the merge wait, which hears the close and ends the run as for any pull request closed without a merge; a forge that cannot close one leaves it open, and the wait goes on.
- * @param forge The forge.
- * @param state The drafted state.
- * @param signal Stops the call.
- * @returns The merge wait's watch, or the failure of the close.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param asked The forge, the drafted state and what stops the call.
+ * @returns The merge wait's watch, with the end the question kept, or the failure of the close.
  */
 async function closedAsked(
-  forge: Forge,
-  state: DraftedState,
-  signal: AbortSignal,
+  ports: CardPorts,
+  context: StepContext,
+  asked: { readonly forge: Forge; readonly state: DraftedState; readonly signal: AbortSignal },
 ): Promise<Result<z.infer<typeof PullWatch>, CallFailure>> {
+  const { forge, state, signal } = asked;
   const closed = await forge.close?.(state.project.repository, state.pull.number, signal);
-  return closed === undefined || closed.ok ? ok(watchOf(state)) : closed;
+  if (closed !== undefined && !closed.ok) return closed;
+  return ok(await restingWatch(ports, context, state));
 }
 
 /**
@@ -921,6 +924,30 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
     ...(siblingsOf(state).length === 0 ? {} : { parts: true as const }),
     asked: true,
   };
+}
+
+/**
+ * The merge wait's watch for a run that goes back to it with no new decision, keeping the end of the merge wait or held draft's question it rested in last, so going back never restarts it: the later of the two, since a new decision only moves the end later; with no end before either kept one, or when neither reads, so the wait gets its own length.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param state The drafted state.
+ * @returns The watch.
+ */
+async function restingWatch(
+  ports: Pick<CardPorts, 'stored'>,
+  context: StepContext,
+  state: DraftedState,
+): Promise<z.infer<typeof PullWatch>> {
+  const ends = await Promise.all(
+    ['merge', 'held'].map(async (step) => {
+      const raw = await ports.stored(context, step);
+      const watch = raw.ok ? PullWatch.safeParse(raw.value) : undefined;
+      return watch?.success === true ? watch.data.until : undefined;
+    }),
+  );
+  const kept = ends.filter((end) => end !== undefined);
+  const until = kept.sort((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
+  return { ...watchOf(state), ...(until === undefined ? {} : { until }) };
 }
 
 /**
@@ -1787,7 +1814,7 @@ export async function reslotted(
   const { repository } = state.project;
   const pull = await forge.value.pull(repository, state.pull.number, signal);
   if (!pull.ok) return pull;
-  if (pull.value.state !== 'open') return ok(watchOf(state));
+  if (pull.value.state !== 'open') return ok(await restingWatch(ports, context, state));
   const head = await pushedHead(forge.value, state, signal);
   if (!head.ok) return head;
   const path = await ports.place(context, repository, head.value, signal);
