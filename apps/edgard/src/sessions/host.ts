@@ -38,7 +38,7 @@ import {
 } from '@edgar/runtime';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import type { RunVariables } from '../cards/environments';
+import type { RunEnvironments, RunVariables } from '../cards/environments';
 import { privateGoModules } from '../cards/toolchains';
 import { errors } from '../error';
 import type { ModelProxy } from './proxy';
@@ -90,6 +90,8 @@ export interface HostDependencies {
   readonly effects: HostEffects;
   /** The variables of a run's slot environment that this worker holds, which its sessions get under their own. */
   readonly variables: (run: RunId) => RunVariables;
+  /** Acquires again, before a session starts, the slot environment of a run that gave it back while it waited; any other run's session keeps what this worker holds. */
+  readonly resume: RunEnvironments['resume'];
 }
 
 /** What starts EDGAR's own program in a session from the root folder, as a helper of the host and not of the checkout. */
