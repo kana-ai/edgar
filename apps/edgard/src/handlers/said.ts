@@ -1,4 +1,4 @@
-import { Plan, TriageAnswer } from '@edgar/extension-workflows';
+import { Held, Plan, TriageAnswer, type HoldReason } from '@edgar/extension-workflows';
 import type { OutputOf, TimelineStep } from '@edgar/contracts';
 import { fromThrowing } from '@edgar/core';
 import type { stepRow } from '@edgar/database';
@@ -301,12 +301,69 @@ const stateReaders: ReadonlyMap<string, (output: unknown) => Summary | undefined
   ['opened', pullSaid],
 ]);
 
+/** The state a timed wait on other work stores as its input, of which only what it waits for is read. */
+const Waiting = z.object({ holding: Held });
+
+/** Why each run or pull request holds a wait, in the run page's words. */
+const holdWords = {
+  named: 'triage named it',
+  paths: 'its plan changes a path this plan changes',
+  targets: 'it fixes a package this card fixes',
+  change: 'it may make the same change',
+  lines: 'it changes some of the same lines differently',
+  opener: 'the run that opened the pull request is still working on it',
+  revision: 'a revision of the pull request is still pushing to it',
+  review: 'another review of the pull request is still pushing to it',
+} as const satisfies Record<HoldReason, string>;
+
 /**
- * Says what a step produced in plain sentences, read from its stored output.
+ * Reads what a timed wait on other work waits for, from its stored input.
+ * @param step The wait step.
+ * @returns The runs and pull requests that hold it and when it checks again, or undefined for a wait that recorded none.
+ */
+export function waitHeld(step: Step): z.output<typeof Held> | undefined {
+  if (step.kind !== 'wait') return undefined;
+  const parsed = Waiting.safeParse(step.input);
+  return parsed.success && parsed.data.holding.by.length > 0 ? parsed.data.holding : undefined;
+}
+
+/**
+ * Counts what holds a wait in words.
+ * @param count How many runs or pull requests hold it.
+ * @returns "another run or pull request" for one, else the count.
+ */
+export function holdersText(count: number): string {
+  return count === 1 ? 'another run or pull request' : `${count} other runs or pull requests`;
+}
+
+/**
+ * Says what a timed wait on other work waits for: how many runs or pull requests hold it and how many are listed when the record cut some, each listed one with its link and why it holds the run, and, while it still waits, when it checks again.
+ * @param held What the wait recorded.
+ * @param waiting Whether the wait is still under way.
+ * @returns The summary.
+ */
+function heldSaid(held: z.output<typeof Held>, waiting: boolean): Summary {
+  const { until, by, total = by.length } = held;
+  const shown = total > by.length ? `, ${by.length} shown` : '';
+  const line = waiting
+    ? `Held by ${holdersText(total)}${shown}. Checks again at ${until}.`
+    : `Waited for ${holdersText(total)}${shown}.`;
+  return said(
+    [line],
+    by.map((holder) => ({
+      text: `${holder.title}${holder.link === undefined ? '' : ` (${holder.link})`}: ${holdWords[holder.why]}`,
+    })),
+  );
+}
+
+/**
+ * Says what a step produced in plain sentences, read from its stored output, or, for a timed wait on other work, what it waits for, read from its stored input.
  * @param step The step.
  * @returns The summary, or undefined for a step with none or an output that does not read as one.
  */
 export function summaryOf(step: Step): Summary | undefined {
+  const held = waitHeld(step);
+  if (held !== undefined) return heldSaid(held, step.status === 'waiting');
   const agent = agentReaders.get(step.name);
   if (agent === undefined) return stateReaders.get(step.name)?.(step.output);
   const reply = Reply.safeParse(step.output);

@@ -21,6 +21,7 @@ import {
 import type { CardPorts } from '../shared/ports';
 import { closable, closedInPart, closeOffered, closed } from './close';
 import { handedOver } from './move';
+import { heldOf, overlapBudget, overlapCheckSeconds, released, runHolder, sameRun } from './claim';
 import { closeChecked, closeFields, disproof, isFinding, unconfirmedCommits } from './proof';
 import { forgeOf } from './push';
 import {
@@ -32,6 +33,7 @@ import {
   type Halt,
   type Handed,
   type Moved,
+  type OtherCard,
   type Triaged,
   type ProjectFacts,
 } from '../shared/state';
@@ -39,9 +41,11 @@ import { comment, halted, moved } from './tracker';
 import { carried, replyJson, Reply, reread } from '../shared/reply';
 import {
   factName,
+  namesCard,
   parseTriage,
   TriageAnswer,
   waitable,
+  waitSeconds,
   type PersonNeeds,
   type TriageVerdict,
 } from '../verdicts/triage';
@@ -425,9 +429,9 @@ async function personChecked(
 const personWork =
   'Triage handed this finding to a person, but it names no act only a person can do, such as access, money, production or an act that cannot be undone. The finding has a fix or triage was already asked once, so the card is worked.';
 
-/** Where triage's answer leads: the plan, the end of the run, triage again, or the wait for an earlier run. */
+/** Where triage's answer leads: the plan, the end of the run, triage again, the wait for an earlier run to plan, or the wait on a live earlier run a refused decline named. */
 type TriagedJump = Jump<
-  'analyze' | 'plan' | 'ended' | 'triage' | 'triage-wait',
+  'analyze' | 'plan' | 'ended' | 'triage' | 'triage-wait' | 'named-wait',
   | z.infer<typeof Triaged>
   | z.infer<typeof Halt>
   | z.infer<typeof Handed>
@@ -546,7 +550,7 @@ function ruling(
 }
 
 /**
- * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" closes the finding in its scanner on a team card when triage proposed it with a proof that held and its mount can, the main card and each other finding its batch carries, and otherwise tells the card what a person must do and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there, and goes back to triage once first when its proof did not hold, and is worked here when it still does not; a "nothing" or "person" with "elsewhere": true goes back once for a move with a proof or work, and is worked when triage gives it again; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
+ * Reads triage's answer: "work" goes on to the plan, and "nothing" tells the card why and ends the run, unless a commit it cites could not be confirmed on the default branch, or the card is a scanner finding and the decline cites no fact, when the card is worked instead; "person" closes the finding in its scanner on a team card when triage proposed it with a proof that held and its mount can, the main card and each other finding its batch carries, and otherwise tells the card what a person must do and ends the run; "review" tells the card the review it asked for is on the pull request and ends the run done, or goes to a person when Edgar could not ask for it; "move" hands a finding to the project it names, or works it here when it cannot go there, and goes back to triage once first when its proof did not hold, and is worked here when it still does not; a "nothing" or "person" with "elsewhere": true goes back once for a move with a proof or work, and is worked when triage gives it again; "wait" waits on time for the earlier run it names and triages again, telling nobody, and is worked with its reason when that run planned, ended or is not listed, or the run waited `waitLimit` times; a scanner finding's "nothing" Edgar refuses for want of a fact it could check, which names a live earlier run, waits on that run before it is worked, as `heldOrWorked` says. No person is asked first, since an assigned card means go. A reply that cannot be read goes back to triage once, and a second one counts as "person", so it waits on a person and is never declined.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or question joins.
  * @param reply Triage's reply.
@@ -566,7 +570,7 @@ export async function triaged(
   const back = sentBack(reply, stored.value, verdict);
   if (back !== undefined) return ok(back);
   const { reask: _reask, retriage: _retriage, ...seen } = stored.value;
-  const { reason, facts } = verdict;
+  const { reason } = verdict;
   const check = await personChecked(ports, context, seen, reply, verdict);
   if (check?.back !== undefined) return ok(retriage(reply, seen, check.back, stored.value.reask));
   const part =
@@ -576,32 +580,163 @@ export async function triaged(
   const note = check?.work ?? part;
   const work: Ruling | undefined =
     note === undefined ? undefined : { acted: 'work', why: `${reason}\n\n${note}` };
-  const { acted, why } = work ?? ruling(verdict, reply, seen);
+  return acting(ports, context, { seen, reply, verdict }, work ?? ruling(verdict, reply, seen));
+}
+
+/** What triage answered, once read: the state it was stored with, rid of its send-backs, its reply, and its decision. */
+interface Answered {
+  readonly seen: z.infer<typeof Seen>;
+  readonly reply: z.infer<typeof Confirmed>;
+  readonly verdict: TriageVerdict;
+}
+
+/**
+ * Acts on the decision Edgar took from triage's answer, as `triaged` says.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param answered What triage answered.
+ * @param taken The decision Edgar acts on and the reason it carries.
+ * @returns Where the run goes, or the failure.
+ */
+async function acting(
+  ports: CardPorts,
+  context: LocalContext,
+  answered: Answered,
+  taken: Ruling,
+): Promise<Result<z.infer<typeof Asking> | TriagedJump, CallFailure>> {
+  const { seen, reply, verdict } = answered;
+  const { acted, why } = taken;
   switch (acted) {
     case 'work':
-      return ok(
-        await worked(ports, context, {
-          ...seen,
-          ...namedOf(verdict),
-          reason: why,
-          replan: null,
-          facts: [...facts],
-        }),
-      );
+      return heldOrWorked(ports, context, seen, verdict, why);
     case 'person':
       return ok(await personHandled(ports, context, seen, verdict, reply.proven === true));
     case 'nothing':
-      return ok(await declined(ports, context, seen, acted, reason));
+      return ok(await declined(ports, context, seen, acted, verdict.reason));
     case 'review':
-      return ok(await handedToReview(ports, context, seen, reason, reply.review));
+      return ok(await handedToReview(ports, context, seen, verdict.reason, reply.review));
     case 'move':
       return movedOrWorked(ports, context, seen, verdict);
     case 'wait':
-      return ok(new Jump('triage-wait', { ...seen, waits: (seen.waits ?? 0) + 1 }));
+      return ok(new Jump('triage-wait', { ...seen, ...waitFor(ports, seen, verdict) }));
     default:
       acted satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * What a wait for an earlier run to plan keeps: one more wait counted, and, for the run page, the run triage named and when triage reads again.
+ * @param ports The ports, for the time.
+ * @param seen The state.
+ * @param verdict Triage's "wait".
+ * @returns The fields the wait's state takes.
+ */
+function waitFor(
+  ports: CardPorts,
+  seen: z.infer<typeof Seen>,
+  verdict: TriageVerdict,
+): Pick<z.infer<typeof Seen>, 'waits' | 'holding'> {
+  const { run } = verdict;
+  const named = run === undefined ? [] : seen.others.filter((other) => namesCard(other, run));
+  const by = named.map((other) => runHolder(other, 'named'));
+  return { waits: (seen.waits ?? 0) + 1, holding: heldOf(ports, waitSeconds, by) };
+}
+
+/** A link written whole in a text, up to a space, a bracket or a quote. */
+const linkPattern = /https?:\/\/[^\s<>()[\]{}"'`]+/g;
+
+/**
+ * The live earlier run a scanner finding's "nothing" names when Edgar refuses it for want of a fact it could check: the card it names exactly in its own "run", or by an exact link in its reason, as `namesCard` reads a name, among the open cards read afresh, whose run has opened no pull request yet; none for any other answer, and none for a replay, which is never held.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the read joins.
+ * @param seen The state.
+ * @param verdict Triage's decision.
+ * @returns The named card, undefined, or the failure to tell a replay.
+ */
+async function namedLive(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  verdict: TriageVerdict,
+): Promise<Result<OtherCard | undefined, CallFailure>> {
+  if (verdict.decision !== 'nothing' || !isFinding(seen) || verdict.facts.length > 0)
+    return ok(undefined);
+  const links = [...verdict.reason.matchAll(linkPattern)].map(([link]) =>
+    link.replace(/[.,;:!?]+$/, ''),
+  );
+  const names = [...(verdict.run === undefined ? [] : [verdict.run]), ...links];
+  if (names.length === 0) return ok(undefined);
+  const replay = await ports.replay(context);
+  if (!replay.ok || replay.value) return replay.ok ? ok(undefined) : replay;
+  const others = await ports.others(context);
+  return ok(
+    others.find(
+      (other) => other.pull === undefined && names.some((name) => namesCard(other, name)),
+    ),
+  );
+}
+
+/**
+ * Works the card, unless Edgar refused a scanner finding's "nothing" for want of a fact it could check and that "nothing" names a live earlier run, as `namedLive` says: the run then waits on that run silently, its deadline clock stopped, within the 3 days every overlap wait of the run shares, as `overlapBudget` counts them, and triages again once that run opened its pull request or ended, so no plan is paid for a change a live run may already make. Once the days are spent it is worked as before. It never ends the run as covered, which only the line checks before review and at the claim do, and never keeps the named run for the check after the plan, which waits only for a run triage waited for.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the read and the stage join.
+ * @param seen The state.
+ * @param verdict Triage's decision.
+ * @param why The reason the worked card carries.
+ * @returns The jump to the wait, or on to the analysis or the plan, or the failure to tell a replay.
+ */
+async function heldOrWorked(
+  ports: CardPorts,
+  context: LocalContext,
+  seen: z.infer<typeof Seen>,
+  verdict: TriageVerdict,
+  why: string,
+): Promise<
+  Result<
+    Jump<'analyze' | 'plan' | 'named-wait', z.infer<typeof Triaged | typeof Seen>>,
+    CallFailure
+  >
+> {
+  const named = await namedLive(ports, context, seen, verdict);
+  if (!named.ok) return named;
+  const budget = overlapBudget(ports, seen, named.value !== undefined);
+  if (named.value !== undefined && budget.waits) {
+    const { overlapWaited: _waited, overlapFrom: _from, ...rest } = seen;
+    const holding = heldOf(ports, overlapCheckSeconds, [runHolder(named.value, 'named')]);
+    return ok(new Jump('named-wait', { ...rest, ...budget.kept, holding }));
+  }
+  const facts = [...verdict.facts];
+  const state = { ...seen, ...namedOf(verdict), reason: why, replan: null, facts };
+  return ok(await worked(ports, context, state));
+}
+
+/**
+ * After the wait on a live earlier run a refused decline named: reads the project's other open cards again; while that run is still open with no pull request, waits again, within the overlap days `overlapBudget` counts; once it opened its pull request or ended, or the days are spent, goes back to triage with the cards read again, with no record of the wait left, noting on the run's log a run that let it go; the run is matched by the same name the wait recorded, as `sameRun` says.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the read joins.
+ * @returns The jump back to triage or to the wait, or the failure.
+ */
+export async function namedAgain(
+  ports: CardPorts,
+  context: LocalContext,
+): Promise<Result<Jump<'triage' | 'named-wait', z.infer<typeof Seen>>, CallFailure>> {
+  const stored = await carried(ports, context, 'named-wait', Seen);
+  if (!stored.ok) return stored;
+  const { holding, overlapWaited: _waited, overlapFrom: _from, ...rest } = stored.value;
+  const others = [...(await ports.others(context))];
+  const named = holding?.by ?? [];
+  const holders = named.filter((holder) =>
+    others.some((other) => other.pull === undefined && sameRun(holder, other)),
+  );
+  const budget = overlapBudget(ports, stored.value, holders.length > 0);
+  const kept = { ...rest, ...budget.kept, others };
+  if (budget.waits)
+    return ok(
+      new Jump('named-wait', { ...kept, holding: heldOf(ports, overlapCheckSeconds, holders) }),
+    );
+  if (holders.length === 0) released(ports, context, named);
+  return ok(new Jump('triage', kept));
 }
 
 /**

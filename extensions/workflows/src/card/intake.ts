@@ -498,7 +498,7 @@ export async function analyzed(
 }
 
 /**
- * After triage waited for an earlier run of the project to plan: reads the project's other open cards again, with that run's plan or pull request when it has one now, and goes back to triage.
+ * After triage waited for an earlier run of the project to plan: reads the project's other open cards again, with that run's plan or pull request when it has one now, and goes back to triage with no record of the wait left.
  * @param ports The ports.
  * @param context The step's context, whose transaction the read joins.
  * @returns The jump back to triage with the cards read again, or the failure.
@@ -509,6 +509,7 @@ export async function reseen(
 ): Promise<Result<Jump<'triage', z.infer<typeof Seen>>, CallFailure>> {
   const stored = await carried(ports, context, 'triage-wait', Seen);
   if (!stored.ok) return stored;
+  const { holding: _holding, ...rest } = stored.value;
   const others = [...(await ports.others(context))];
-  return ok(new Jump('triage', { ...stored.value, others }));
+  return ok(new Jump('triage', { ...rest, others }));
 }

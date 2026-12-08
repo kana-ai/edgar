@@ -26,7 +26,7 @@ import { applyPrompt, discussPrompt, pullReviewPrompt } from '../shared/prompts'
 import { Reply } from '../shared/reply';
 import { chosen, discussed, noted, offered } from './answers';
 import { posted, reviewCollected } from './review';
-import { Opened, Posted, Unreviewable } from './state';
+import { Opened, Posted, Unreviewable, writerWaitSeconds } from './state';
 import {
   applied,
   caughtUp,
@@ -231,9 +231,6 @@ function talkSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
     }),
   ];
 }
-
-/** How long a review waits for the run that opened the pull request before it tries the claim again. */
-const writerWaitSeconds = 300;
 
 /**
  * The claim of the pull request's branch before the push, shown once, the wait while another run keeps the push off, which outlives the run's deadline as the wait on a person does, bounded by its own count, and the step after the wait, which tries the claim again unshown, so a review that waits shows one claim.

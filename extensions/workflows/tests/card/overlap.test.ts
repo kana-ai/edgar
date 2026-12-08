@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ok, type OpenPull } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { cardToPr } from '../../src/card/workflow';
+import { Planned } from '../../src/shared/state';
 import { ports, drive, world, type World } from '../shared/world';
 
 /** The requirements file both runs change. */
@@ -202,6 +203,80 @@ describe('the check after the plan against earlier open runs', () => {
     ]);
   });
 
+  test('records on its wait each earlier run that holds it, by its card title and link, why, and when it checks again, and keeps no record once it goes on', async () => {
+    const state = world();
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [{ ...earlier, pull: earlierPull }];
+      },
+    ];
+    await drive(flow(state, { reason: 'Raise the floors.' }), state, finding);
+    expect(state.stored.get('plan-overlap-wait')).toMatchObject({
+      holding: {
+        until: '2026-01-02T03:34:05.000Z',
+        by: [{ title: earlier.title, link: earlier.url, why: 'paths' }],
+      },
+    });
+    expect(state.stored.get('slot')).not.toHaveProperty('holding');
+  });
+
+  test('records at most 10 holders with each title cut to 1000 characters and their full count, and still waits', async () => {
+    const state = world();
+    const many = Array.from({ length: 11 }, (_unused, index) => ({
+      ...earlier,
+      title: index === 0 ? 'x'.repeat(1001) : `Upgrade ${index}`,
+      key: `ACME-${index}`,
+      url: `https://example.com/tracker/ACME-${index}`,
+    }));
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [];
+      },
+    ];
+    const workflow = flow(state, { reason: 'Raise the floors.' });
+    state.others = many;
+    const driven = await drive(workflow, state, finding);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('plan-overlap-wait');
+    expect(driven.reached).toContain('slot');
+    const holding = Planned.parse(state.stored.get('plan-overlap-wait')).holding;
+    expect(holding?.by).toHaveLength(10);
+    expect(holding?.by[0]?.title).toBe('x'.repeat(1000));
+    expect(holding?.total).toBe(11);
+  });
+
+  test('records the run triage waited for as named, and a run that shares only a fix target by that target', async () => {
+    const named = world();
+    const elsewhere = {
+      ...earlier,
+      targets: ['octo/example|npm|left-pad'],
+      paths: ['web/package.json'],
+    };
+    named.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [{ ...elsewhere, pull: earlierPull }];
+      },
+    ];
+    const first = flow(named, { reason: 'Covered.', run: earlier.url, decision: 'wait' });
+    named.others = [elsewhere];
+    await drive(first, named, finding);
+    expect(named.stored.get('plan-overlap-wait')).toMatchObject({
+      holding: { by: [{ title: earlier.title, link: earlier.url, why: 'named' }] },
+    });
+    const target = world();
+    target.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [];
+      },
+    ];
+    const second = flow(target, { reason: 'Raise the floors.' });
+    target.others = [{ ...earlier, paths: ['web/package.json'] }];
+    await drive(second, target, finding);
+    expect(target.stored.get('plan-overlap-wait')).toMatchObject({
+      holding: { by: [{ title: earlier.title, link: earlier.url, why: 'targets' }] },
+    });
+  });
+
   test('goes on at its next wake once the only earlier run that held it parks or ends, and names it on the log once', async () => {
     const state = world();
     state.effects['plan-overlap-wait'] = [
@@ -307,6 +382,24 @@ describe('the check after the plan against the open pull requests of its reposit
     expect(driven.reached.indexOf('plan-overlap-wait')).toBeLessThan(
       driven.reached.indexOf('slot'),
     );
+  });
+
+  test('records on its wait the pull request that may make the change, by its title and link', async () => {
+    const state = holding(stranded());
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.openLists.set('octo/example', ok({ pulls: [], complete: true }));
+      },
+    ];
+    const workflow = flow(state, { reason: 'Raise the floors.' });
+    state.others = [];
+    await drive(workflow, state, finding);
+    expect(state.stored.get('plan-overlap-wait')).toMatchObject({
+      holding: {
+        until: '2026-01-02T03:34:05.000Z',
+        by: [{ title: stranded().title, link: stranded().url, why: 'change' }],
+      },
+    });
   });
 
   test('never waits for one a run of its own card opened, which a retry takes over instead', async () => {

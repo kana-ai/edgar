@@ -38,6 +38,9 @@ export const catchUpLimit = 3;
 /** The most times a review waits for the run that opened the pull request to settle before it pushes: twelve waits of five minutes, an hour. */
 export const writerWaitLimit = 12;
 
+/** How long a review waits for the run that opened the pull request before it tries the claim again. */
+export const writerWaitSeconds = 300;
+
 /** A finding as the review posted it, under the id the review gives it, such as F1, with the forge id of its note when it went on lines, absent for one in the review's text. */
 const PostedFinding = Finding.extend({ note: z.string().min(1).max(100).exactOptional() });
 

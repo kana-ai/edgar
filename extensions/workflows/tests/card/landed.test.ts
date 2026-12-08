@@ -476,6 +476,15 @@ describe('a run that waited for an open run changing the same lines differently'
     return state;
   }
 
+  test('records on its wait before the claim the run it waits for, why and when it checks again', async () => {
+    const state = waitingOn(otherVersion);
+    await drive(flow(state), state, team);
+    expect(state.stored.get('overlap-wait')).toMatchObject({
+      holding: { by: [{ title: 'Bump minimatch to 3.1.1', link: mergedNear, why: 'lines' }] },
+    });
+    expect(JSON.stringify(state.stored.get('overlap-wait'))).toContain('"until":"');
+  });
+
   test('once that pull request merged the very same change, ends covered', async () => {
     const state = waitingOn(upgrade);
     const driven = await drive(flow(state), state, team);

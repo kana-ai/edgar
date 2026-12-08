@@ -98,6 +98,57 @@ describe('summaryOf', () => {
     ]);
   });
 
+  test('a wait on other work names each run or pull request that holds it, why, and when it checks again', () => {
+    const holding = {
+      until: '2026-01-02T03:34:05.000Z',
+      by: [
+        { title: 'Upgrade docling', link: 'https://example.com/tracker/ACME-3', why: 'named' },
+        { title: 'Bump docling', link: 'https://example.com/octo/example/pull/9', why: 'change' },
+        { title: 'Tidy requirements', why: 'paths' },
+      ],
+    };
+    const wait = stepRecord({
+      name: 'plan-overlap-wait',
+      kind: 'wait',
+      display: 'tool',
+      status: 'waiting',
+      input: { plan: {}, holding },
+    });
+    expect(summaryOf(wait)).toEqual({
+      lines: ['Held by 3 other runs or pull requests. Checks again at 2026-01-02T03:34:05.000Z.'],
+      items: [
+        { text: 'Upgrade docling (https://example.com/tracker/ACME-3): triage named it' },
+        {
+          text: 'Bump docling (https://example.com/octo/example/pull/9): it may make the same change',
+        },
+        { text: 'Tidy requirements: its plan changes a path this plan changes' },
+      ],
+    });
+    expect(summaryOf({ ...wait, input: { plan: {} } })).toBeUndefined();
+  });
+
+  test('a finished wait on other work says it no longer waits, and a cut list says how many held it', () => {
+    const by = [{ title: 'Upgrade docling', why: 'named' }];
+    const finished = stepRecord({
+      name: 'plan-overlap-wait',
+      kind: 'wait',
+      display: 'tool',
+      status: 'succeeded',
+      input: { holding: { until: '2026-01-02T03:34:05.000Z', by } },
+    });
+    expect(summaryOf(finished)?.lines).toEqual(['Waited for another run or pull request.']);
+    const cut = stepRecord({
+      name: 'plan-overlap-wait',
+      kind: 'wait',
+      display: 'tool',
+      status: 'waiting',
+      input: { holding: { until: '2026-01-02T03:34:05.000Z', by, total: 30 } },
+    });
+    expect(summaryOf(cut)?.lines).toEqual([
+      'Held by 30 other runs or pull requests, 1 shown. Checks again at 2026-01-02T03:34:05.000Z.',
+    ]);
+  });
+
   test('implement names its test and the command that runs it', () => {
     const named = { test: { name: 'TestHeaderTimeout', run: 'go test ./sidecar' } };
     expect(summaryOf(agent('implement', named))?.lines).toEqual([

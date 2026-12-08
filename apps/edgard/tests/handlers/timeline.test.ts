@@ -123,6 +123,45 @@ describe('timelineOf', () => {
     ]);
   });
 
+  test('tags a timed wait on other work by how many runs or pull requests hold it, and leaves a plain timed wait untagged', () => {
+    const waiting = runRecord({ status: 'waiting', waiting_on: 'time', wake_at: now });
+    const holder = { title: 'Upgrade docling', why: 'named' };
+    const wait = (by: { title: string; why: string }[]) =>
+      stepRecord({
+        name: 'plan-overlap-wait',
+        kind: 'wait',
+        display: 'tool',
+        status: 'waiting',
+        finished_at: null,
+        input: by.length === 0 ? {} : { holding: { until: '2026-01-01T10:35:10.000Z', by } },
+      });
+    expect([
+      timelineOf(waiting, [wait([holder])], now).stages[0]?.steps[0]?.tag,
+      timelineOf(waiting, [wait([holder, holder])], now).stages[0]?.steps[0]?.tag,
+      timelineOf(waiting, [wait([])], now).stages[0]?.steps[0]?.tag,
+    ]).toEqual([
+      { text: 'Held by another run or pull request', tone: 'wait' },
+      { text: 'Held by 2 other runs or pull requests', tone: 'wait' },
+      undefined,
+    ]);
+  });
+
+  test('a parked run at a wait on other work shows Parked, not the holders', () => {
+    const parked = runRecord({ status: 'parked', park_reason: 'Workflow changed' });
+    const wait = stepRecord({
+      name: 'plan-overlap-wait',
+      kind: 'wait',
+      display: 'tool',
+      status: 'waiting',
+      finished_at: null,
+      input: { holding: { until: '2026-01-01T10:35:10.000Z', by: [{ title: 'A', why: 'named' }] } },
+    });
+    expect(timelineOf(parked, [wait], now).stages[0]?.steps[0]?.tag).toEqual({
+      text: 'Parked',
+      tone: 'bad',
+    });
+  });
+
   test('tags a step that succeeded without doing what its name says', () => {
     const base = stepRecord({
       name: 'base',

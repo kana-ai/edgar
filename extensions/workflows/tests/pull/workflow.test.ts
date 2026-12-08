@@ -3088,6 +3088,27 @@ describe("a review's push to a pull request", () => {
     });
   });
 
+  test('records on its wait the pull request it waits to write to, why and when it tries again, and keeps no record once it pushes', async () => {
+    const state = world();
+    reviewing(state, [onHunk, offHunk]);
+    state.effects.fix = [fixTo('tree-2')];
+    state.writers = ['revision', 'claimed'];
+    const workflow = flow(
+      state,
+      (pull) => ({ ...pull, head: 'move-button' }),
+      [],
+      [],
+      'just_fix_it',
+    );
+    const driven = await drive(workflow, state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.stored.get('writer-wait')).toMatchObject({
+      holding: { by: [{ title: team.item.title, link: team.item.url, why: 'revision' }] },
+    });
+    expect(JSON.stringify(state.stored.get('writer-wait'))).toContain('"until":"');
+    expect(state.stored.get('push')).not.toHaveProperty('holding');
+  });
+
   test('gives the fixes up with why after an hour of a busy run, and pushes nothing', async () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);

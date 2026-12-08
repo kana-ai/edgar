@@ -338,6 +338,24 @@ describe('the claim before the branch', () => {
     expect(state.log.filter((line) => line === 'unheld:error_wait_released')).toHaveLength(1);
   });
 
+  test('records on its wait before review each claimed run that changes the same lines differently, why and when it checks again', async () => {
+    const state = world();
+    state.claims = [claimant(otherMinimatch)];
+    state.effects['early-wait'] = [
+      (now) => {
+        now.claims = [];
+      },
+    ];
+    await drive(flow(state, minimatch), state, team);
+    expect(state.stored.get('early-wait')).toMatchObject({
+      holding: {
+        until: '2026-01-02T03:34:05.000Z',
+        by: [{ title: claimant(otherMinimatch).title, link: otherPull, why: 'lines' }],
+      },
+    });
+    expect(state.stored.get('stage-review')).not.toHaveProperty('holding');
+  });
+
   test('goes on to review after waiting 3 days before it, and claims nothing there', async () => {
     const state = world();
     state.claims = [claimant(otherMinimatch)];
