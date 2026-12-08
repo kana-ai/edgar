@@ -340,9 +340,9 @@ export function findingLine(finding: Finding): string {
   return `${finding.id} ${finding.path}${span}${weight}${person}: ${finding.summary}`;
 }
 
-/** What every session that makes or checks a change is told of installs: its guard refuses them, so it spends no turn on one. */
+/** What every session that makes or checks a change is told of installs: its guard refuses the usual install commands of the package managers, so it spends no turn on one. */
 const installsRefused =
-  "Installing packages in this session is refused by its guard, so never spend turns on an install: dependencies come from the project's setup step and its checks.";
+  "The session's guard refuses the usual package-install commands of the project's package managers, so never spend turns on an install: dependencies come from the project's setup step and its checks.";
 
 /**
  * How the reviewer and the bouncer mark a finding only a person can check: they try the proof with what the session provides first, and mark a check for an environment only after an attempt failed, a guard refusal of what the check needs included, never from an assumption about what the session can reach, since that differs between deployments and projects.

@@ -2540,7 +2540,7 @@ describe('a check only a person can run', () => {
     }
     for (const prompt of [review, bounce, implement]) {
       expect(prompt).toContain(
-        "Installing packages in this session is refused by its guard, so never spend turns on an install: dependencies come from the project's setup step and its checks.",
+        "The session's guard refuses the usual package-install commands of the project's package managers, so never spend turns on an install: dependencies come from the project's setup step and its checks.",
       );
       expect(prompt).not.toMatch(/no containers|reaches the network|package registries/);
     }
