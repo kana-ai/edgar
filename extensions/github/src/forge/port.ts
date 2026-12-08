@@ -9,7 +9,7 @@ import { commit } from './commit';
 import { evidence } from './evidence';
 import { contains, hasCommit } from './compare';
 import { fileText } from './contents';
-import { close, editBody, findPull, label, openDraft, pull, ready, toDraft } from './pulls';
+import { close, editBody, findPull, label, open, pull, ready, toDraft } from './pulls';
 import { branch, branchProtected, head, repositoryPrivate } from './refs';
 import { dismissReview, replyNote, review } from './reviews';
 import { replyNotes } from './threads';
@@ -40,7 +40,7 @@ export function githubForge(context: GithubForgeContext): Forge {
     openPulls: (repository, signal) => openPulls(context, cache, repository, signal),
     patches: (repository, number, signal) => patches(context, cache, repository, number, signal),
     findPull: (repository, name, signal) => findPull(context, repository, name, signal),
-    openDraft: (request, signal) => openDraft(context, request, signal),
+    open: (request, signal) => open(context, request, signal),
     checks: (repository, sha, signal) => checks(context, repository, sha, signal),
     rerun: (repository, check, signal) => rerun(context, repository, check, signal),
     log: (repository, check, signal) => log(context, repository, check, signal),

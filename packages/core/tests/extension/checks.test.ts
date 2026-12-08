@@ -161,7 +161,7 @@ const forge: Forge = {
       state: 'merged',
     }),
   findPull: async () => ok(undefined),
-  openDraft: async () =>
+  open: async () =>
     ok({
       number: 1,
       url: 'https://example.com/1',

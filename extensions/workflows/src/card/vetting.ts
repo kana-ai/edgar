@@ -168,7 +168,7 @@ export async function vetted(
 }
 
 /**
- * Holds a card run's verdict for what its review left open when the loop stopped short of clean with no blocker left, as heldOpen says, so the pull request stays a draft that names each finding: the verdict keeps what is left open, so the hold is never read as one only for proof; a run whose loop came out clean keeps its verdict.
+ * Holds a card run's verdict for what its review left open when the loop stopped short of clean with no blocker left, as heldOpen says, so the pull request names each finding as open before merge: the verdict keeps what is left open, so the hold is never read as one only for proof; a run whose loop came out clean keeps its verdict.
  * @param vetting The verifier's verdict, or the one with the vet stage off.
  * @param state The reviewed state.
  * @returns The verdict.

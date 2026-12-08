@@ -100,7 +100,7 @@ None. Each workflow reaches the outside only through the mounts it uses: the for
 ## What it writes back
 
 - On the card: the "seen" reaction, comments, questions, EDGAR's own `edgar:` labels, and the status moves a feeder's `statuses` asks for.
-- On the forge: a branch, commits and a draft pull request, which it marks ready for review. It never merges.
+- On the forge: a branch, commits and a pull request ready for review, whose body names what is open before merge. It never merges.
 - On a person's pull request, from `pr.review`: one commit of its fixes, then one review that marks each finding fixed or open, with notes and suggestions on the open ones, and, for a finding it asked about, replies in its threads and one commit of each fix its author approved.
 - On the tracker, from `window.investigate` and `window.file`: new cards with the `incident` label, or comments on the open ones.
 - To the notifier: notices for people, such as questions and ready pull requests.

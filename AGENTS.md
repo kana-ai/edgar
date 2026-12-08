@@ -4,7 +4,7 @@ This file is for a coding agent that changes the EDGAR repository. Claude Code l
 
 ## What EDGAR is
 
-EDGAR turns work items from your tools (issues, cards, incidents) into reviewed draft pull requests that a person merges. It is a TypeScript monorepo on Bun 1.4.5: the `edgar` command line, the `edgard` server and engine, a web console, and extensions. Words are defined in the [glossary](docs/reference/glossary.md).
+EDGAR turns work items from your tools (issues, cards, incidents) into reviewed pull requests that a person merges. It is a TypeScript monorepo on Bun 1.4.5: the `edgar` command line, the `edgard` server and engine, a web console, and extensions. Words are defined in the [glossary](docs/reference/glossary.md).
 
 ## Read in this order
 

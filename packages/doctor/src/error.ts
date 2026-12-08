@@ -89,7 +89,7 @@ export const errors = {
   error_project_unverifiable: {
     kind: 'invalid',
     description:
-      'Project #{project} has CI turned off and no [[checks]], so its runs open draft pull requests that are never marked ready.',
+      'Project #{project} has CI turned off and no [[checks]], so nothing tests the pull requests its runs open, and each one says so under Open before merge.',
     fix: 'Add a [[checks]] entry to projects/#{project}/edgar.toml, or turn its repository CI back on.',
   },
   error_runtime_binary_unrunnable: {

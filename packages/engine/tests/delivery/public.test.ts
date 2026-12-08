@@ -152,7 +152,7 @@ const required: Forge = {
   pull: async () =>
     ok({ number: 1, url: 'u', head: 'h', headSha: 's', draft: false, state: 'open' }),
   findPull: async () => ok(undefined),
-  openDraft: async (request) => {
+  open: async (request) => {
     sent.push(request);
     return ok({ number: 1, url: 'u', head: 'h', headSha: 's', draft: true, state: 'open' });
   },
@@ -215,7 +215,7 @@ const { repositoryPrivate: _visibility, ...blind } = recorded;
  */
 async function draftAndCommit(forge: Forge, repository: RepositoryName): Promise<void> {
   const body = `${linkedCard} (Bug-fix)`;
-  await forge.openDraft({ repository, head: 'b', base: 'main', title: titled, body }, signal);
+  await forge.open({ repository, head: 'b', base: 'main', title: titled, body }, signal);
   await forge.editBody?.({ repository, pull: 1, body, operationId: 'o' }, signal);
   await forge.commit(
     { repository, branch: 'b', expectedHead: 'h', message: titled, files: [] },
@@ -352,7 +352,7 @@ describe('the forge word on visibility', () => {
   ] as const)('%s', async (_case, answers, title, count) => {
     sent.length = 0;
     const { forge, calls } = answering(answers);
-    await publicForge(forge, scrubberOf(forge, hosts, [declared])).openDraft(draft, signal);
+    await publicForge(forge, scrubberOf(forge, hosts, [declared])).open(draft, signal);
     expect(sent).toEqual([expect.objectContaining({ title })]);
     expect(calls.count).toBe(count);
   });
@@ -361,8 +361,8 @@ describe('the forge word on visibility', () => {
     sent.length = 0;
     const { forge, calls } = answering(['refused', 'private']);
     const wrapped = publicForge(forge, scrubberOf(forge, hosts, [declared]));
-    await wrapped.openDraft(draft, signal);
-    await wrapped.openDraft(draft, signal);
+    await wrapped.open(draft, signal);
+    await wrapped.open(draft, signal);
     expect(sent).toEqual([
       expect.objectContaining({ title: ': Upgrade tar' }),
       expect.objectContaining({ title: titled }),
@@ -379,7 +379,7 @@ describe('the key prefixes of the other trackers', () => {
     sent.length = 0;
     const none: KeySource = async () => ok([]);
     const forge = publicForge(recorded, scrubberOf(recorded, hosts, [none]));
-    await forge.openDraft({ ...draft, title: sentence }, signal);
+    await forge.open({ ...draft, title: sentence }, signal);
     expect(sent).toEqual([expect.objectContaining({ title: sentence })]);
   });
 
@@ -387,7 +387,7 @@ describe('the key prefixes of the other trackers', () => {
     sent.length = 0;
     const fromSettings: KeySource = async () => ok(['OPS']);
     const forge = publicForge(recorded, scrubberOf(recorded, hosts, [fromSettings]));
-    await forge.openDraft({ ...draft, title: sentence }, signal);
+    await forge.open({ ...draft, title: sentence }, signal);
     expect(sent).toEqual([expect.objectContaining({ title: 'ABC-123 and : use AES-256' })]);
   });
 
@@ -402,7 +402,7 @@ describe('the key prefixes of the other trackers', () => {
     };
     const forge = publicForge(recorded, scrubberOf(recorded, hosts, [lazy]));
     for (let write = 0; write < 3; write += 1)
-      await forge.openDraft({ ...draft, title: sentence }, signal);
+      await forge.open({ ...draft, title: sentence }, signal);
     expect(sent).toEqual([
       expect.objectContaining({ title: ' and : use ' }),
       expect.objectContaining({ title: ' and OPS-9: use AES-256' }),
@@ -442,7 +442,7 @@ describe('the age of the prefixes read from a tracker', () => {
     );
     for (const time of times) {
       clock.now = time;
-      await forge.openDraft({ ...draft, title }, signal);
+      await forge.open({ ...draft, title }, signal);
     }
     return calls.count;
   }

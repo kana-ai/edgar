@@ -97,7 +97,7 @@ workflow = "card.to-pr"
 trust = "team"
 ```
 
-The finding text stays fenced as untrusted data inside the prompt, so it never becomes an instruction. `trust` decides only whether the run may push a branch and open a draft pull request, and a person still merges.
+The finding text stays fenced as untrusted data inside the prompt, so it never becomes an instruction. `trust` decides only whether the run may push a branch and open a pull request, and a person still merges.
 
 An `open_source` or `docker_container` finding is a dependency to move. With `batch` on a team feeder, such findings of one sweep for a project share one run and one pull request. Code, secret and cloud findings each run alone. An `open_source` finding also names each package with its repository and ecosystem as a fix target, the ecosystem read from the manifest or lock file it names, so triage can tell a finding another run already fixes. A group that holds a `docker_container` finding names none, since the export does not say which system its package is from. See `batch` and fix targets in [`[[feeders]]`](../reference/configuration.md#feeders).
 

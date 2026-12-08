@@ -371,7 +371,7 @@ describe('revisedText', () => {
       }),
     ).toBe(
       [
-        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request stays a draft until the checks on that commit pass and I decide again on it.',
+        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -435,41 +435,33 @@ describe('reviewDoneSummary', () => {
 });
 
 describe('heldText', () => {
-  test.each([
-    ['opened', 'I opened my pull request the link as a draft because'],
-    ['kept', 'My pull request the link stays a draft after the latest push because'],
-    ['ready', 'My pull request the link should be a draft because'],
-  ] as const)('says how a held pull request stands: %s', (how, start) => {
-    expect(heldText('the link', 'No check ran', undefined, how)).toStartWith(start);
-  });
-
-  test('says plainly that a draft is not ready for review, after what to check', () => {
-    expect(heldText('the link', 'No check ran', 'Is the retry safe?', 'opened')).toBe(
-      'I opened my pull request the link as a draft because no check ran. What to check: Is the retry safe? It is a draft, not ready for review.',
+  test('says the held pull request is ready for review and names what a person decides before merge', () => {
+    expect(heldText('the link', 'No check ran', 'Is the retry safe?')).toBe(
+      'My pull request the link is ready for review. Open before merge: a person decides on it because no check ran. What to check: Is the retry safe?',
     );
-    expect(heldText('the link', 'No check ran', undefined, 'kept')).toEndWith(
-      'It is a draft, not ready for review.',
-    );
+    expect(heldText('the link', 'No check ran', undefined)).not.toContain('draft');
   });
 });
 
 describe('ciStoppedText', () => {
-  test('says a draft no check proved is not ready for review', () => {
+  test('says a pull request no check proved is ready for review, with that open before merge', () => {
     expect(
       ciStoppedText('the link', { reason: 'unproved', checks: [] }, 'My checks ran lint.'),
     ).toBe(
-      'I left my pull request the link as a draft: my checks proved nothing about it, since each one that ran fails on the base commit too or is advisory, or none ran while its CI fails only where the base commit fails too. My checks ran lint. It is a draft, not ready for review.',
+      'My pull request the link is ready for review. Open before merge: my checks proved nothing about it, since each one that ran fails on the base commit too or is advisory, or none ran while its CI fails only where the base commit fails too. My checks ran lint.',
     );
   });
 
-  test('says plainly that a draft CI could not vouch for is not ready for review', () => {
+  test('says plainly what CI could not vouch for, and never calls the pull request a draft', () => {
     const unverified = { reason: 'unverified', checks: [] } as const;
     const timedOut = { reason: 'timed_out', checks: ['build'] } as const;
+    const failed = { reason: 'real_failures', checks: ['build'] } as const;
     expect(ciStoppedText('the link', unverified, 'No check of mine ran.')).toBe(
-      'I left my pull request the link as a draft: this repository has no CI, so nothing has tested it. No check of mine ran. It is a draft, not ready for review.',
+      'My pull request the link is ready for review. Open before merge: this repository has no CI, so nothing has tested it. No check of mine ran.',
     );
-    expect(ciStoppedText('the link', timedOut, '')).toEndWith(
-      '(still waiting on build). It is a draft, not ready for review.',
+    expect(ciStoppedText('the link', timedOut, '')).toEndWith('(still waiting on build).');
+    expect(ciStoppedText('the link', failed, '')).toBe(
+      'CI failed on my pull request the link: build. Open before merge: those checks must pass.',
     );
   });
 });
