@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { parseTomlFile } from '../../src/workspace/toml';
 import {
+  DEFAULT_REGISTRY_HOSTS,
   type LimitsSection,
   ProjectFile,
   quietMinutes,
@@ -712,6 +713,31 @@ describe('setup steps in a project file', () => {
     });
   });
 
+  test('keep what a setup step writes, how long it may run and its folder, and leave writes unset when the file does', () => {
+    const text = `${project}[[setup]]\nname = "install"\nrun = "yarn install"\nwrites = "checkout"\ntimeout_seconds = 900\ncwd = "web"\n[[setup]]\nname = "native"\nrun = "make"\n`;
+    const parsed = parseTomlFile(path, text, ProjectFile);
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        setup: [
+          { name: 'install', writes: 'checkout', timeout_seconds: 900, cwd: 'web' },
+          { name: 'native' },
+        ],
+      },
+    });
+    expect(parsed.ok && parsed.value.setup[1]?.writes).toBeUndefined();
+  });
+
+  test.each([
+    ['a place to write it does not know', 'writes = "home"'],
+    ['no time to run', 'timeout_seconds = 0'],
+    ['more than two hours', 'timeout_seconds = 7201'],
+    ['a folder outside the repository', 'cwd = "../x"'],
+  ])('refuse a setup step with %s', (_case, key) => {
+    const text = `${project}[[setup]]\nname = "native"\nrun = "make"\n${key}\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({ ok: false });
+  });
+
   test('refuse two setup steps with one name, and more than 10', () => {
     const entry = '[[setup]]\nname = "native"\nrun = "make"\n';
     const twice = parseTomlFile(path, `${project}${entry}${entry}`, ProjectFile);
@@ -721,6 +747,45 @@ describe('setup steps in a project file', () => {
       (_entry, index) => `[[setup]]\nname = "step-${index}"\nrun = "true"\n`,
     ).join('');
     expect(parseTomlFile(path, `${project}${entries}`, ProjectFile)).toMatchObject({ ok: false });
+  });
+});
+
+describe('[sandbox] in a workspace file', () => {
+  const workspace = '[workspace]\nname = "team"\n';
+
+  test("a workspace file without [sandbox] yields today's registries", () => {
+    expect(parseTomlFile('edgar.toml', workspace, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { sandbox: { registry_hosts: [...DEFAULT_REGISTRY_HOSTS] } },
+    });
+  });
+
+  test('a list of registries replaces the defaults', () => {
+    const text = `${workspace}[sandbox]\nregistry_hosts = ["packages.example.com"]\n`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { sandbox: { registry_hosts: ['packages.example.com'] } },
+    });
+  });
+
+  test.each([
+    ['a scheme', '"https://registry.npmjs.org"'],
+    ['a path', '"registry.npmjs.org/simple"'],
+    ['a port', '"registry.npmjs.org:443"'],
+    ['a wildcard', '"*.npmjs.org"'],
+    ['one label only', '"localhost"'],
+    ['the same host twice', '"pypi.org", "pypi.org"'],
+  ])('refuse a registry host with %s', (_case, hosts) => {
+    const text = `${workspace}[sandbox]\nregistry_hosts = [${hosts}]\n`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({ ok: false });
+  });
+
+  test('refuse more than 50 registry hosts', () => {
+    const hosts = Array.from({ length: 51 }, (_host, index) => `"r${index}.example.com"`).join(
+      ', ',
+    );
+    const text = `${workspace}[sandbox]\nregistry_hosts = [${hosts}]\n`;
+    expect(parseTomlFile('edgar.toml', text, WorkspaceFile)).toMatchObject({ ok: false });
   });
 });
 

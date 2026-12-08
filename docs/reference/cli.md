@@ -686,7 +686,7 @@ edgar config apply --file edgar.toml|edgar.config.ts --base-sha256 <hash> --cont
 
 Role: admin.
 
-Applies a change to a settings file.
+Applies a change to a settings file. Each setting it changes goes into the audit log before the file is written; when the audit log cannot keep the change, it is refused with `error_settings_unwritable` and the file stays as it was.
 
 ### pause
 

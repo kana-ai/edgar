@@ -146,6 +146,7 @@ export const ProjectFacts = z.strictObject({
   private: z.boolean().default(false),
   configuration: json,
   analyze: z.boolean().default(false),
+  allowInstalls: z.boolean().default(false),
   neighbours: z
     .array(
       z.strictObject({

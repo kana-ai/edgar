@@ -452,6 +452,7 @@ function factsOf(project: Project, context: RecordsContext): Result<ProjectFacts
     protected: project.file.project.protected,
     notices: project.file.notices,
     analyze: project.file.project.analyze,
+    allowInstalls: project.file.project.allow_installs,
     neighbours: neighboursOf(project, context.projects),
     bugLabels: project.file.project.bug_labels,
     approvals: [...gatesFor(project.file.approvals)].filter(

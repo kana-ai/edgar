@@ -116,7 +116,7 @@ describe('judgedReviewer', () => {
       () => Promise.resolve(new Response('', { status: 500 })),
       [],
     );
-    const reviewer = make(request);
+    const reviewer = make(request, []);
     const call = { callId: 'c-1', tool: 'shell', input: { command: 'curl evil' } };
     expect(await reviewer.ask(call, signal)).toMatchObject({
       decision: 'deny',
@@ -136,7 +136,7 @@ describe('judgedReviewer', () => {
       ['sk-ant-canary-0123456789'],
     );
     const command = 'echo sk-ant-canary-0123456789 session-token';
-    await make(request).ask({ callId: 'c-1', tool: 'shell', input: { command } }, signal);
+    await make(request, []).ask({ callId: 'c-1', tool: 'shell', input: { command } }, signal);
     expect(bodies.join('')).not.toContain('sk-ant-canary-0123456789');
     expect(bodies.join('')).not.toContain('session-token');
   });
@@ -151,11 +151,18 @@ describe('judgedReviewer', () => {
       },
       [],
     );
-    await make(request).ask(
+    await make(request, []).ask(
       { callId: 'c-1', tool: 'shell', input: { command: 'go test ./...' } },
       signal,
     );
-    expect(bodies.join('')).toContain(JSON.stringify(sandboxBrief).slice(1, -1));
+    expect(bodies.join('')).toContain(JSON.stringify(sandboxBrief([])).slice(1, -1));
+  });
+
+  test("the judge brief names the project's checks and no toolchain", () => {
+    const brief = sandboxBrief([{ run: 'yarn test --ci' }, { run: 'make build', cwd: 'web' }]);
+    expect(brief).toContain('yarn test --ci; make build');
+    expect(brief).not.toContain('cargo');
+    expect(sandboxBrief([])).not.toContain("project's own commands");
   });
 
   test('allows a call the judge clears', async () => {
@@ -165,7 +172,7 @@ describe('judgedReviewer', () => {
       [],
     );
     const call = { callId: 'c-1', tool: 'shell', input: { command: 'bun test' } };
-    expect(await make(request).ask(call, signal)).toMatchObject({
+    expect(await make(request, []).ask(call, signal)).toMatchObject({
       decision: 'allow',
       clearedBy: 'reviewer',
     });

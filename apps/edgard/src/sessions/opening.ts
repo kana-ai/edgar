@@ -45,6 +45,7 @@ export interface PortDependencies {
         readonly base?: string;
         readonly project: string;
         readonly checks: readonly DeclaredCheck[];
+        readonly allowInstalls?: boolean;
         readonly stages: Stages;
         readonly seenCommit?: string;
         readonly protected?: readonly string[];
@@ -83,7 +84,10 @@ interface SessionReviewer {
 }
 
 /** Builds the reviewer of one session from its request. */
-export type ReviewerFactory = (request: AgentRequest) => SessionReviewer;
+export type ReviewerFactory = (
+  request: AgentRequest,
+  commands: readonly DeclaredCheck[],
+) => SessionReviewer;
 
 /** The port's own state: each runtime built once, and the sessions still open. */
 export interface PortState {
@@ -99,6 +103,7 @@ export interface Prepared {
   readonly slot: string;
   readonly project: string;
   readonly checks: readonly DeclaredCheck[];
+  readonly allowInstalls: boolean;
   readonly timeoutMinutes: number;
   readonly protected: readonly string[];
   readonly tools: readonly ToolName[];

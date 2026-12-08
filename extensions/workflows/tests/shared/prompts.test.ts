@@ -12,6 +12,7 @@ import {
   pullReviewPrompt,
   repairPrompt,
   reviewPrompt,
+  installsOf,
   revetPrompt,
   triagePrompt,
   vetPrompt,
@@ -57,6 +58,13 @@ function seenState(extra: Record<string, unknown> = {}) {
     project: world().project,
   });
 }
+
+describe('installsOf', () => {
+  test('a project that allows installs is not told they are refused; one that does not is', () => {
+    expect(installsOf({ allowInstalls: true })).toBe('');
+    expect(installsOf({ allowInstalls: false })).not.toBe('');
+  });
+});
 
 describe('triagePrompt', () => {
   test('tells triage the earlier fix did not hold when the run is a recurrence', () => {

@@ -42,9 +42,10 @@ import {
   type SandboxContract,
   type UnitLimits,
   mountedProviders,
-  registryTunnel,
+  registryTunnelOf,
   sealingKey,
   startTunnel,
+  type DeclaredCheck,
 } from '@edgar/runtime';
 import { chmodSync } from 'node:fs';
 import { basename, join } from 'node:path';
@@ -245,7 +246,8 @@ export function repositoryOf(
     return ok({
       repository,
       project: project.file.project.name,
-      checks: project.file.checks.map(({ run, cwd }) => ({ run, cwd })),
+      checks: declaredOf(project),
+      allowInstalls: project.file.project.allow_installs,
       stages: project.file.stages,
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(base === undefined ? {} : { base }),
@@ -362,6 +364,25 @@ async function memberKeysOf(
     key: key.value,
     seen: new Set(values.value),
   });
+}
+
+/**
+ * Lists the shell lines a project declares, which its sessions may run as they are, without the policy or the judge: its checks, then its setup steps.
+ * @param project The project.
+ * @returns Each line with the folder it runs from.
+ */
+export function declaredOf(project: Project): readonly DeclaredCheck[] {
+  return [...project.file.checks, ...project.file.setup].map(({ run, cwd }) => ({ run, cwd }));
+}
+
+/**
+ * Starts the registry tunnel on the registries the workspace names.
+ * @param workspace The loaded workspace.
+ * @param port The loopback port, 0 for a free one.
+ * @returns The running tunnel.
+ */
+function tunnelOf(workspace: Workspace, port: number): ReturnType<typeof startTunnel> {
+  return startTunnel(registryTunnelOf(workspace.file.sandbox.registry_hosts), port);
 }
 
 /**
@@ -602,7 +623,7 @@ export async function startSessions(
   const started = await modelProxyOf(settings, context, send);
   if (!started.ok) return err([started.error]);
   const proxy = started.value;
-  const tunnel = startTunnel(registryTunnel, settings.registryTunnelPort);
+  const tunnel = tunnelOf(workspace, settings.registryTunnelPort);
   const registryProxyUrl = `http://127.0.0.1:${tunnel.port}`;
   const folders = { slots: settings.slotsRoot, mirrors: settings.mirrorsRoot };
   const git = gitPortFor({ ...gitOptions(context.forges), warn: warningsOf(logger) });

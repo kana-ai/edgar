@@ -64,6 +64,7 @@ describe('the sessions wiring', () => {
         base: 'trunk',
         project: 'web',
         checks: [{ run: 'bun test', cwd: 'web' }],
+        allowInstalls: false,
         stages: {},
       },
     });

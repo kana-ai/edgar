@@ -114,6 +114,7 @@ function rootToml(preset: Preset): string {
     ...(preset.reminders === undefined ? [] : sectionOf('reminders', preset.reminders)),
     ...(preset.routing === undefined ? [] : sectionOf('routing', preset.routing)),
     ...(preset.checks === undefined ? [] : sectionOf('checks', preset.checks)),
+    ...(preset.sandbox === undefined ? [] : sectionOf('sandbox', preset.sandbox)),
     ...(preset.skills === undefined || preset.skills.length === 0
       ? []
       : sectionOf('agents', { skills: preset.skills })),
@@ -237,6 +238,7 @@ function projectToml(project: PresetProject): string {
     `name = ${toml(project.name)}`,
     ...(project.protected === undefined ? [] : [`protected = ${valueOf(project.protected)}`]),
     ...(project.analyze === true ? ['analyze = true'] : []),
+    ...(project.allow_installs === true ? ['allow_installs = true'] : []),
     ...(project.bug_labels === undefined ? [] : [`bug_labels = ${valueOf(project.bug_labels)}`]),
     ...repositories,
     ...feeders,

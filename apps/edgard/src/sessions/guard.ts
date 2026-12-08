@@ -50,6 +50,10 @@ const writesSlot = {
   'logs.read': false,
 } as const satisfies Record<OwnTool, boolean>;
 
+/** Why the shell refuses an install, the group a project with `allow_installs` drops. */
+const installReason =
+  'an install runs package code or writes outside the slot; dependencies come from the project setup step, and a Go module version from go get';
+
 /**
  * The shell commands every shell tool is denied, by why; a rule's first word must lead the command and the rest may come anywhere after it; shortcut: words only, so a command run through another (`env`, `sh -c`, a script) is not seen, and the sandbox stays the boundary; read the shell's syntax tree if a deny must hold on its own.
  */
@@ -100,30 +104,29 @@ const shellDenies = {
     'ftp',
     'socat',
   ].map((word) => [word]),
-  'an install runs package code or writes outside the slot; dependencies come from the project setup step, and a Go module version from go get':
-    [
-      ...['npm', 'pnpm', 'bun'].flatMap((tool) => [
-        [tool, 'install'],
-        [tool, 'i'],
-        [tool, 'add'],
-      ]),
-      ['npm', 'ci'],
-      ['yarn', 'install'],
-      ['yarn', 'add'],
-      ['pip', 'install'],
-      ['pip3', 'install'],
-      ['python', '-m', 'pip', 'install'],
-      ['python3', '-m', 'pip', 'install'],
-      ['go', 'install'],
-      ['cargo', 'install'],
-      ['gem', 'install'],
-      ['apt'],
-      ['apt-get'],
-      ['apk'],
-      ['brew'],
-      ['dnf'],
-      ['yum'],
-    ],
+  [installReason]: [
+    ...['npm', 'pnpm', 'bun'].flatMap((tool) => [
+      [tool, 'install'],
+      [tool, 'i'],
+      [tool, 'add'],
+    ]),
+    ['npm', 'ci'],
+    ['yarn', 'install'],
+    ['yarn', 'add'],
+    ['pip', 'install'],
+    ['pip3', 'install'],
+    ['python', '-m', 'pip', 'install'],
+    ['python3', '-m', 'pip', 'install'],
+    ['go', 'install'],
+    ['cargo', 'install'],
+    ['gem', 'install'],
+    ['apt'],
+    ['apt-get'],
+    ['apk'],
+    ['brew'],
+    ['dnf'],
+    ['yum'],
+  ],
   'the sandbox grants no privileges and may not be changed': [
     'sudo',
     'su',
@@ -193,30 +196,37 @@ export function pinnedTools(tools: readonly ToolName[]): readonly ToolName[] {
 /**
  * Builds the deny rules of one shell tool.
  * @param tool The shell tool.
+ * @param installs Whether installs are allowed, which drops their group.
  * @returns One rule per denied command, with its reason.
  */
-function shellDenyRules(tool: ToolName): readonly Rule[] {
-  return Object.entries(shellDenies).flatMap(([reason, commands]) =>
-    commands.map((args): Rule => ({ effect: 'deny', tool, args, reason })),
-  );
+function shellDenyRules(tool: ToolName, installs: boolean): readonly Rule[] {
+  return Object.entries(shellDenies)
+    .filter(([reason]) => !installs || reason !== installReason)
+    .flatMap(([reason, commands]) =>
+      commands.map((args): Rule => ({ effect: 'deny', tool, args, reason })),
+    );
 }
 
 /**
  * Builds a session's permission policy from the tools its agent names: each is allowed, a tool set to `ask` is also asked, each shell tool gets the shell deny rules, and the project's protected paths are denied to every write.
  * @param tools The agent's tools.
  * @param paths The slot and the project's protected globs; none by default.
+ * @param installs Whether the project's `allow_installs` lets its sessions install, which drops the install deny rules.
  * @returns The policy.
  */
 export function policyOf(
   tools: readonly ToolName[],
   paths: PathGlobs = { root: '/', globs: [] },
+  installs = false,
 ): PermissionPolicy {
   const allows = tools.map((tool): Rule => ({ effect: 'allow', tool }));
   const narrowed = tools.flatMap((tool): readonly Rule[] => {
     const effect: Effect = isOwnTool(tool) ? toolEffects[tool] : 'allow';
     return effect === 'allow' ? [] : [{ effect, tool }];
   });
-  const denies = tools.filter((tool) => shellTools.has(tool)).flatMap(shellDenyRules);
+  const denies = tools
+    .filter((tool) => shellTools.has(tool))
+    .flatMap((tool) => shellDenyRules(tool, installs));
   return {
     version: 1,
     rules: [...allows, ...narrowed, ...denies, ...protectedRules(tools, paths)],

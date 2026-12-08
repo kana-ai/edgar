@@ -288,7 +288,7 @@ describe('settingsChange', () => {
     ]);
   });
 
-  test('says the audit log did not keep a change it wrote, and still answers it written', async () => {
+  test('refuses a change the audit log cannot keep, and leaves the file as it was', async () => {
     const root = await workspaceWith(saved);
     const keepAudit: KeepAudit = async () =>
       err(problem(errors, 'error_settings_unwritable', { reason: 'database down' }));
@@ -296,12 +296,26 @@ describe('settingsChange', () => {
       { file: 'edgar.toml', baseSha256: hashOf(saved), content: renamed },
       admin,
     );
-    const checks = answer.ok ? answer.value.report.checks : [];
-    expect(checks.slice(-2).map((check) => [check.name, check.status])).toEqual([
-      ['audit', 'warn'],
-      ['restart', 'warn'],
-    ]);
-    expect(await Bun.file(join(root, 'edgar.toml')).text()).toBe(renamed);
+    expect(answer).toMatchObject({ ok: false, error: { code: 'error_settings_unwritable' } });
+    expect(await Bun.file(join(root, 'edgar.toml')).text()).toBe(saved);
+    expect(await readdir(root)).toEqual(['edgar.toml']);
+  });
+
+  test('the audit entry exists when the write fails half way', async () => {
+    const root = await workspaceWith(saved);
+    const entries: AuditEntry[] = [];
+    const keepAudit: KeepAudit = async (batch) => {
+      entries.push(...batch);
+      await rm(join(root, 'edgar.toml'));
+      await mkdir(join(root, 'edgar.toml', 'blocked'), { recursive: true });
+      return ok(undefined);
+    };
+    const answer = await createSettingsChange({ root, runDoctor: async () => report, keepAudit })(
+      { file: 'edgar.toml', baseSha256: hashOf(saved), content: renamed },
+      admin,
+    );
+    expect(answer).toMatchObject({ ok: false, error: { code: 'error_settings_unwritable' } });
+    expect(entries.map((entry) => entry.action)).toEqual(['setting.changed']);
   });
 
   test('refuses a change while another writer holds the lock, and leaves its lock alone', async () => {

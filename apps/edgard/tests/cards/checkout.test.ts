@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { err, ok, problem, runId as runIdSchema, type Problem, type Result } from '@edgar/core';
 import { gitPort, errors as runtimeErrors, type GitPort, type Slots } from '@edgar/runtime';
+import { errors } from '../../src/error';
 import { changeHash } from '@edgar/extension-workflows';
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -176,16 +177,16 @@ describe('the slot port', () => {
     expect(made.log).toEqual([]);
   });
 
-  test("readies the new slot of the run's project before answering it, keeps it when its setup did not finish, and readies nothing when git failed", async () => {
+  test("readies the new slot of the run's project before answering it, and readies nothing when git failed", async () => {
     const prepared: string[] = [];
     const prepare = async (
       path: string,
       project: string,
       given: AbortSignal,
       named?: string,
-    ): Promise<boolean> => {
+    ): Promise<Result<void, Problem>> => {
       prepared.push(`${path} ${project} ${String(given === signal)} ${named ?? ''}`);
-      return false;
+      return ok(undefined);
     };
     const port = slotOf(contextWith({ prepare }));
     expect(await port(step, 'octo/web', base, signal)).toEqual({ ok: true, value: slot.path });
@@ -198,6 +199,52 @@ describe('the slot port', () => {
       signal,
     );
     expect(prepared).toEqual([`${slot.path} web true ${run}`]);
+  });
+
+  test('a checkout whose setup failed is not handed to a session: a step that did not finish is tried again, anything else ends the step', async () => {
+    const unfinished = async () =>
+      err(problem(errors, 'error_setup_failed', { step: 'native', code: '2', output: 'none' }));
+    expect(
+      await slotOf(contextWith({ prepare: unfinished }))(step, 'octo/web', base, signal),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'error_setup_failed', retry: 'temporary', progress: 'not_sent' },
+    });
+    const uncached = async () =>
+      err(
+        problem(errors, 'error_setup_no_cache_folder', {
+          project: 'web',
+          reason: 'no cache folder is set',
+        }),
+      );
+    expect(
+      await slotOf(contextWith({ prepare: uncached }))(step, 'octo/web', base, signal),
+    ).toMatchObject({
+      ok: false,
+      error: { code: 'error_setup_no_cache_folder', retry: 'permanent' },
+    });
+  });
+
+  test('a slot environment another run holds at prepare waits, queued, as the checks do', async () => {
+    const busy = async () =>
+      err(
+        problem(errors, 'error_slot_environment_busy', {
+          run,
+          project: 'web',
+          reason: 'the pool is full',
+        }),
+      );
+    expect(
+      await slotOf(contextWith({ prepare: busy }))(step, 'octo/web', base, signal),
+    ).toMatchObject({
+      ok: false,
+      error: {
+        code: 'error_slot_environment_busy',
+        kind: 'unavailable',
+        retry: 'temporary',
+        queued: true,
+      },
+    });
   });
 
   test('refuses a run whose project now names another repository first', async () => {
@@ -307,9 +354,9 @@ describe('the merge port', () => {
   test('readies the checkout once, after the merge, so its tools and setup are those of the merged tree', async () => {
     const { git, calls } = mergeGit(ok(''), '');
     const readied: boolean[] = [];
-    const prepare = async (): Promise<boolean> => {
+    const prepare = async (): Promise<Result<void, Problem>> => {
       readied.push(calls.some((args) => args.includes('merge')));
-      return true;
+      return ok(undefined);
     };
     await mergeOf(contextWith({ git, prepare }))(
       step,
@@ -369,9 +416,9 @@ describe('the place port', () => {
   test('puts the checkout exactly at the head over anything it held, moves the saved ref there, reads HEAD back, and readies it after', async () => {
     const { git, calls } = placeGit(moved);
     const readied: boolean[] = [];
-    const prepare = async (): Promise<boolean> => {
+    const prepare = async (): Promise<Result<void, Problem>> => {
       readied.push(calls.some((args) => args.includes('rev-parse')));
-      return true;
+      return ok(undefined);
     };
     const made = slotsWith(ok(slot.path));
     const mirrors: string[] = [];
@@ -399,9 +446,9 @@ describe('the place port', () => {
   test('refuses a checkout whose HEAD is another commit after the reset, for the step to retry, and readies nothing', async () => {
     const { git } = placeGit(base);
     let readied = false;
-    const prepare = async (): Promise<boolean> => {
+    const prepare = async (): Promise<Result<void, Problem>> => {
       readied = true;
-      return true;
+      return ok(undefined);
     };
     const port = placeOf(contextWith({ git, prepare }));
     expect(await port(step, 'octo/web', moved, signal)).toMatchObject({

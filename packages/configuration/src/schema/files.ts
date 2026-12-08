@@ -85,6 +85,36 @@ export const DEFAULT_LIMITS = {
   min_free_disk_gb: 2,
 } as const;
 
+/** The package registries sessions and checks reach on port 443 when `[sandbox] registry_hosts` names none: Go's module proxy and checksum database, npm and Yarn, PyPI and crates.io. */
+export const DEFAULT_REGISTRY_HOSTS = [
+  'proxy.golang.org',
+  'sum.golang.org',
+  'registry.npmjs.org',
+  'registry.yarnpkg.com',
+  'pypi.org',
+  'files.pythonhosted.org',
+  'index.crates.io',
+  'static.crates.io',
+] as const;
+
+/** A host name a session's registry tunnel may reach on 443: lowercase labels joined by dots, with no scheme, path, port or wildcard. */
+const RegistryHost = z
+  .string()
+  .max(253, 'keep a host name to 253 characters')
+  .regex(
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/,
+    'name a host in lowercase, such as registry.npmjs.org, with no scheme, path, port or wildcard',
+  );
+
+/** `[sandbox]` of edgar.toml: the package registries sessions and checks reach on port 443, which replace the defaults when set. */
+const SandboxSection = z.strictObject({
+  registry_hosts: z
+    .array(RegistryHost)
+    .max(50, 'name at most 50 registry hosts')
+    .refine((hosts) => new Set(hosts).size === hosts.length, 'name each registry host once')
+    .default([...DEFAULT_REGISTRY_HOSTS]),
+});
+
 /**
  * A whole number from 1 to a ceiling, with the setting's default.
  * @param name The setting, for the message.
@@ -327,6 +357,7 @@ export const WorkspaceFile = z.strictObject({
     .default({ skills: [], skills_on_demand: false }),
   routing: z.strictObject({ default_project: ProjectName.optional() }).optional(),
   checks: ChecksSection.optional(),
+  sandbox: SandboxSection.default({ registry_hosts: [...DEFAULT_REGISTRY_HOSTS] }),
   workflows: WorkflowKnobs.default({}),
   modes: ModesSection.default({}),
 });
@@ -451,20 +482,38 @@ function command(noun: string, example: string) {
   });
 }
 
-/** The longest a check may run, in seconds: two hours. */
+/** The longest a check or a setup step may run, in seconds: two hours. */
 const MAX_CHECK_SECONDS = 7200;
+
+/**
+ * Builds the schema of how many seconds a check or a setup step may run.
+ * @param noun What the command is called in the messages.
+ * @returns The schema.
+ */
+function seconds(noun: string) {
+  return z
+    .int('set timeout_seconds to a whole number of seconds')
+    .min(1, `give a ${noun} at least 1 second; set timeout_seconds to 1 or more`)
+    .max(
+      MAX_CHECK_SECONDS,
+      `a ${noun} runs at most ${MAX_CHECK_SECONDS} seconds; lower timeout_seconds`,
+    )
+    .optional();
+}
+
+/** The folder inside the repository a check or a setup step runs in. */
+const folder = z
+  .string()
+  .regex(
+    /^(?!\.{1,2}(?:\/|$))(?!.*\/\.{1,2}(?:\/|$))[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/,
+    'name a folder inside the repository, such as web or services/api, with no .. and no leading /',
+  )
+  .optional();
 
 /** `[[checks]]` of a project file: a named command, whether a failure blocks the change, how long it may run, the paths it watches and the folder it runs in; a key left out takes its default when a run reads the project. */
 const check = command('check', 'unit-tests').extend({
   required: z.boolean('set required to true or false').optional(),
-  timeout_seconds: z
-    .int('set timeout_seconds to a whole number of seconds')
-    .min(1, 'give a check at least 1 second; set timeout_seconds to 1 or more')
-    .max(
-      MAX_CHECK_SECONDS,
-      `a check runs at most ${MAX_CHECK_SECONDS} seconds; lower timeout_seconds`,
-    )
-    .optional(),
+  timeout_seconds: seconds('check'),
   paths: z
     .array(
       z
@@ -474,16 +523,15 @@ const check = command('check', 'unit-tests').extend({
     )
     .max(20, 'name at most 20 path globs')
     .optional(),
-  cwd: z
-    .string()
-    .regex(
-      /^(?!\.{1,2}(?:\/|$))(?!.*\/\.{1,2}(?:\/|$))[A-Za-z0-9_][A-Za-z0-9._/-]{0,199}$/,
-      'name a folder inside the repository, such as web or services/api, with no .. and no leading /',
-    )
-    .optional(),
+  cwd: folder,
 });
 
-const setupStep = command('setup step', 'native-libraries');
+/** `[[setup]]` of a project file: a named command, what it may write, the project's cache (the default) or the checkout too, how long it may run and the folder it runs in; a key left out takes its default when a run reads the project. */
+const setupStep = command('setup step', 'native-libraries').extend({
+  writes: z.enum(['cache', 'checkout'], 'set writes to cache or checkout').optional(),
+  timeout_seconds: seconds('setup step'),
+  cwd: folder,
+});
 
 /** How long one turn of an agent step may run when its stage names no `timeout_minutes`: four hours, the most a session unit lives. */
 export const DEFAULT_STAGE_TIMEOUT_MINUTES = 240;
@@ -655,6 +703,7 @@ export const ProjectFile = z
         .max(50, 'protect at most 50 globs; cover a folder with one glob such as certs/**')
         .default([]),
       analyze: z.boolean().default(false),
+      allow_installs: z.boolean('set allow_installs to true or false').default(false),
       bug_labels: z
         .array(z.string().min(1).max(50))
         .min(1, 'list at least one bug label, or leave bug_labels out for "bug"')

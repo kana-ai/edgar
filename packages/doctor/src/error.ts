@@ -74,6 +74,18 @@ export const errors = {
       'Project #{project} has repositories but no [[checks]], so its pull requests open with no test run first.',
     fix: 'Add a [[checks]] entry with a name and a run command to projects/#{project}/edgar.toml.',
   },
+  error_project_checks_path_bound: {
+    kind: 'invalid',
+    description:
+      'Every [[checks]] entry of project #{project} sets paths, so a change outside those paths runs no check and is never proved.',
+    fix: 'Add a [[checks]] entry with no paths to projects/#{project}/edgar.toml, such as the build, lint and tests a developer runs on every change.',
+  },
+  error_project_installs_nothing: {
+    kind: 'invalid',
+    description:
+      'Project #{project} has no [[setup]] step and no check that installs, so its checks may run without the dependencies they need.',
+    fix: 'If the checks of #{project} need dependencies installed first, add a [[setup]] step to projects/#{project}/edgar.toml that installs them, such as yarn install --immutable.',
+  },
   error_project_unverifiable: {
     kind: 'invalid',
     description:
@@ -169,5 +181,11 @@ export const errors = {
     description:
       'Project #{project}: the check #{check} fails on the base commit, so it tests no change; first seen #{first} UTC, last seen #{last} UTC in the last 7 days, with #{lines}.',
     fix: 'Make #{check} pass on the base branch of #{project}: change its command in the [[checks]] of the project file, or the script it runs, so it matches the repository as it is now.',
+  },
+  error_project_mostly_unproved: {
+    kind: 'invalid',
+    description:
+      "Project #{project}: #{unproved} of its last #{runs} runs that reached verify had no check run, or only checks that prove nothing, so EDGAR's own checks rarely prove its changes.",
+    fix: 'Add checks to projects/#{project}/edgar.toml that run on every change and pass on the base branch, such as the build, lint and tests a developer runs.',
   },
 } as const satisfies ErrorCatalog;

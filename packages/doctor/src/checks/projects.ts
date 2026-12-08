@@ -28,15 +28,56 @@ function uncheckedWarning(project: Project): Check {
 }
 
 /**
- * Checks that every project names the `[[checks]]` run before its pull requests open, and names the projects whose repositories have CI turned off.
+ * Tells whether a project has checks and each one runs only when a change touches its paths, so most changes run none.
+ * @param project The project.
+ * @returns True when every check sets paths.
+ */
+function pathBound(project: Project): boolean {
+  const { checks } = project.file;
+  return checks.length > 0 && checks.every((check) => (check.paths ?? []).length > 0);
+}
+
+/** A check line that installs, or runs a tool that fetches its own dependencies. */
+const installing = /\binstall\b|\bnpm ci\b|\buv sync\b|\bgo (?:build|test|vet|mod)\b|\bcargo\b/;
+
+/**
+ * Tells whether a project has checks but nothing that installs what they need: no setup step and no check line that installs.
+ * shortcut: a check line is read by its words, so an install inside a script it calls is not seen; the warning's fix says to ignore it then.
+ * @param project The project.
+ * @returns True when nothing installs.
+ */
+function installsNothing(project: Project): boolean {
+  const { checks, setup } = project.file;
+  return checks.length > 0 && setup.length === 0 && !checks.some(({ run }) => installing.test(run));
+}
+
+/**
+ * Warns about one project by its code.
+ * @param code The catalog code, which names the project.
+ * @returns The warning for a project.
+ */
+function projectWarning(
+  code: 'error_project_checks_path_bound' | 'error_project_installs_nothing',
+): (project: Project) => Check {
+  return (project) =>
+    warning('projects', problem(errors, code, { project: project.file.project.name }));
+}
+
+/**
+ * Checks that every project names the `[[checks]]` run before its pull requests open, with one that runs on every change and something that installs what they need, and names the projects whose repositories have CI turned off.
+ * shortcut: a project whose every check sets paths is only a warning, since a doctor error fails a live deploy; make it an error for a repository with CI off once live workspaces are clean.
  * @param workspace The workspace, when it loaded.
- * @returns No line without projects; else one warning per project with no checks, or one pass.
+ * @returns No line without projects; else one warning per project with no checks, no check that always runs or nothing that installs, or one pass.
  */
 export function checkProjects(workspace: Workspace | undefined): readonly Check[] {
   const projects = workspace?.projects ?? [];
   if (projects.length === 0) return [];
-  const unchecked = projects.filter((project) => project.file.checks.length === 0);
-  if (unchecked.length > 0) return unchecked.map(uncheckedWarning);
+  const found = [
+    ...projects.filter((project) => project.file.checks.length === 0).map(uncheckedWarning),
+    ...projects.filter(pathBound).map(projectWarning('error_project_checks_path_bound')),
+    ...projects.filter(installsNothing).map(projectWarning('error_project_installs_nothing')),
+  ];
+  if (found.length > 0) return found;
   const quiet = projects.filter(ciOff).map((project) => project.file.project.name);
   const off = quiet.length === 0 ? '' : `; CI off for ${quiet.join(', ')}`;
   return [pass('projects', `checks set for ${projects.length}${off}`)];

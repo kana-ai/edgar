@@ -104,6 +104,7 @@ async function open(
       slot: slot.value.path,
       project: slot.value.project,
       checks: slot.value.checks,
+      allowInstalls: slot.value.allowInstalls,
       timeoutMinutes:
         request.timeoutMinutes ??
         slot.value.stages[request.step]?.timeout_minutes ??

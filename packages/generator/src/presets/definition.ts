@@ -11,11 +11,12 @@ export interface PresetRepository {
   readonly forge?: string;
 }
 
-/** A project `edgar init` writes, with the protected paths, analysis checkout, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts, added approvals, slot environment, dev stack and workflow knobs its edgar.toml carries; none unless set. */
+/** A project `edgar init` writes, with the protected paths, analysis checkout, whether its sessions may install, bug labels, feeders, setup steps, checks, routing aliases, log investigations, releases, stage timeouts, added approvals, slot environment, dev stack and workflow knobs its edgar.toml carries; none unless set. */
 export interface PresetProject {
   readonly name: string;
   readonly protected?: readonly string[];
   readonly analyze?: boolean;
+  readonly allow_installs?: boolean;
   readonly bug_labels?: readonly string[];
   readonly repositories: readonly PresetRepository[];
   readonly feeders?: ProjectFile['feeders'];
@@ -43,7 +44,7 @@ export interface PresetExtension {
   readonly source: 'built-in' | 'workspace';
 }
 
-/** What `edgar init` writes: a workspace name, its projects, its extensions and, when set, its access rules, workers, run limits, reminders, routing, the workspace scripts folder of its checks, the skills every agent loads, its workflow knobs and the tools of its run modes. */
+/** What `edgar init` writes: a workspace name, its projects, its extensions and, when set, its access rules, workers, run limits, reminders, routing, the workspace scripts folder of its checks, the registries its sessions reach, the skills every agent loads, its workflow knobs and the tools of its run modes. */
 export interface Preset {
   readonly workspace: string;
   readonly access?: AccessSection;
@@ -52,6 +53,7 @@ export interface Preset {
   readonly reminders?: NonNullable<WorkspaceFile['reminders']>;
   readonly routing?: NonNullable<WorkspaceFile['routing']>;
   readonly checks?: NonNullable<WorkspaceFile['checks']>;
+  readonly sandbox?: WorkspaceFile['sandbox'];
   readonly skills?: readonly string[];
   readonly workflows?: WorkspaceFile['workflows'];
   readonly modes?: WorkspaceFile['modes'];

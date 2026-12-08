@@ -10,7 +10,7 @@ import {
   type Result,
   type SlotEnvironment,
 } from '@edgar/core';
-import type { HostFacts } from '@edgar/runtime';
+import type { GitPort, HostFacts } from '@edgar/runtime';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -78,6 +78,19 @@ function providerOf(
 
 const quiet = { log: () => undefined };
 const stackUrl = { API_URL: 'http://127.0.0.1:3001' };
+
+/** A git port for setup steps that never write the checkout, so it is never read. */
+const unusedGit: GitPort = {
+  run: async () => {
+    throw new Error('no setup step here reads git');
+  },
+  exists: async () => false,
+  remove: async () => undefined,
+  folder: async () => {
+    throw new Error('no setup step here reads git');
+  },
+  lock: (_path, work) => work(),
+};
 
 describe('runEnvironments', () => {
   test("acquires a run's environment once, however many ask, and gives a project with no provider none", async () => {
@@ -281,8 +294,12 @@ describe('a run with a slot environment', () => {
     const log: string[] = [];
     const environments = runEnvironments(new Map([['web', providerOf(log, [stackUrl])]]), quiet);
     const context = checksContext(environments, log);
-    const prepare = prepareOf(async () => undefined, setupOf(context, [web]), environments);
-    expect(await prepare(slot.path, 'web', signal, run)).toBe(true);
+    const prepare = prepareOf(
+      async () => undefined,
+      setupOf(context, [web], unusedGit),
+      environments,
+    );
+    expect(await prepare(slot.path, 'web', signal, run)).toEqual(ok(undefined));
     const check = checksOf(context)(slot);
     expect(await check({ name: 'unit', run: 'bun test' }, signal)).toMatchObject({ ok: true });
     expect(await check({ name: 'live', run: 'bun run live' }, signal)).toMatchObject({ ok: true });
@@ -356,10 +373,10 @@ describe('a run with a slot environment', () => {
     const environments = runEnvironments(new Map([['web', providerOf(log, [stackUrl])]]), quiet);
     const prepare = prepareOf(
       async () => undefined,
-      async () => true,
+      async () => ok(undefined),
       environments,
     );
-    expect(await prepare(slot.path, 'web', signal)).toBe(true);
+    expect(await prepare(slot.path, 'web', signal)).toEqual(ok(undefined));
     expect(log).toEqual([]);
   });
 });

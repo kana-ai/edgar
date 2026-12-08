@@ -191,6 +191,64 @@ describe('the root edgar.toml', () => {
     });
   });
 
+  test('carries the registries sessions reach into the root edgar.toml, which parses back to the same values', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]\n',
+      '[sandbox]\nregistry_hosts = ["packages.example.com", "pypi.org"]\n',
+      '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const written = preset.ok
+      ? workspaceFiles(preset.value).find((file) => file.path === 'edgar.toml')
+      : undefined;
+    expect(parseTomlFile('edgar.toml', written?.content ?? '', WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { sandbox: { registry_hosts: ['packages.example.com', 'pypi.org'] } },
+    });
+  });
+
+  test('carries what a setup step writes, its timeout and its folder into a project edgar.toml that parses back to the same values', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]\n',
+      '[[projects]]\nname = "api"',
+      'repositories = ["https://github.com/example/api"]',
+      'setup = [{ name = "install", run = "yarn install", writes = "checkout", timeout_seconds = 900, cwd = "web" }]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const written = preset.ok
+      ? workspaceFiles(preset.value).find((file) => file.path === 'projects/api/edgar.toml')
+      : undefined;
+    const parsed: unknown = parseTomlFile('api.toml', written?.content ?? '', ProjectFile);
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        setup: [
+          {
+            name: 'install',
+            run: 'yarn install',
+            writes: 'checkout',
+            timeout_seconds: 900,
+            cwd: 'web',
+          },
+        ],
+      },
+    });
+  });
+
+  test('carries whether a project allows installs into its edgar.toml, which parses back to the same value', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]\n',
+      '[[projects]]\nname = "api"\nallow_installs = true',
+      'repositories = ["https://github.com/example/api"]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const written = preset.ok
+      ? workspaceFiles(preset.value).find((file) => file.path === 'projects/api/edgar.toml')
+      : undefined;
+    const parsed: unknown = parseTomlFile('api.toml', written?.content ?? '', ProjectFile);
+    expect(parsed).toMatchObject({ ok: true, value: { project: { allow_installs: true } } });
+  });
+
   test('carries how a feeder batches its findings into a project edgar.toml that parses back to the same values', () => {
     const text = [
       '[workspace]\nname = "team"\nextensions = ["github"]\n',
