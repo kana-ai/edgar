@@ -4,6 +4,8 @@ import { oldTlsAnswer, siteChecker, type Resolver } from '../../src/site/check';
 
 const signal = new AbortController().signal;
 
+const websites = ['example.com', 'intranet.example.com'];
+
 /**
  * A fake resolver that answers the same for every host, and the hosts it was asked about.
  * @param answer What it answers.
@@ -23,7 +25,7 @@ describe('siteChecker', () => {
     'checks nothing, and resolves nothing, for %p',
     async (name) => {
       const { resolve, hosts } = resolverOf(ok(['203.0.113.10']));
-      expect(await siteChecker(resolve)(name, signal)).toBeUndefined();
+      expect(await siteChecker(websites, resolve)(name, signal)).toBeUndefined();
       expect(hosts).toEqual([]);
     },
   );
@@ -32,7 +34,7 @@ describe('siteChecker', () => {
     'does not connect to a name that resolves to a local address: %p',
     async (addresses) => {
       const { resolve, hosts } = resolverOf(ok(addresses));
-      const checked = await siteChecker(resolve)('Intranet.Example.com', signal);
+      const checked = await siteChecker(websites, resolve)('Intranet.Example.com', signal);
       expect(hosts).toEqual(['intranet.example.com']);
       expect(checked).toEqual({
         host: 'intranet.example.com',
@@ -41,10 +43,38 @@ describe('siteChecker', () => {
     },
   );
 
+  test('checks nothing, and resolves nothing, when the mount lists no website', async () => {
+    const { resolve, hosts } = resolverOf(ok(['203.0.113.10']));
+    expect(await siteChecker([], resolve)('example.com', signal)).toBeUndefined();
+    expect(hosts).toEqual([]);
+  });
+
+  test('refuses a host the mount does not list, without resolving it', async () => {
+    const { resolve, hosts } = resolverOf(ok(['203.0.113.10']));
+    const checked = await siteChecker(['Example.com'], resolve)('shop.example.org', signal);
+    expect(checked).toEqual({
+      host: 'shop.example.org',
+      text: "Not checked: shop.example.org is not in this mount's websites.",
+    });
+    const nested = await siteChecker(['example.com'], resolve)('api.example.com', signal);
+    expect(nested?.text).toBe("Not checked: api.example.com is not in this mount's websites.");
+    expect(hosts).toEqual([]);
+  });
+
+  test('checks a listed website and its www. name', async () => {
+    const { resolve, hosts } = resolverOf(ok(['10.0.0.7']));
+    await siteChecker(['example.com'], resolve)('example.com', signal);
+    await siteChecker(['example.com'], resolve)('WWW.example.com', signal);
+    expect(hosts).toEqual(['example.com', 'www.example.com']);
+  });
+
   test('says so when the name does not resolve, or has no IPv4 address', async () => {
-    const failed = await siteChecker(resolverOf(err('ENOTFOUND')).resolve)('example.com', signal);
+    const failed = await siteChecker(websites, resolverOf(err('ENOTFOUND')).resolve)(
+      'example.com',
+      signal,
+    );
     expect(failed?.text).toBe('Not checked: the name did not resolve (ENOTFOUND).');
-    const none = await siteChecker(resolverOf(ok([])).resolve)('example.com', signal);
+    const none = await siteChecker(websites, resolverOf(ok([])).resolve)('example.com', signal);
     expect(none?.text).toBe('Not checked: the name has no IPv4 address.');
   });
 });

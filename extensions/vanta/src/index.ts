@@ -5,6 +5,7 @@ import { githubCredential, githubReader } from './client/github';
 import { session } from './client/token';
 import { vantaFeeder } from './feeder/poll';
 import { siteChecker } from './site/check';
+import { siteHost } from './site/name';
 
 export { session, type Session, type SessionContext } from './client/token';
 export { vantaFeeder, type VantaFeedContext } from './feeder/poll';
@@ -14,6 +15,12 @@ const repository = z
   .string()
   .max(140)
   .regex(/^[A-Za-z0-9-]{1,39}\/[A-Za-z0-9._-]{1,100}$/, 'use owner/name, such as acme/tools');
+
+/** A website a live check may reach: a plain DNS name, with no scheme, port or path. */
+const website = z
+  .string()
+  .max(253)
+  .refine((name) => siteHost(name) !== undefined, 'use a plain host name, such as www.example.com');
 
 /** The tests whose pull requests merged in an internal repository without an approval are deactivated in Vanta, and the reason Vanta records. */
 const internalPulls = z.strictObject({
@@ -57,7 +64,7 @@ function githubIssues(
     });
 }
 
-/** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again; each failing resource names the project the test routes to; with upstream set, a person's word deactivates them, and so do internal merges of the listed tests. */
+/** Vanta: failing compliance tests as work items, with their failing resources, archived when they pass again; each failing resource names the project the test routes to; with upstream set, a person's word deactivates them, and so do internal merges of the listed tests; a failing website listed in websites is checked live. */
 export const vanta = defineExtension({
   name: 'vanta',
   title: 'Vanta',
@@ -72,6 +79,7 @@ export const vanta = defineExtension({
       internalRepositories: z.array(repository).max(50).default([]),
       upstream: z.boolean().default(false),
       internalPulls: internalPulls.optional(),
+      websites: z.array(website).max(50).default([]),
     })
     .refine((options) => options.internalPulls === undefined || options.upstream, {
       message: 'internalPulls deactivates in Vanta; set upstream = true with it',
@@ -116,7 +124,7 @@ export const vanta = defineExtension({
       placement: { places: options.assets, defaultProject: options.defaultProject },
       internalRepositories: options.internalRepositories,
       upstream: options.upstream,
-      site: siteChecker(),
+      site: siteChecker(options.websites),
       log,
       ...github,
     });

@@ -263,14 +263,21 @@ async function checkedText(host: string, resolve: Resolver, signal: AbortSignal)
 }
 
 /**
- * Builds the checker of the websites failing resources name: https, old TLS and http, read-only, within five seconds a site; a failed step is a line of the text, never a failure.
+ * Builds the checker of the websites failing resources name: https, old TLS and http, read-only, within five seconds a site; a failed step is a line of the text, never a failure. It reaches only a listed website or its www. name, and checks nothing at all when none is listed.
+ * @param websites The websites a person listed on the mount.
  * @param resolve Resolves a host; the system resolver by default.
  * @returns The checker.
  */
-export function siteChecker(resolve: Resolver = resolved): SiteChecker {
+export function siteChecker(
+  websites: readonly string[],
+  resolve: Resolver = resolved,
+): SiteChecker {
+  const listed = websites.flatMap((website) => siteHost(website) ?? []);
   return async (name, signal) => {
     const host = siteHost(name);
-    if (host === undefined) return undefined;
+    if (host === undefined || listed.length === 0) return undefined;
+    if (!listed.some((website) => host === website || host === `www.${website}`))
+      return { host, text: `Not checked: ${host} is not in this mount's websites.` };
     const deadline = AbortSignal.any([signal, AbortSignal.timeout(checkMilliseconds)]);
     return { host, text: await checkedText(host, resolve, deadline) };
   };

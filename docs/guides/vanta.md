@@ -18,18 +18,20 @@ The `vanta` extension turns failing Vanta tests into work items, and fills one s
 - For each newly failing test it reads the first 100 failing resources, or 20 for a test in `internalPulls`, for at most 10 tests a poll.
 - When a newly failing test has resources, it also reads Vanta's lists of vulnerabilities and of the assets they are in, once a poll. A resource that is a vulnerability then carries its asset, such as an image or a repository, and the version that fixes it when Vanta names one.
 - The test's name, description, failure text, remediation text and resources are vendor text. Each is fenced as untrusted data.
-- A failing resource that is a website, which Vanta lists as `URL`, is checked live when its item opens, so triage and the planner see what the site does today, not only what Vanta says. The card then has a section `Live check of <host>:`, fenced as data, after the failing resources. See [Live check of a website](#live-check-of-a-website).
+- A failing resource that is a website, which Vanta lists as `URL`, is checked live when its item opens and the website is in `websites`, so triage and the planner see what the site does today, not only what Vanta says. The card then has a section `Live check of <host>:`, fenced as data, after the failing resources. See [Live check of a website](#live-check-of-a-website).
 - A resource whose name, or whose asset's name, is an internal repository, or starts with it and a character such as `#`, `/` or a space, is left out. A test whose resources read were all internal, with no more to read, is not raised.
 
 ### Live check of a website
 
-Vanta's TLS tests, such as an expired certificate, weak ciphers or no https redirect, name the website they test. What Vanta reports can be stale, or be about another address than the site people use. So when the item of such a test opens, EDGAR checks the site once, read-only, from the server:
+Vanta's TLS tests, such as an expired certificate, weak ciphers or no https redirect, name the website they test. What Vanta reports can be stale, or be about another address than the site people use. So when the item of such a test opens, EDGAR checks the site once, read-only, from the server, when you list it in `websites`:
 
 - **https:** a TLS handshake on port 443. It reports the protocol, whether the certificate chain verifies, and the day the certificate expires. Then `HEAD /` on the same connection, and the host it redirects to, since a redirect to another domain matters.
 - **TLS 1.0 and 1.1:** a handshake that offers only those. It reports `accepted`, `refused by the site` when the site ends the handshake (an alert or a reset), or `not tested` when the failure is on EDGAR's side.
 - **http:** `HEAD /` on port 80, with its status and `Location`.
 
 Each step that fails is a line of the text, such as `could not connect: ECONNREFUSED`, never a failed poll. The text has no timings, so it changes only when the site does.
+
+The check only reaches the websites a person lists in the mount's `websites` option, each a plain host name, and the same name with `www.` in front. With `websites` empty, the default, nothing is checked and no connection is opened. A failing website that is not listed gets the line `Not checked: <host> is not in this mount's websites.`, so triage knows nothing was checked.
 
 The check only reaches a plain public DNS name: no IP address, port, path or `localhost`. EDGAR resolves the name once and refuses it when any address is private, loopback or link-local. It then connects to the address it resolved, so a second DNS answer cannot move the check. Only IPv4 addresses are checked.
 
@@ -99,6 +101,7 @@ Some repositories never reach production, and their pull requests are merged wit
          assets: { 'registry/images/payments': 'api' },
          defaultProject: 'infra',
          internalRepositories: ['acme/tools'],
+         websites: ['example.com'],
        }),
      ],
    });
@@ -135,15 +138,16 @@ GITHUB_TOKEN=<a token that reads the organization>
 
 ## Options
 
-| Option                 | Type            | Default | Allowed values         | What it does                                                 |
-| ---------------------- | --------------- | ------- | ---------------------- | ------------------------------------------------------------ |
-| `assets`               | map of strings  | `{}`    | up to 200 entries      | Maps a resource's or asset's name to a project or its alias. |
-| `defaultProject`       | string          | none    | 1 to 80 characters     | The project a test falls back to.                            |
-| `internalRepositories` | list of strings | `[]`    | up to 50 `owner/name`  | Repositories whose resources are left out of a test.         |
-| `upstream`             | boolean         | `false` | `true`, `false`        | Lets a team member's word deactivate failing resources.      |
-| `internalPulls`        | object          | none    | `{ tests, reason }`    | Tests whose internal merges are deactivated in Vanta.        |
-| `internalPulls.tests`  | list of strings | none    | 1 to 50 Vanta test ids | The tests to look at.                                        |
-| `internalPulls.reason` | string          | none    | 1 to 300 characters    | The reason Vanta records.                                    |
+| Option                 | Type            | Default | Allowed values                                   | What it does                                                                                                           |
+| ---------------------- | --------------- | ------- | ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `assets`               | map of strings  | `{}`    | up to 200 entries                                | Maps a resource's or asset's name to a project or its alias.                                                           |
+| `defaultProject`       | string          | none    | 1 to 80 characters                               | The project a test falls back to.                                                                                      |
+| `internalRepositories` | list of strings | `[]`    | up to 50 `owner/name`                            | Repositories whose resources are left out of a test.                                                                   |
+| `upstream`             | boolean         | `false` | `true`, `false`                                  | Lets a team member's word deactivate failing resources.                                                                |
+| `websites`             | list of strings | `[]`    | up to 50 plain host names, such as `example.com` | The websites a [live check](#live-check-of-a-website) may reach, each also with `www.` in front. Empty checks nothing. |
+| `internalPulls`        | object          | none    | `{ tests, reason }`                              | Tests whose internal merges are deactivated in Vanta.                                                                  |
+| `internalPulls.tests`  | list of strings | none    | 1 to 50 Vanta test ids                           | The tests to look at.                                                                                                  |
+| `internalPulls.reason` | string          | none    | 1 to 300 characters                              | The reason Vanta records.                                                                                              |
 
 - `assets`: a key is the name of a resource, or of the asset a vulnerability is in, case aside, up to 500 characters. A name is tried whole, then without an image tag or digest (`:1.2`, `@sha256:...`) or a pull request number (`#12`), then by the last path segment of that. A resource not in the map routes by that last segment.
 - `defaultProject` is used when no label or text routes a test, before the workspace's `default_project`.
@@ -169,11 +173,11 @@ A mount can rename each variable with its second argument, as in [Extensions](..
 
 ## Hosts it reaches
 
-| Host                 | Why                                                                                                        |
-| -------------------- | ---------------------------------------------------------------------------------------------------------- |
-| `api.vanta.com`      | Vanta's API: tokens, tests and resources.                                                                  |
-| `api.github.com`     | Only with `internalPulls`: pull requests and reviews.                                                      |
-| Each failing website | Only for a resource Vanta lists as `URL`: the [live check](#live-check-of-a-website), on ports 443 and 80. |
+| Host                    | Why                                                                                                                                                                                                                  |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `api.vanta.com`         | Vanta's API: tokens, tests and resources.                                                                                                                                                                            |
+| `api.github.com`        | Only with `internalPulls`: pull requests and reviews.                                                                                                                                                                |
+| Each host in `websites` | Only the mount's `websites`, each also with `www.` in front, when one is a failing resource Vanta lists as `URL`: the [live check](#live-check-of-a-website), on ports 443 and 80. Nothing when `websites` is empty. |
 
 It uses these calls of Vanta's API:
 
