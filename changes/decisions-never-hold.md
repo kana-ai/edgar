@@ -1,0 +1,3 @@
+### Changed
+
+- A choice between behaviours is no longer left to a person. A finding counts as a check only a person can run only when it names what only a person has: `access`, such as credentials, money or production, or an `environment` EDGAR cannot reach, such as a physical device. Any other mark is an ordinary finding for the fixer. The implementer and the verifier decide a choice between behaviours themselves, taking the option that keeps the card's goal, is safest for users' data and matches the codebase elsewhere, and the pull request lists each one under "Decisions EDGAR made" with why. A verifier's hold that rests only on such decisions ships.

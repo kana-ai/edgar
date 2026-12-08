@@ -360,7 +360,7 @@ const hunked = [
 ].join('\n');
 
 /**
- * Sets the reviewer's findings and lets the bouncer uphold them all, with the diff that has one hunk and a checkout whose files read as the pull request's head.
+ * Sets the reviewer's findings and lets the bouncer uphold them all, with the diff that has one hunk, a pull request that changes each finding's file, and a checkout whose files read as the pull request's head.
  * @param state The world.
  * @param findings The reviewer's findings.
  */
@@ -368,7 +368,12 @@ function reviewing(state: World, findings: readonly Record<string, unknown>[]): 
   state.replies.review = JSON.stringify({ findings });
   const ids = findings.map((finding) => finding.id);
   state.replies.bounce = JSON.stringify({ upheld: ids, dropped: [], ...rated });
-  state.tree = { ...state.tree, text: hunked };
+  const paths = findings.flatMap((finding) =>
+    typeof finding.path === 'string' ? [finding.path] : [],
+  );
+  const changed = [...new Set([...state.tree.changed, ...paths])];
+  const recorded = [...new Set([...state.tree.recorded, ...paths])];
+  state.tree = { ...state.tree, text: hunked, changed, recorded };
   state.trees.set(head, { ...state.tree, changed: [] });
 }
 
@@ -787,7 +792,12 @@ describe('pullReview', () => {
   test('a finding only a person can check is posted open beside the others and never sent to the fixer', async () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
-    const person = { id: offHunk.id, evidence: 'The session has no database.', personCheck: true };
+    const person = {
+      id: offHunk.id,
+      evidence: 'The session has no database.',
+      personCheck: true,
+      personNeeds: 'environment',
+    };
     state.replies.bounce = JSON.stringify({ upheld: [onHunk.id, person], dropped: [], ...rated });
     state.effects.fix = [fixTo('tree-2')];
     const driven = await drive(fixing(state), state, team);
@@ -869,6 +879,60 @@ describe('pullReview', () => {
     expect(question.map((write) => write.desired)).toEqual([
       'F2 is still open. Reply `Apply F2` to apply it, or `Skip` to leave it open.',
     ]);
+  });
+
+  test('a finding in a file the pull request does not change is reported to its author and never fixed, beside the real defects dropped as outside it', async () => {
+    const state = world();
+    const elsewhere = {
+      id: 'b',
+      path: 'src/date.ts',
+      severity: 'major',
+      summary: 'The date is parsed in local time.',
+    };
+    const old = { id: 'c', path: 'src/legacy.ts', summary: 'The cache never expires.' };
+    reviewing(state, [onHunk]);
+    state.replies.review = JSON.stringify({ findings: [onHunk, elsewhere, old] });
+    const unrelated = { id: 'c', kind: 'unrelated', reason: 'Code the change never calls.' };
+    state.replies.bounce = JSON.stringify({ upheld: ['a', 'b'], dropped: [unrelated], ...rated });
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const prompt = fixPrompts(state).at(-1) ?? '';
+    expect(prompt).toContain('src/button.ts');
+    expect(prompt).not.toContain('src/date.ts');
+    const [review] = state.reviews;
+    expect(review?.body).toContain('The date is parsed in local time. Open.');
+    expect(review?.body).toContain(
+      'F2 is in code this pull request calls but does not change, so I did not change it on your branch.',
+    );
+    expect(review?.body).toContain('- The cache never expires (src/legacy.ts)');
+  });
+
+  test('a finding whose path is written another way than a changed file is fixed on its branch, never reported as outside it', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, path: './src/button.ts', severity: 'blocker' }]);
+    state.tree = { ...state.tree, changed: ['src/button.ts'], recorded: ['src/button.ts'] };
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(fixPrompts(state).at(-1) ?? '').toContain('src/button.ts');
+    const [review] = state.reviews;
+    expect(review?.body).toContain(`Double submit on Enter. Fixed in ${made.slice(0, 7)}.`);
+    expect(review?.body).not.toContain('calls but does not change');
+  });
+
+  test('a finding in a file past the first 200 the pull request changes is fixed on its branch, never reported as outside it', async () => {
+    const state = world();
+    const many = Array.from({ length: 200 }, (_, index) => `src/filler/${index}.ts`);
+    state.tree = { ...state.tree, changed: many, recorded: many };
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }]);
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(fixPrompts(state).at(-1) ?? '').toContain('src/button.ts');
+    const [review] = state.reviews;
+    expect(review?.body).toContain(`Double submit on Enter. Fixed in ${made.slice(0, 7)}.`);
+    expect(review?.body).not.toContain('calls but does not change');
   });
 
   test('a fix that would leave the pull request with no change at all pushes nothing and the run goes on', async () => {

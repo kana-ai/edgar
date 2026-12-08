@@ -3,23 +3,33 @@ import type { ReadyAction } from '../verdicts/ci';
 import { code, cutAtWord, plain, scrub, sentence, stripped } from '../shared/messages';
 import { partStatus } from './parts';
 import type { Plan } from './plan';
-import type { Finding, RoundFacts } from '../verdicts/review';
+import {
+  findingKey,
+  outsideFindings,
+  type DropKind,
+  type DroppedFinding,
+  type Finding,
+  type RoundFacts,
+} from '../verdicts/review';
 import type { PartPull } from '../shared/ports';
 import type { EvidenceEntry } from '../shared/state';
 import { advisoryText, failsOnBaseText, type VerifyOutcome } from '../verdicts/verify';
 
-/** The forge's CI as the body reports it: no CI, still running, the ready decision with the checks the head before reported that had not reported on this one when CI decided, or why CI stopped with the checks it names. */
+/** The forge's CI as the body reports it: no CI, still running, the ready decision with the checks it read on the head and the checks the head before reported that had not reported on this one when CI decided, or why CI stopped with the checks it names. */
 export type CiState =
   | { readonly kind: 'none' }
   | { readonly kind: 'running' }
-  | (ReadyAction & { readonly unreported?: readonly string[] })
+  | (ReadyAction & {
+      readonly unreported?: readonly string[];
+      readonly checks?: readonly { readonly name: string; readonly verdict: string }[];
+    })
   | {
       readonly kind: 'stopped';
       readonly reason: 'real_failures' | 'unverified' | 'timed_out';
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran with the lines a check failing on the base commit too fails with there, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk with the checks only a person can run, which a verdict from before them lacks, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, the pull request's head with the newest head the pictures are known to show, absent before the pull request opened, whether the project turns review off, the decisions before the plan, why the pull request stays a draft and what to check when the verifier held it, or null, and the other pull requests a reviewer reads beside it: the one closed without merging that made the same change, when a person asked for it again after it closed, one closed without merging that changed some of the same lines differently, one the run waited for that merged first, and the open ones that change some of the same lines differently, which the run waited for until the wait ran out. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran with the lines a check failing on the base commit too fails with there, the base proof, the review rounds, the real defects outside the change carried across a plan sent back, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk with the checks only a person can run, which a verdict from before them lacks, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, the pull request's head with the newest head the pictures are known to show, absent before the pull request opened, whether the project turns review off, the decisions before the plan, why the pull request stays a draft and what to check when the verifier held it, or null, and the other pull requests a reviewer reads beside it: the one closed without merging that made the same change, when a person asked for it again after it closed, one closed without merging that changed some of the same lines differently, one the run waited for that merged first, and the open ones that change some of the same lines differently, which the run waited for until the wait ran out. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -29,6 +39,7 @@ export interface BodyInput {
   readonly test: { readonly name: string } | null;
   readonly proof: 'fails_on_base' | 'not_a_bug';
   readonly rounds: readonly RoundFacts[];
+  readonly outsideDefects?: readonly Finding[];
   readonly untested: readonly { readonly what: string; readonly why: string }[];
   readonly closes: number | null;
   readonly alsoFixes: readonly { readonly title: UntrustedText; readonly url?: string }[];
@@ -40,6 +51,7 @@ export interface BodyInput {
     readonly risk: Plan['risk'];
     readonly riskReason: string;
     readonly personChecks?: readonly string[];
+    readonly decisions?: readonly { readonly what: string; readonly why: string }[];
   };
   readonly card: CardReference | undefined;
   readonly parts: readonly PartPull[];
@@ -67,6 +79,9 @@ const noCi = "This repository has no CI. Readiness rests on Edgar's own checks l
 
 const noCiNoChecks =
   'This repository has no CI, and Edgar ran no checks, so nothing ran this change.';
+
+const unran =
+  "No tests ran in CI: every check on the head commit skipped. Readiness rests on Edgar's own checks listed above.";
 
 const fault = 'The fault was reproduced before the change, and is gone after it.';
 
@@ -132,9 +147,12 @@ function ciLines(ci: CiState, checked: boolean): string[] {
         "Edgar marks this pull request ready for review only after the repository's CI passes.",
       ];
     case 'ready':
-      if (ci.basis === 'edgar_verify') return [none];
+      if (ci.basis === 'edgar_verify') return [(ci.checks ?? []).length > 0 ? unran : none];
       return [
         "The repository's CI passed on the head commit.",
+        ...skippedOf(ci).map(
+          (name) => `- ${code(name)} did not run on the head commit: it skipped.`,
+        ),
         ...ci.flaky.map((name) => `- ${code(name)} failed, then passed on a rerun.`),
         ...ci.baseFailing.map((name) => `- ${code(name)} fails on the base commit too.`),
         ...(ci.unreported ?? []).map(
@@ -148,6 +166,17 @@ function ciLines(ci: CiState, checked: boolean): string[] {
       ci satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * Names the CI checks that skipped on the head, which ran nothing and prove nothing.
+ * @param ci The ready decision, with the checks it read.
+ * @returns The names.
+ */
+function skippedOf(ci: Extract<CiState, { readonly kind: 'ready' }>): string[] {
+  return (ci.checks ?? [])
+    .filter((check) => check.verdict === 'skipped')
+    .map((check) => check.name);
 }
 
 /**
@@ -298,58 +327,108 @@ function unreadLines(rounds: readonly RoundFacts[]): string[] {
   ];
 }
 
-/** What the review rounds did, as the review fold tells it. */
+/** What the review rounds did, as the review fold tells it: the drops apart from the real defects found outside the change, each of which is named once however many rounds found it. */
 interface ReviewFacts {
   readonly fixed: readonly Finding[];
   readonly open: readonly Finding[];
-  readonly dropped: readonly Finding[];
+  readonly dropped: readonly DroppedFinding[];
+  readonly outside: readonly Finding[];
   readonly unread: readonly string[];
   readonly read: number;
 }
 
+/** The heading each kind of drop is listed under, in plain words; a drop stored before kinds existed is listed as dropped with no reason recorded, and the real defects outside the change come last under their own. */
+const dropHeadings = {
+  disproved: 'Checked and not a defect:',
+  unreproduced: 'Could not be reproduced:',
+  taste: 'A matter of taste, not a defect:',
+  duplicate: 'The same as another finding:',
+  unknown: 'Dropped by a second reading, reason not recorded:',
+} satisfies Record<Exclude<DropKind, 'unrelated'> | 'unknown', string>;
+
 /**
- * Reads what the review rounds did: the findings fixed, the ones still open, the ones a second reading set aside, the line for a review that did not read the final version, and how many rounds read the change.
- * @param rounds The review rounds, oldest first; every round but the last had its upheld findings fixed.
+ * Lists the findings a fix answered: each one a round upheld that the round after it did not uphold again, by path and summary, once each, and never one the last round upholds, so a finding still open is never called fixed, even after a round that skipped it.
+ * @param rounds The review rounds, oldest first.
+ * @returns The findings fixed.
+ */
+function fixedOf(rounds: readonly RoundFacts[]): Finding[] {
+  const fixed = new Map<string, Finding>();
+  rounds.slice(0, -1).forEach((round, index) => {
+    const again = new Set((rounds[index + 1]?.upheld ?? []).map(findingKey));
+    for (const finding of round.upheld)
+      if (!again.has(findingKey(finding))) fixed.set(findingKey(finding), finding);
+  });
+  for (const finding of rounds.at(-1)?.upheld ?? []) fixed.delete(findingKey(finding));
+  return [...fixed.values()];
+}
+
+/**
+ * Reads what the review rounds did: the findings fixed, the ones still open, the ones the bouncer dropped with their kinds, the real defects found outside the change, the line for a review that did not read the final version, and how many rounds read the change.
+ * @param input The review rounds, oldest first, and the real defects outside the change carried across a plan sent back.
  * @returns The facts.
  */
-function reviewFacts(rounds: readonly RoundFacts[]): ReviewFacts {
+function reviewFacts(input: Pick<BodyInput, 'rounds' | 'outsideDefects'>): ReviewFacts {
+  const { rounds } = input;
   return {
-    fixed: rounds.slice(0, -1).flatMap((round) => round.upheld),
+    fixed: fixedOf(rounds),
     open: rounds.at(-1)?.upheld ?? [],
-    dropped: rounds.flatMap((round) => round.dropped.map((entry) => entry.finding)),
+    dropped: rounds.flatMap((round) => round.dropped).filter((entry) => entry.kind !== 'unrelated'),
+    outside: outsideFindings(input),
     unread: unreadLines(rounds),
     read: rounds.filter((round) => round.unreviewed === null).length,
   };
 }
 
 /**
- * Sums up the review rounds, or says review is turned off: how many read the change with the findings upheld, fixed and dropped, then the findings fixed, the ones still open when a person shipped as it is, and each one a second reading set aside; "found nothing" only when the last review read the change and raised nothing at all.
+ * Lists the drops under the heading of their kind, each heading only when it has some, then the real defects outside the change.
+ * @param facts What the rounds did.
+ * @returns The lines.
+ */
+function droppedLines(facts: Pick<ReviewFacts, 'dropped' | 'outside'>): string[] {
+  const kinds = Object.entries(dropHeadings).flatMap(([kind, heading]) => {
+    const found = facts.dropped.filter((entry) => (entry.kind ?? 'unknown') === kind);
+    return found.length === 0 ? [] : ['', heading, ...listed(found.map((entry) => entry.finding))];
+  });
+  const outside = facts.outside.length === 0 ? [] : ['', outsideHeading, ...listed(facts.outside)];
+  return [...kinds, ...outside];
+}
+
+/** The heading of the real defects the review found in code the change neither touches nor calls. */
+const outsideHeading = 'Real defects found outside this change, not fixed here:';
+
+/**
+ * Sums up the review rounds, or says review is turned off: how many read the change with the findings upheld, fixed and dropped, and the real defects found outside the change, then the findings fixed, the ones still open when the review stopped short of clean, and the drops grouped by kind; "found nothing" only when the last review read the change and raised nothing at all.
  * @param facts What the rounds did.
  * @param off Whether the project turns review off, so no reviewer read the change.
  * @returns The lines of the fold.
  */
 function reviewLines(facts: ReviewFacts, off: boolean): string[] {
   if (off) return ['Review is turned off for this project, so no reviewer read this change.'];
-  const { fixed, open, dropped, unread, read } = facts;
+  const { fixed, open, dropped, outside, unread, read } = facts;
   const quiet = read > 0 && fixed.length === 0 && open.length === 0 && unread.length === 0;
+  const found = dropped.length + outside.length;
+  const elsewhere =
+    outside.length === 0 ? '' : `, ${counted(outside.length, 'real defect')} outside this change`;
   return [
     ...(read === 0
       ? []
       : [
-          `${counted(read, 'review round')}: ${counted(fixed.length + open.length, 'finding')} upheld, ${fixed.length} fixed, ${dropped.length} dropped.`,
+          `${counted(read, 'review round')}: ${counted(fixed.length + open.length, 'finding')} upheld, ${fixed.length} fixed, ${dropped.length} dropped${elsewhere}.`,
           '',
         ]),
     ...unread,
     ...(read === 0 && unread.length === 0 ? ['No review round ran on this change.'] : []),
-    ...(quiet && dropped.length === 0 ? ['The review found nothing to fix.'] : []),
-    ...(quiet && dropped.length > 0 ? ['Nothing was fixed after review.'] : []),
+    ...(quiet && found === 0 ? ['The review found nothing to fix.'] : []),
+    ...(quiet && found > 0 ? ['Nothing was fixed after review.'] : []),
     ...(fixed.length === 0 ? [] : ['Fixed after review:', ...listed(fixed)]),
     ...(open.length === 0
       ? []
-      : ['', "Still open, shipped as it is at a person's request:", ...listed(open)]),
-    ...(dropped.length === 0
-      ? []
-      : ['', 'Set aside by a second reading, not fixed:', ...listed(dropped)]),
+      : [
+          ...(fixed.length === 0 ? [] : ['']),
+          'Still open when the review stopped, not fixed:',
+          ...listed(open),
+        ]),
+    ...droppedLines(facts),
   ].filter((line, index) => index > 0 || line !== '');
 }
 
@@ -361,22 +440,23 @@ function reviewLines(facts: ReviewFacts, off: boolean): string[] {
  */
 function reviewSummary(facts: ReviewFacts, off: boolean): string {
   if (off) return 'turned off for this project';
-  const { fixed, open, dropped, unread, read } = facts;
+  const { fixed, open, dropped, outside, unread, read } = facts;
   if (read === 0) return 'no review read this change';
   const rounds = counted(read, 'round');
-  if (fixed.length + open.length + dropped.length + unread.length === 0)
+  if (fixed.length + open.length + dropped.length + outside.length + unread.length === 0)
     return `${rounds}, nothing to fix`;
   const parts = [
     `${fixed.length} fixed`,
     ...(open.length === 0 ? [] : [`${open.length} still open`]),
-    ...(dropped.length === 0 ? [] : [`${dropped.length} set aside`]),
+    ...(dropped.length === 0 ? [] : [`${dropped.length} dropped`]),
+    ...(outside.length === 0 ? [] : [`${outside.length} outside this change`]),
     ...(unread.length === 0 ? [] : ['the final version not reviewed']),
   ];
   return `${rounds}: ${parts.join(', ')}`;
 }
 
 /** What the review rounds of a change were, and whether its project turns review off. */
-type ReviewInput = Pick<BodyInput, 'rounds' | 'reviewOff'>;
+type ReviewInput = Pick<BodyInput, 'rounds' | 'reviewOff' | 'outsideDefects'>;
 
 /**
  * The review's summary and its lines, which its fold in the body and its comment on the pull request both show, so the two never tell a reviewer different things.
@@ -387,7 +467,7 @@ function reviewParts(input: ReviewInput): {
   readonly summary: string;
   readonly lines: string[];
 } {
-  const facts = reviewFacts(input.rounds);
+  const facts = reviewFacts(input);
   return {
     summary: `Code review - ${reviewSummary(facts, input.reviewOff)}`,
     lines: reviewLines(facts, input.reviewOff),
@@ -667,7 +747,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
 }
 
 /**
- * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, why it stays a draft when the verifier held it, each check a person must run before the merge, in the open, the issue it closes, the closed pull request it makes again, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of the code review whose summary says what it did, a fold of what was verified, a fold of what was not, and a fold with the rest.
+ * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, why it stays a draft when the verifier held it, each check a person must run before the merge, in the open, each choice between behaviours Edgar decided itself with why, the issue it closes, the closed pull request it makes again, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of the code review whose summary says what it did, a fold of what was verified, a fold of what was not, and a fold with the rest.
  * @param input The plan, the card, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters after the card's key, and the markdown body.
  */
@@ -683,6 +763,10 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     ...section(
       'Checks a person must run',
       (input.vetting.personChecks ?? []).map((check) => `- ${plain(check)}`),
+    ),
+    ...section(
+      'Decisions EDGAR made',
+      (input.vetting.decisions ?? []).map(({ what, why }) => `- ${plain(what)}: ${plain(why)}`),
     ),
     ...(input.closes === null ? [] : [`Closes #${input.closes}.`, '']),
     ...relatedLines(input),

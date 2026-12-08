@@ -271,7 +271,9 @@ async function contextOf(
   const comments = await newestComments(forge, repository, pull.number, now, signal);
   if (!comments.ok) return comments;
   const { comments: count, characters } = conversationLimits;
-  const failing = checks.value.filter((check) => check.verdict !== 'passed').slice(0, 50);
+  const failing = checks.value
+    .filter((check) => check.verdict !== 'passed' && check.verdict !== 'skipped')
+    .slice(0, 50);
   return ok({
     checks: failing.map(({ name, verdict }) => ({ name: name.slice(0, 200), verdict })),
     conversation: comments.value.slice(-count).map((comment) => comment.body.slice(0, characters)),

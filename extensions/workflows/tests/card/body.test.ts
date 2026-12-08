@@ -83,14 +83,14 @@ const rendered = [
   'Stop the button from submitting twice.',
   '',
   '<details>',
-  '<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>',
+  '<summary>Code review - 2 rounds: 1 fixed, 1 dropped</summary>',
   '',
   '2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
   '',
   'Fixed after review:',
   '- `src/button.ts`: Double submit on Enter.',
   '',
-  'Set aside by a second reading, not fixed:',
+  'Dropped by a second reading, reason not recorded:',
   '- `src/button.css`: The colour is off.',
   '',
   '</details>',
@@ -134,14 +134,14 @@ const opening = [
   'Stop the button from submitting twice.',
   '',
   '<details>',
-  '<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>',
+  '<summary>Code review - 2 rounds: 1 fixed, 1 dropped</summary>',
   '',
   '2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
   '',
   'Fixed after review:',
   '- `src/button.ts`: Double submit on Enter.',
   '',
-  'Set aside by a second reading, not fixed:',
+  'Dropped by a second reading, reason not recorded:',
   '- `src/button.css`: The colour is off.',
   '',
   '</details>',
@@ -222,6 +222,17 @@ describe('pullText', () => {
     expect(pullText(input).body).not.toContain('Checks a person must run');
   });
 
+  test('lists each choice between behaviours Edgar decided itself, with why, under its own heading', () => {
+    const decisions = [
+      { what: 'Refuse writes while a test layer is up', why: 'It keeps visitor data safe.' },
+    ];
+    const { body } = pullText({ ...input, vetting: { ...input.vetting, decisions } });
+    expect(body).toContain(
+      '**Decisions EDGAR made.**\n\n- Refuse writes while a test layer is up: It keeps visitor data safe.\n\n',
+    );
+    expect(pullText(input).body).not.toContain('Decisions EDGAR made');
+  });
+
   test('lists the files the last round changed, never the planned paths', () => {
     const { body } = pullText(input);
     expect(body).not.toContain('src/form.ts');
@@ -253,28 +264,62 @@ describe('pullText', () => {
     expect(clean).toContain(
       '<summary>Code review - 1 round, nothing to fix</summary>\n\n1 review round: 0 findings upheld, 0 fixed, 0 dropped.\n\nThe review found nothing to fix.\n\n</details>',
     );
+    const reset = { id: 'f3', path: 'src/form.ts', summary: 'The form resets early.' };
     const shipped = pullText({
       ...input,
       rounds: [
-        round(1, { upheld: [doubleSubmit] }),
+        round(1, { upheld: [reset, doubleSubmit] }),
         round(2, { upheld: [doubleSubmit], dropped: [{ finding: styling, reason: 'No.' }] }),
       ],
     }).body;
     expect(shipped).toContain(
       [
-        '<summary>Code review - 2 rounds: 1 fixed, 1 still open, 1 set aside</summary>',
+        '<summary>Code review - 2 rounds: 1 fixed, 1 still open, 1 dropped</summary>',
         '',
         '2 review rounds: 2 findings upheld, 1 fixed, 1 dropped.',
         '',
         'Fixed after review:',
+        '- `src/form.ts`: The form resets early.',
+        '',
+        'Still open when the review stopped, not fixed:',
         '- `src/button.ts`: Double submit on Enter.',
         '',
-        "Still open, shipped as it is at a person's request:",
-        '- `src/button.ts`: Double submit on Enter.',
-        '',
-        'Set aside by a second reading, not fixed:',
+        'Dropped by a second reading, reason not recorded:',
         '- `src/button.css`: The colour is off.',
       ].join('\n'),
+    );
+    const unfixed = pullText({
+      ...input,
+      rounds: [round(1, { upheld: [doubleSubmit] }), round(2, { upheld: [doubleSubmit] })],
+    }).body;
+    expect(unfixed).toContain(
+      '<summary>Code review - 2 rounds: 0 fixed, 1 still open</summary>\n\n2 review rounds: 1 finding upheld, 0 fixed, 0 dropped.\n\nStill open when the review stopped, not fixed:',
+    );
+  });
+
+  test('a finding a round skipped and the last round upheld again is open, never fixed, and one fixed twice counts once', () => {
+    const gap = pullText({
+      ...input,
+      rounds: [
+        round(1, { upheld: [doubleSubmit] }),
+        round(2),
+        round(3, { upheld: [doubleSubmit] }),
+      ],
+    }).body;
+    expect(gap).toContain(
+      '<summary>Code review - 3 rounds: 0 fixed, 1 still open</summary>\n\n3 review rounds: 1 finding upheld, 0 fixed, 0 dropped.\n\nStill open when the review stopped, not fixed:\n- `src/button.ts`: Double submit on Enter.',
+    );
+    const twice = pullText({
+      ...input,
+      rounds: [
+        round(1, { upheld: [doubleSubmit] }),
+        round(2),
+        round(3, { upheld: [doubleSubmit] }),
+        round(4),
+      ],
+    }).body;
+    expect(twice).toContain(
+      '<summary>Code review - 4 rounds: 1 fixed</summary>\n\n4 review rounds: 1 finding upheld, 1 fixed, 0 dropped.\n\nFixed after review:\n- `src/button.ts`: Double submit on Enter.\n',
     );
   });
 
@@ -340,7 +385,7 @@ describe('pullText', () => {
     expect(body).not.toContain('guides');
   });
 
-  test('a review whose findings were all set aside never says it found nothing, and names each one', () => {
+  test('a review whose findings were all dropped never says it found nothing, and names each one', () => {
     const dropped = [
       { finding: styling, reason: 'No.' },
       { finding: doubleSubmit, reason: 'No.' },
@@ -348,13 +393,13 @@ describe('pullText', () => {
     const { body } = pullText({ ...input, rounds: [round(1, { dropped })] });
     expect(body).toContain(
       [
-        '<summary>Code review - 1 round: 0 fixed, 2 set aside</summary>',
+        '<summary>Code review - 1 round: 0 fixed, 2 dropped</summary>',
         '',
         '1 review round: 0 findings upheld, 0 fixed, 2 dropped.',
         '',
         'Nothing was fixed after review.',
         '',
-        'Set aside by a second reading, not fixed:',
+        'Dropped by a second reading, reason not recorded:',
         '- `src/button.css`: The colour is off.',
         '- `src/button.ts`: Double submit on Enter.',
       ].join('\n'),
@@ -362,9 +407,47 @@ describe('pullText', () => {
     expect(body).not.toContain('found nothing');
   });
 
+  test('drops are listed by kind, a real defect outside the change under its own heading and never counted as dropped, and an old drop as before', () => {
+    const guard = { id: 'f3', path: 'lib/guard.ts', summary: 'The guard reaches another address.' };
+    const naming = { id: 'f4', path: 'src/button.ts', summary: 'Rename the handler.' };
+    const twin = { id: 'f5', path: 'src/button.ts', summary: 'Enter submits twice.' };
+    const dropped: RoundFacts['dropped'] = [
+      { finding: guard, reason: 'Code the change never calls.', kind: 'unrelated' },
+      { finding: styling, reason: 'No.' },
+      { finding: twin, reason: 'Same as f1.', kind: 'duplicate' },
+      { finding: naming, reason: 'Taste.', kind: 'taste' },
+      { finding: doubleSubmit, reason: 'The test passes.', kind: 'disproved' },
+    ];
+    const rounds = [round(1, { dropped })];
+    const { body } = pullText({ ...input, rounds });
+    const headings = [
+      'Checked and not a defect:',
+      'A matter of taste, not a defect:',
+      'The same as another finding:',
+      'Dropped by a second reading, reason not recorded:',
+      'Real defects found outside this change, not fixed here:',
+    ];
+    const places = headings.map((heading) => body.indexOf(`\n${heading}\n`));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((one, other) => one - other));
+    expect(body).not.toContain('Could not be reproduced:');
+    expect(body).toContain(
+      'Real defects found outside this change, not fixed here:\n- `lib/guard.ts`: The guard reaches another address.',
+    );
+    expect(body).toContain(
+      '<summary>Code review - 1 round: 0 fixed, 4 dropped, 1 outside this change</summary>',
+    );
+    expect(body).toContain(
+      '1 review round: 0 findings upheld, 0 fixed, 4 dropped, 1 real defect outside this change.',
+    );
+    expect(reviewComment({ rounds, reviewOff: false })).toStartWith(
+      'Code review - 1 round: 0 fixed, 4 dropped, 1 outside this change',
+    );
+  });
+
   test('the code review is its own fold before the checks, never inside More details, and its summary counts what it did', () => {
     const { body } = pullText(input);
-    const review = body.indexOf('<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>');
+    const review = body.indexOf('<summary>Code review - 2 rounds: 1 fixed, 1 dropped</summary>');
     expect(review).toBeGreaterThan(-1);
     expect(review).toBeLessThan(body.indexOf('<summary>Verified'));
     expect(body.slice(body.indexOf('<summary>More details</summary>'))).not.toContain(
@@ -392,9 +475,9 @@ describe('pullText', () => {
 
   test('the review comment shows the same summary and lines as the fold', () => {
     const comment = reviewComment(input);
-    expect(comment.split('\n')[0]).toBe('Code review - 2 rounds: 1 fixed, 1 set aside');
+    expect(comment.split('\n')[0]).toBe('Code review - 2 rounds: 1 fixed, 1 dropped');
     expect(pullText(input).body).toContain(
-      `<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>\n\n${comment.split('\n').slice(2).join('\n')}\n\n</details>`,
+      `<summary>Code review - 2 rounds: 1 fixed, 1 dropped</summary>\n\n${comment.split('\n').slice(2).join('\n')}\n\n</details>`,
     );
   });
 
@@ -413,6 +496,28 @@ describe('pullText', () => {
       'This repository has no CI.',
     );
     expect(pullText(input).body).not.toContain('no CI');
+  });
+
+  test('says plainly that no tests ran in CI when every CI check skipped, never that the repository has no CI', () => {
+    const skipped = [{ name: 'scan', verdict: 'skipped' as const }];
+    const { body } = pullText({
+      ...input,
+      ci: { kind: 'ready', basis: 'edgar_verify', flaky: [], baseFailing: [], checks: skipped },
+    });
+    expect(body).toContain('No tests ran in CI');
+    expect(body).not.toContain('no CI');
+  });
+
+  test('names each CI check that skipped beside the ones that passed', () => {
+    const checks = [
+      { name: 'scan', verdict: 'skipped' as const },
+      { name: 'unit', verdict: 'passed' as const },
+    ];
+    const { body } = pullText({
+      ...input,
+      ci: { kind: 'ready', basis: 'forge', flaky: [], baseFailing: [], checks },
+    });
+    expect(body).toContain('- `scan` did not run on the head commit: it skipped.');
   });
 
   test('quotes the lines a check failing on the base commit too fails with there, after what ran', () => {

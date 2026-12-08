@@ -482,7 +482,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       (next) => {
         next.replies.bounce = JSON.stringify({
           upheld: [],
-          dropped: [{ id: 'f1', reason: 'Fixed.' }],
+          dropped: [{ id: 'f1', kind: 'disproved', reason: 'Fixed.' }],
           risk: 'low',
           riskReason: 'Only a constant moved',
         });
@@ -518,6 +518,17 @@ describe("a revision passes the first change's gates, then hands its push to the
     const summary = notice?.kind === 'review_done' ? notice.summary : '';
     expect(summary).not.toBe('Applied the changes asked for in review.');
     expect(summary).toContain('Double submit on Enter');
+  });
+
+  test('a minor finding still upheld after the rounds the project allows is pushed held, never blocked, and reported as not done', async () => {
+    const state = await revisable();
+    state.limits = { ...state.limits, reviewPasses: 2 };
+    state.replies.review = majorFinding.replace('"major"', '"minor"');
+    state.replies.bounce = upheldOnce;
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed).toHaveLength(1);
+    expect(state.replied.get('reply:c-1')?.text ?? '').toContain('Not done:');
   });
 
   test('a point the reviser did not do is named as not done in the notice, never folded into the line that says all was performed', async () => {
@@ -607,6 +618,9 @@ describe("a revision passes the first change's gates, then hands its push to the
     ]);
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.filter((finding) => 'why' in finding || 'suggestion' in finding)).toEqual([]);
+    expect(rounds.flatMap((round) => round.dropped.map((entry) => entry.kind))).toContain(
+      'unreproduced',
+    );
   });
 
   test('a revision whose review came out clean hands over an empty left-open list, so it clears a hold an earlier revision left open', async () => {
@@ -738,7 +752,9 @@ describe("a revision passes the first change's gates, then hands its push to the
     state.replies.review = JSON.stringify({ findings: [] });
     state.replies.bounce = JSON.stringify({
       upheld: ['left-open-1'],
-      dropped: [{ id: 'left-open-2', reason: 'The cache key now includes the version.' }],
+      dropped: [
+        { id: 'left-open-2', kind: 'disproved', reason: 'The cache key now includes the version.' },
+      ],
       risk: 'low',
       riskReason: 'Only a constant moved',
     });
@@ -849,7 +865,14 @@ describe("a revision passes the first change's gates, then hands its push to the
       ],
     });
     state.replies.bounce = JSON.stringify({
-      upheld: [{ id: 'f1', evidence: 'The session has no database server.', personCheck: true }],
+      upheld: [
+        {
+          id: 'f1',
+          evidence: 'The session has no database server.',
+          personCheck: true,
+          personNeeds: 'environment',
+        },
+      ],
       dropped: [],
       risk: 'low',
       riskReason: 'Only a constant moved',
@@ -867,6 +890,96 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(replyOf(state)).toContain(
       'It is held for a person to run what my session cannot: No live run against a real database server (src/store.ts).',
     );
+  });
+
+  /** A reviewer that names a live run no session can make beside a major finding. */
+  const liveAndMajor = JSON.stringify({
+    findings: [
+      { id: 'f1', path: 'src/store.ts', severity: 'blocker', summary: 'No live run.' },
+      { id: 'f2', path: 'src/button.ts', severity: 'major', summary: 'Double submit on Enter.' },
+    ],
+  });
+
+  /** A bouncer that upholds both, f1 as a check only a person can run whose evidence names the unit check's command as the one that failed without the server. */
+  const liveUpheld = JSON.stringify({
+    upheld: [
+      {
+        id: 'f1',
+        evidence: 'Needs `bun test` against a real database server.',
+        personCheck: true,
+        personNeeds: 'environment',
+      },
+      'f2',
+    ],
+    dropped: [],
+    risk: 'low',
+    riskReason: 'Only a constant moved',
+  });
+
+  /** A verifier that ships and lifts f1 with the unit check that passed. */
+  const liftedByUnit = JSON.stringify({
+    untested: [],
+    risk: 'low',
+    riskReason: 'The unit check ran the store tests.',
+    verdict: 'ship',
+    lifted: [{ finding: 'f1', run: 'verify:unit' }],
+  });
+
+  /**
+   * Readies a revision whose reviewer and bouncer hold f1 for a person, whose fix leaves the review clean, and whose verifier lifts f1 with the unit check.
+   * @param review The reviewer's first reply.
+   * @returns The state.
+   */
+  async function liftedRevision(review: string) {
+    const state = await revisable();
+    state.replies.review = review;
+    state.replies.bounce = liveUpheld;
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({
+          upheld: [],
+          dropped: [],
+          risk: 'low',
+          riskReason: 'Only a constant moved',
+        });
+      },
+    ];
+    state.replies.vet = liftedByUnit;
+    return state;
+  }
+
+  test('a verifier lifting a check that needs an environment with the passed check its evidence names as the one that failed keeps the check held', async () => {
+    const state = await liftedRevision(liveAndMajor);
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed[0]?.pushed).toMatchObject({
+      vetting: { verdict: 'hold', lifted: [], personChecks: ['No live run (src/store.ts)'] },
+    });
+  });
+
+  test('a verifier lifting a check only a person can run with a passed check its summary names, on the tree the last round read, pushes with the check lifted', async () => {
+    const named = liveAndMajor.replace('No live run.', 'No live `bun test` run.');
+    const state = await liftedRevision(named);
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed[0]?.pushed).toMatchObject({ vetting: { verdict: 'ship' } });
+    expect(state.handed[0]?.pushed).not.toHaveProperty('vetting.personChecks');
+  });
+
+  test('a review loop that stopped short of clean ships a tree no recorded run speaks for, so a lift there keeps the check held', async () => {
+    const state = await revisable();
+    state.replies.review = liveAndMajor;
+    state.replies.bounce = liveUpheld;
+    state.replies.fix = JSON.stringify({
+      refusal: 'The second submit needs a change in another file',
+    });
+    state.replies.vet = liftedByUnit;
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed[0]?.pushed).toMatchObject({
+      vetting: { verdict: 'hold', lifted: [], personChecks: ['No live run (src/store.ts)'] },
+    });
   });
 
   test('a review that could not read the change twice pushes nothing, and says it could not read it', async () => {
@@ -1084,6 +1197,38 @@ describe('the words a revision says about its pull request', () => {
     expect(replyOf(state).split('\n')[0]).toEndWith(
       'The pull request stays a draft until the checks on that commit pass and I decide again on it.',
     );
+  });
+
+  test('a revision none of the checks covers is pushed, says no check of mine ran, and hands over that none ran, so the run that opened the pull request never readies it on my checks', async () => {
+    const state = await revisable();
+    const uncovered = [{ name: 'unit', run: 'bun test', paths: ['docs/**'] }];
+    state.project = { ...state.project, checks: uncovered };
+    expect((await drive(flow(state), state, comment)).failure).toBeUndefined();
+    expect(state.log).toContain('forge:commit');
+    const first = replyOf(state).split('\n')[0] ?? '';
+    expect(first).toContain(
+      "No check of mine ran on these edits: none of the project's checks covers the paths it changes.",
+    );
+    expect(first).not.toContain('passed');
+    const pushed = PullPushed.parse(state.handed[0]?.pushed);
+    expect(pushed.verify).toEqual({ verdict: 'no_checks', checks: [] });
+    const parent = world();
+    parent.project = { ...parent.project, ci: 'none' };
+    parent.checks = [[]];
+    parent.pulls = [pushed];
+    parent.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, pushed.head);
+      },
+    ];
+    const built = cardToPr(ports(parent));
+    if (!built.ok) throw new Error(built.error.code);
+    expect((await drive(built.value, parent, card)).failure).toBeUndefined();
+    const marks = parent.log.filter(
+      (entry) => entry === 'forge:ready' || entry === 'forge:toDraft',
+    );
+    expect(marks.at(-1)).toBe('forge:toDraft');
+    expect(parent.edits.at(-1)?.body).toContain('No check of mine ran on the latest push');
   });
 
   test('on a pull request that is ready now, as the forge has it, the reply says it is decided again once the checks pass, and may become a draft', async () => {

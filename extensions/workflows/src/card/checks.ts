@@ -58,7 +58,7 @@ async function applying(
 }
 
 /**
- * Runs the checks that apply to the change, then each failed one on the base commit, unless it passed there earlier in the run; a project whose checks all skip this change passes with none run.
+ * Runs the checks that apply to the change, then each failed one on the base commit, unless it passed there earlier in the run; a project whose checks all skip this change ran none, which is `no_checks`, never passed.
  * @param ports The ports.
  * @param state The proved state.
  * @param signal Stops the checks.
@@ -71,8 +71,6 @@ async function checkedOutcome(
 ): Promise<Result<VerifyOutcome, CallFailure>> {
   const due = await applying(ports, state, signal);
   if (!due.ok) return due;
-  if (due.value.length === 0 && state.project.checks.length > 0)
-    return ok({ verdict: 'passed', checks: [] });
   const ran = await runChecks(due.value, ports.checks(state.slot), signal);
   if (ran.verdict !== 'failed') return ok(ran);
   const passed = new Set(state.basePassed);

@@ -5,6 +5,7 @@ import { errors } from '../error';
 import {
   approvalQuestion,
   holdQuestion,
+  outsideText,
   ranOf,
   stoppedText,
   withEvidence,
@@ -22,7 +23,13 @@ import {
   type Halt,
   type HoldAnswer,
 } from '../shared/state';
-import { personFindings } from '../verdicts/review';
+import {
+  blocking,
+  outsideFindings,
+  personFindings,
+  recordedRuns,
+  type RecordedRuns,
+} from '../verdicts/review';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
@@ -35,8 +42,8 @@ const edgarOnly = {
   partEndings: true,
 } as const;
 
-/** What the verifier must answer: a hold also names what a person reviewing the draft must check, as a question, and the answer it recommends, so a hold without them goes back to the verifier. */
-export const VetReply = z.discriminatedUnion('verdict', [
+/** A ship or a hold as the verifier words them: a hold also names what a person reviewing the draft must check, as a question, and the answer it recommends. */
+const VetAnswer = z.discriminatedUnion('verdict', [
   Vetting.omit(edgarOnly).extend({ verdict: z.literal('ship') }),
   Vetting.omit(edgarOnly).extend({
     verdict: z.literal('hold'),
@@ -44,6 +51,91 @@ export const VetReply = z.discriminatedUnion('verdict', [
     recommendation: HoldOption,
   }),
 ]);
+
+/** What the verifier must answer, so a hold without its question and recommendation goes back to the verifier. A hold that lists nothing untested beside choices between behaviours it decided rests only on those decisions, which are never a person's, so it is read as ship. */
+export const VetReply = VetAnswer.transform(decided);
+
+/**
+ * Reads a hold that rests only on decisions the verifier made as ship, without its question and recommendation.
+ * @param reply The verifier's reply.
+ * @returns The reply, or the ship it means.
+ */
+function decided(reply: z.infer<typeof VetAnswer>): z.infer<typeof VetAnswer> {
+  if (reply.verdict === 'ship' || reply.untested.length > 0) return reply;
+  if ((reply.decisions ?? []).length === 0) return reply;
+  const { question: _question, recommendation: _recommendation, ...rest } = reply;
+  return { ...rest, verdict: 'ship' };
+}
+
+/**
+ * Keeps only the lifts of a verdict that cite a check of Edgar's own that passed on the tree it judged and covers the check only a person can run that it lifts, as `covers` says, so such a check is lifted by evidence, never by the verifier's word alone, nor by the bouncer's own failed attempt at it.
+ * @param vetting The verdict.
+ * @param runs The runs recorded on that tree, with the passed checks' commands and the checks only a person can run.
+ * @returns The verdict with the lifts it may keep.
+ */
+export function vouched<T extends z.infer<typeof Vetting>>(vetting: T, runs: RecordedRuns): T {
+  if (vetting.lifted === undefined) return vetting;
+  return { ...vetting, lifted: vetting.lifted.filter((lift) => covers(lift, runs)) };
+}
+
+/**
+ * Tells whether a lift's run covers the check it lifts: the run is a check of Edgar's own that passed, and every check only a person can run under that id has its path in that command or names the command as a whole token in its text; a check that needs an environment names it only in its summary, since its why and evidence name the command that failed for want of that environment, and none needs a person's access, which no run in the session has.
+ * @param lift The lift.
+ * @param runs The runs recorded on the tree judged.
+ * @returns Whether the lift is kept.
+ */
+function covers(
+  lift: NonNullable<z.infer<typeof Vetting>['lifted']>[number],
+  runs: RecordedRuns,
+): boolean {
+  const command = runs.commands.get(lift.run);
+  const checks = runs.checks.filter((check) => check.id === lift.finding);
+  if (command === undefined || checks.length === 0) return false;
+  return checks.every((check) => {
+    if (check.personNeeds === 'access') return false;
+    const texts =
+      check.personNeeds === 'environment'
+        ? [check.summary]
+        : [check.summary, check.why, check.evidence];
+    return command.includes(check.path) || texts.some((text) => names(text, command));
+  });
+}
+
+/** What may come before a command a text names whole: the start, whitespace, a quote, a backtick or an opening parenthesis. */
+const commandStart = '(?<=^|[\\s`\'"(])';
+
+/** What may come after a command a text names whole: the end, whitespace, a quote or backtick, or sentence punctuation followed by whitespace or the end, so `test` never matches `test:e2e` or `test.integration`. */
+const commandEnd = '(?=$|[\\s`\'"]|[.,;!?)](?:\\s|$))';
+
+/**
+ * Tells whether a text names a command whole, as `commandStart` and `commandEnd` bound it, so a short command never matches inside an ordinary word or a longer command.
+ * @param text The text, if any.
+ * @param command The command.
+ * @returns Whether the text names it.
+ */
+function names(text: string | undefined, command: string): boolean {
+  if (text === undefined || command.trim() === '') return false;
+  const pattern = command.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`${commandStart}${pattern}${commandEnd}`).test(text);
+}
+
+/**
+ * Names the checks only a person can run that a verdict's kept lifts cover, as a verdict lists them.
+ * @param vetting The verdict, its lifts already vouched for.
+ * @param state The review rounds and the checks carried across a plan sent back.
+ * @returns The lines of the checks lifted.
+ */
+function liftedLines(
+  vetting: z.infer<typeof Vetting>,
+  state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
+): Set<string> {
+  const ids = new Set((vetting.lifted ?? []).map((lift) => lift.finding));
+  return new Set(
+    personFindings(state)
+      .filter((finding) => ids.has(finding.id))
+      .map(personLine),
+  );
+}
 
 /**
  * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request says why, as a draft unless the hold asks only for proof, as `proofOnly` says; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request. A replay ends before any branch, as `cleared` decides.
@@ -69,8 +161,22 @@ export async function vetted(
   const read = reread('vet', reply, VetReply, stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
-  const { value: vetting, state } = read.value;
-  return cleared(ports, context, { ...state, vetting });
+  const { value: answer, state } = read.value;
+  const vetting = vouched(answer, recordedRuns(state, true));
+  return cleared(ports, context, { ...state, vetting: stoppedHeld(vetting, state) });
+}
+
+/**
+ * Holds a card run's verdict for what its review left open when the loop stopped short of clean with no blocker left, as heldOpen says, so the pull request stays a draft that names each finding: the verdict keeps what is left open, so the hold is never read as one only for proof; a run whose loop came out clean keeps its verdict.
+ * @param vetting The verifier's verdict, or the one with the vet stage off.
+ * @param state The reviewed state.
+ * @returns The verdict.
+ */
+export function stoppedHeld(
+  vetting: z.infer<typeof Vetting>,
+  state: z.infer<typeof Reviewed>,
+): z.infer<typeof Vetting> {
+  return state.stopped === undefined ? vetting : heldOpen(vetting, state, state.stopped);
 }
 
 /**
@@ -83,7 +189,7 @@ export async function vetted(
 export async function cleared(
   ports: CardPorts,
   context: LocalContext,
-  next: z.infer<typeof Vetted> & { readonly vetting: z.infer<typeof VetReply> },
+  next: z.infer<typeof Vetted>,
 ): Promise<
   Result<z.infer<typeof Vetted> | Jump<'evidence' | 'ended', z.infer<typeof Vetted>>, CallFailure>
 > {
@@ -148,7 +254,10 @@ export async function released(
   const found = problem(errors, 'error_flow_stopped', {
     question: 'the question about the unproven change',
   });
-  return ok(await halted(ports, context, state.value, stoppedText, found));
+  const outside = outsideText(outsideFindings(state.value));
+  return ok(
+    await halted(ports, context, state.value, [stoppedText, ...outside].join('\n\n'), found),
+  );
 }
 
 /**
@@ -267,7 +376,7 @@ export function stillHeld(
 }
 
 /**
- * Holds a verdict for the checks only a person can run that an earlier verdict listed, recommending stop when one is rated a blocker, not rated, or not found in the rounds.
+ * Holds a verdict for the checks only a person can run that an earlier verdict listed, but those its kept lifts cover, recommending stop when one is rated a blocker, not rated, or not found in the rounds.
  * @param vetting The verdict.
  * @param personChecks The checks, as the earlier verdict lists them.
  * @param state The review rounds and the checks carried across a plan sent back, which rate them.
@@ -278,12 +387,14 @@ function stillChecked(
   personChecks: readonly string[],
   state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
 ): z.infer<typeof Vetting> {
-  if (personChecks.length === 0) return vetting;
+  const lifted = liftedLines(vetting, state);
+  const left = personChecks.filter((check) => !lifted.has(check));
+  if (left.length === 0) return vetting;
   const rated = new Map(personFindings(state).map((finding) => [personLine(finding), finding]));
   return checksHeld(
     vetting,
-    personChecks,
-    personChecks.some((check) => blocks(rated.get(check))),
+    left,
+    left.some((check) => blocks(rated.get(check))),
   );
 }
 
@@ -317,7 +428,7 @@ export function onlyEdgarHolds(vetting: z.infer<typeof Vetting>): boolean {
 
 /** Why a change is held when nothing else holds it but checks only a person can run. */
 const personReason =
-  'My review found checks that my session cannot run, since it has no network, no containers and no real services, so a person must run them before the merge.';
+  "My review found checks that my session could not run, since they need a person's access or an environment it failed to set up when it tried, so a person must run them before the merge.";
 
 /**
  * Names a check only a person can run as a verdict lists it: what it asks, with the path it is about.
@@ -342,7 +453,7 @@ function personQuestion(checks: readonly string[], asked: string | undefined): s
 }
 
 /**
- * Holds a verdict on a change whose review upheld checks only a person can run, also before a plan went back, for proof only, so the pull request is still marked ready: its body lists each of them, its question asks the hold's own question first and then names them, a hold from elsewhere keeps its reason, the risk is at least medium, and a check rated a blocker, or not rated, recommends stop; a change with none keeps its verdict, and so does a verdict that already lists them, so applying it twice gives the same verdict.
+ * Holds a verdict on a change whose review upheld checks only a person can run, also before a plan went back, but those its kept lifts cover, for proof only, so the pull request is still marked ready: its body lists each of them, its question asks the hold's own question first and then names them, a hold from elsewhere keeps its reason, the risk is at least medium, and a check rated a blocker, or not rated, recommends stop; a change with none keeps its verdict, and so does a verdict that already lists them, so applying it twice gives the same verdict.
  * @param vetting The verdict.
  * @param state The review rounds and the checks carried across a plan sent back.
  * @returns The verdict, held when any person check is upheld.
@@ -351,7 +462,8 @@ function personHeld(
   vetting: z.infer<typeof Vetting>,
   state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
 ): z.infer<typeof Vetting> {
-  const found = personFindings(state);
+  const ids = new Set((vetting.lifted ?? []).map((lift) => lift.finding));
+  const found = personFindings(state).filter((finding) => !ids.has(finding.id));
   if (found.length === 0 || vetting.personChecks !== undefined) return vetting;
   return checksHeld(vetting, found.map(personLine), found.some(blocks));
 }
@@ -362,8 +474,7 @@ function personHeld(
  * @returns Whether it blocks.
  */
 function blocks(finding: z.infer<typeof Finding> | undefined): boolean {
-  const minor: readonly (string | undefined)[] = ['major', 'suggestion'];
-  return finding === undefined || !minor.includes(finding.severity);
+  return finding === undefined || blocking(finding);
 }
 
 /**

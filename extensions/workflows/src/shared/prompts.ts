@@ -11,11 +11,21 @@ import {
 } from '../verdicts/triage';
 import { partStatus, siblingsOf } from '../card/parts';
 import { planWaitDays } from '../card/plan';
-import { everyRound, rerunnable, type Finding, type RoundFacts } from '../verdicts/review';
+import {
+  everyRound,
+  personFindings,
+  recordedRuns,
+  type RecordedRuns,
+  rerunnable,
+  reviewedTree,
+  type Finding,
+  type RoundFacts,
+} from '../verdicts/review';
 import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../verdicts/verify';
 import type { Posted } from '../pull/state';
 import {
   diffLimit,
+  DropKind,
   moveLimit,
   reaskReplyLimit,
   type Drafted,
@@ -331,9 +341,29 @@ export function findingLine(finding: Finding): string {
   return `${finding.id} ${finding.path}${span}${weight}${person}: ${finding.summary}`;
 }
 
-/** What the session that makes and checks a change cannot do, which the reviewer and the bouncer read, so a finding that only asks for such a proof goes to a person instead of blocking the change. */
-const sessionLimits =
-  'The session that makes and checks this change has no network, no containers, and no external services or real databases. A finding whose only demand is a proof that needs one of them, such as a live run against a real database server, is not a code defect: mark it "personCheck": true, and a person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show.';
+/** What every session that makes or checks a change is told of installs: its guard refuses the usual install commands of the package managers, so it spends no turn on one. */
+const installsRefused =
+  "The session's guard refuses the usual package-install commands of the project's package managers, so never spend turns on an install: dependencies come from the project's setup step and its checks.";
+
+/**
+ * How the reviewer and the bouncer mark a finding only a person can check: they try the proof with what the session provides first, and mark a check for an environment only after an attempt failed, a guard refusal of what the check needs included, never from an assumption about what the session can reach, since that differs between deployments and projects.
+ * @param field The reply's field that carries the failed command and its error.
+ * @returns The rule.
+ */
+function personRule(field: '"why"' | '"evidence"'): string {
+  return `Before you call a proof impossible, run it with what the checkout and the project's checks provide. ${installsRefused} A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person's access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to run what it needs and that failed, with the exact command and its error in ${field}; a guard refusal counts when it blocks what the check really needs, quoting the refused command and the guard's reason, never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.`;
+}
+
+/** What the implementer does when a test seems out of reach: it runs it with what the session provides first, never assuming what the session reaches. */
+const tryFirst = `${installsRefused} Run the tests with what the checkout and the project's checks provide before you call a test impossible; never assume what the session can or cannot reach.`;
+
+/** What the implementer does with a choice between behaviours the plan leaves open: it decides, and never leaves it for a person. */
+const ownChoices =
+  'A choice between behaviours the plan leaves open, of the product or of the design, is yours to decide, never a person\'s and never a reason to stop: take the option that keeps the card\'s goal, is safest for the data of the people who use the project, and matches how the codebase behaves elsewhere, make the code match it, and say what you chose and why in "notes".';
+
+/** What the verifier does with a choice between behaviours, which both its looks read: it decides, and never asks a person or holds for it. */
+const decisionRule =
+  'A choice between behaviours, of the product or of the design, is never untested, never a check for a person and never a reason to hold: decide it yourself. Take the option that keeps the card\'s goal, is safest for the data of the people who use the project, and matches how the codebase behaves elsewhere, and list it in "decisions" with "what" you chose and "why" in one line; the pull request lists it under "Decisions EDGAR made". A check for a person is only for what needs a person\'s access, such as credentials, money or production, or an environment Edgar cannot reach, such as a physical device. A hold that lists nothing untested beside its decisions is read as "ship".';
 
 /** How a reviewer places a finding and says why, which both reviews ask for. */
 const placing =
@@ -387,7 +417,7 @@ const historyLimit = 16_000;
 const historyReasonLimit = 1000;
 
 /**
- * Lists one review round, what must not be raised again first: each finding dropped with why the bouncer dropped it, each check left for a person, then each finding upheld, with the bouncer's evidence when it is carried, every reason cut at a word.
+ * Lists one review round, what must not be raised again first: each finding dropped with the kind of drop, when the round kept it, and why the bouncer dropped it, each check left for a person, then each finding upheld, with the bouncer's evidence when it is carried, every reason cut at a word.
  * @param round The round.
  * @param evidence Whether the upheld findings carry their evidence.
  * @returns The round's lines, joined.
@@ -397,7 +427,8 @@ function roundText(round: RoundFacts, evidence: boolean): string {
   return [
     `Round ${round.round}:`,
     ...round.dropped.map(
-      ({ finding, reason }) => `- dropped ${findingLine(finding)} Why: ${cut(reason)}`,
+      ({ finding, reason, kind }) =>
+        `- dropped${kind === undefined ? '' : ` as ${kind}`} ${findingLine(finding)} Why: ${cut(reason)}`,
     ),
     ...(round.personChecks ?? []).map((finding) => `- for a person ${findingLine(finding)}`),
     ...round.upheld.flatMap((finding) => [
@@ -456,7 +487,7 @@ function historyNote(rounds: readonly RoundFacts[]): string {
     `An upheld finding went to the fixer${evidence ? ", with the bouncer's evidence when it fits" : ''}.`,
     ...(dropped
       ? [
-          'A dropped finding was disproved or could not be reproduced, with why: do not raise it again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.',
+          'A dropped finding was disproved, could not be reproduced, was taste, repeated another finding, or was a real defect in code the change neither touches nor calls, with why: do not raise it again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.',
         ]
       : []),
     ...(waiting
@@ -906,6 +937,8 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
     ...refused(state, 'Your last attempt was refused; fix that first.'),
     ...instructed(state.instructions),
     dependencyVersions,
+    tryFirst,
+    ownChoices,
     voice,
     'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string, "proofSkipped": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know, in at most 2000 characters; leave either out when you have nothing to say. "proofSkipped" says in one sentence why no test can fail before the change, such as a refactor or a new option; leave it out when your test fails on the base commit. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
     card(state),
@@ -950,8 +983,9 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     placing,
+    everyDefect,
     `Rate each finding's "severity": ${severityWords}.`,
-    sessionLimits,
+    personRule('"why"'),
     `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string, ${personField}}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
     card(state),
   ].join('\n\n');
@@ -1005,13 +1039,37 @@ function conversation(state: z.infer<typeof Reviewable>): string[] {
 
 /** What each review severity means, in the words every reviewer and the bouncer rate a finding by. */
 const severityWords =
-  '"blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, and "major" for one that should be fixed';
+  '"blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, "major" for one that should be fixed, and "minor" for a real defect with a small, bounded effect';
 
 /** How a reply rates a finding's severity, as each reviewer's and the bouncer's JSON names it. */
-const severityField = '"severity": "blocker" | "major" | "suggestion"';
+const severityField = '"severity": "blocker" | "major" | "minor" | "suggestion"';
+
+/** What every reviewer of a change is told to list: every real defect, the small ones too, once per root cause. */
+const everyDefect =
+  'List every real defect you find, minor ones too, as one finding per root cause that names its other sites. Leave out matters of taste.';
+
+/** The kinds a bouncer may drop a finding with, as its JSON names them. */
+const dropKinds = DropKind.options.map((kind) => `"${kind}"`).join(' | ');
+
+/**
+ * What the bouncer upholds: every defect it showed, whatever its severity, wherever the change reaches, a test that cannot fail included. On a change Edgar made the fixer may change code the change calls too; on a person's pull request only the files it changes are fixed, and a defect elsewhere is reported to its author.
+ * @param person Whether the change is a person's pull request.
+ * @returns The rule.
+ */
+function upholdRule(person: boolean): string {
+  const reach = person
+    ? '. A defect in a file the pull request does not change is upheld too, and reported to its author as found and not fixed, since nothing outside the files they changed is pushed to their branch'
+    : ', which the fixer may change too';
+  const minor = person ? 'upheld' : 'upheld and fixed';
+  return `Uphold every defect you reproduced, or showed from the code when you decide by reading, whatever its severity: in the change's own lines, in a file it touches, or in code it calls or depends on${reach}. Never drop a finding because it is small: a minor defect is ${minor}. A test that cannot fail, one whose check you can remove while every test still passes, is a defect: uphold it.`;
+}
+
+/** The only kinds the bouncer may drop a finding with, each said in plain words, and what a drop without one does. */
+const dropRule =
+  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with the id of a finding you upheld or found yourself in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, never in a file the change touches, which is listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
 
 /** How a reply marks a finding only a person can check, as card.to-pr's reviewer and the bouncer name it. */
-const personField = '"personCheck"?: true';
+const personField = '"personCheck"?: true, "personNeeds"?: "access" | "environment"';
 
 /**
  * The review prompt of a person's pull request: its diff, the checks that did not pass, its conversation and the earlier rounds, with the pull request's title and body last, and a reply whose findings each sit on the lines they are about.
@@ -1100,7 +1158,7 @@ export function applyPrompt(state: Posted): string {
   const findings = state.review.findings.filter((finding) => chosen.has(finding.id));
   const { reviewed } = state.review;
   return [
-    'Apply these review findings to this pull request. Change the checkout so each is fixed. The suggested code is what the review proposed for those lines; use it as guidance. Change only what the findings need. Edit files only: do not commit or push.',
+    'Apply these review findings to this pull request. Change the checkout so each is fixed. The suggested code is what the review proposed for those lines; use it as guidance. Change only what the findings need, and only in files this pull request already changes. Edit files only: do not commit or push.',
     ...(reviewed === undefined
       ? []
       : [
@@ -1225,8 +1283,10 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     planned(state),
     ...instructed(state.instructions),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
-    sessionLimits,
-    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each blocking problem you found yourself and reproduced, rated ${severityWords}, or leave it [].`,
+    personRule('"evidence"'),
+    upholdRule(state.context !== undefined),
+    dropRule,
+    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "kind": ${dropKinds}, "reason": string, "of"?: string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each defect you found yourself and reproduced, whatever its severity, rated ${severityWords}, or leave it [].`,
     ...changeSummary(state),
     ...bounceChecks(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
@@ -1237,6 +1297,25 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
   ].join('\n\n');
 }
 
+/** The order the fixer works through findings in: blockers first, then a finding nobody rated, which counts as one, then major, minor and suggestions. */
+const severityOrder = {
+  blocker: 0,
+  unrated: 1,
+  major: 2,
+  minor: 3,
+  suggestion: 4,
+} satisfies Record<NonNullable<Finding['severity']> | 'unrated', number>;
+
+/**
+ * Orders findings most severe first, keeping the reviewer's order among those of one severity.
+ * @param findings The findings.
+ * @returns The findings, ordered.
+ */
+function bySeverity(findings: readonly Finding[]): Finding[] {
+  const rank = (finding: Finding) => severityOrder[finding.severity ?? 'unrated'];
+  return [...findings].sort((one, other) => rank(one) - rank(other));
+}
+
 /**
  * The fix prompt, built from the findings the bouncer upheld in the last round.
  * @param state The reviewed state.
@@ -1244,11 +1323,11 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
  */
 export function fixPrompt(state: z.infer<typeof Reviewed>): string {
   const readFirst = state.project.knobs.bounceReadsFirst;
-  const findings = (state.rounds.at(-1)?.upheld ?? []).flatMap((finding) =>
+  const findings = bySeverity(state.rounds.at(-1)?.upheld ?? []).flatMap((finding) =>
     explained(finding, readFirst),
   );
   return [
-    'Fix each upheld review finding in the checkout. Change only what the findings need; when a finding needs a file outside the plan, change it too, and Edgar adds it to the plan.',
+    'Fix each upheld review finding in the checkout, minor ones too, most severe first. Change only what the findings need; when a finding needs a file outside the plan, such as code the change calls or depends on, change it too, and Edgar adds it to the plan.',
     planned(state),
     whole(findings.join('\n'), 'the reviewer'),
     ...earlierChanges(state.rounds),
@@ -1386,9 +1465,10 @@ function partOutcomeLines(state: z.infer<typeof Reviewed>): string[] {
 /**
  * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, every review round with the bouncer's evidence and why it dropped what it dropped, the evidence collected, how the other parts of a change across repositories stand, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
+ * @param sameTree Whether the checkout is the tree the last review round and Edgar's checks read, so runs recorded there can lift a check only a person can run.
  * @returns The prompt.
  */
-export function vetPrompt(state: z.infer<typeof Reviewed>): string {
+export function vetPrompt(state: z.infer<typeof Reviewed>, sameTree: boolean): string {
   const round = state.rounds.at(-1);
   const commands = new Map(state.project.checks.map((check) => [check.name, check.run]));
   const checks = state.verify.checks.map(
@@ -1410,9 +1490,11 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     ...ownDecisions(state),
+    ...liftLines(state, recordedRuns(state, sameTree)),
     'A dependency version the change writes must be a release that exists in its registry, and an open range such as >1.2.3 written over a pin is never a fix: list either as untested and choose "hold".',
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
     'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
+    decisionRule,
     ...(state.project.ci === 'none'
       ? [
           'This repository has no CI, so these checks are all that runs before a merge: choose "hold" when a changed file holds code that no check\'s command reaches.',
@@ -1420,7 +1502,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
       : []),
     'Write "changed" for the pull request: what the diff does, in plain sentences, from the diff you read and never from the plan; leave out anything the plan meant to do that the diff does not.',
     voice,
-    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters, "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
+    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters, "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop", "decisions"?: [{"what": string, "why": string}]}.',
     card(state),
   ].join('\n\n');
 }
@@ -1473,8 +1555,33 @@ function heldByEdgar(state: z.infer<typeof Drafted>): string[] {
   ];
   if (lines.length === 0) return [];
   return [
-    'Edgar keeps this change a draft for these whatever you answer: only a later review clears what review left open, only a person who ran a check lifts it, and only a person lifts a hold for another part. Judge the rest of the change, and do not repeat these as your own reason:',
+    "Edgar keeps this change a draft for these whatever you answer: only a later review clears what review left open, only a person who ran a check, or one of Edgar's own checks that passed on this tree, cited as below, lifts it, and only a person lifts a hold for another part. Judge the rest of the change, and do not repeat these as your own reason:",
     fence(untrusted(lines.join('\n')), 'what holds the change'),
+  ];
+}
+
+/**
+ * Lists the checks only a person can run beside Edgar's own checks that passed on the tree the verifier judges with a known command, the only ones that can lift a check, each under its id, with the one way a check is lifted: one of those checks that already did what it asks, as `covers` reads it, cited by both ids, never a check that needs a person's access and never a bouncer's attempt; nothing when either list is empty.
+ * @param state The review rounds and the checks carried across a plan sent back.
+ * @param runs The runs recorded on that tree, of which only the passed checks' commands are listed.
+ * @returns The paragraphs.
+ */
+function liftLines(state: Parameters<typeof personFindings>[0], runs: RecordedRuns): string[] {
+  const checks = personFindings(state);
+  const passed = [...runs.commands];
+  if (checks.length === 0 || passed.length === 0) return [];
+  return [
+    'These checks are held for a person to run:',
+    fence(
+      untrusted(checks.map((check) => `- ${findingLine(check)}`).join('\n')),
+      'the person checks',
+    ),
+    "These of Edgar's own checks passed on the tree you judge, each with its command:",
+    fence(
+      untrusted(passed.map(([id, command]) => `- ${id}: \`${command}\` passed`).join('\n')),
+      'the passed checks',
+    ),
+    'A check stays held unless one of these passed checks already did what it asks on this tree: that check\'s command contains the path the person check is about, or the person check names that command whole, ending at a space, a quote or backtick, the end of the text, or sentence punctuation before a space or the end. A check that needs an environment counts only by that path or by its summary naming the command, never by its why or evidence, which name the command that failed for want of that environment; any other check may also name the command in its why or evidence. Then lift it: add {"finding": its id, "run": the passed check\'s id} to "lifted", in your reply\'s JSON object as "lifted"?: [{"finding": string, "run": string}]. Never lift a check that needs a person\'s access, never lift one by a bouncer\'s attempt or any run not listed here, and never lift one no listed check covers; Edgar keeps a lift only when it cites one of these passed checks that way.',
   ];
 }
 
@@ -1589,13 +1696,15 @@ export function revetPrompt(state: z.infer<typeof Drafted>): string {
     'Your earlier verdict:',
     fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
     ...heldByEdgar(state),
+    ...liftLines(state, recordedRuns(state, reviewedTree(state))),
     ...history(everyRound(state)),
     ...(forge ? ciParts(state) : []),
     ...instructed(state.instructions),
     'Remove every claim CI disproved, such as "no check ran" or "the tests did not run" when a CI check ran them, and lower the risk it no longer holds. Keep "hold" only for a risk no CI check covers, such as an image no check builds or real data no test reads, and then write "question" and "recommendation" again. Otherwise choose "ship"; what is still untested goes into the pull request.',
     evidenceRule,
+    decisionRule,
     voice,
-    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
+    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop", "decisions"?: [{"what": string, "why": string}]}.',
     card(state),
   ].join('\n\n');
 }

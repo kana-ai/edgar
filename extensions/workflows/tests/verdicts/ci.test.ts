@@ -118,4 +118,33 @@ describe('decideCi', () => {
       });
     },
   );
+
+  test('a check that did not run is no proof: with only skipped checks CI waits, never ready', () => {
+    const head = [check('1', 'scan', 'skipped')];
+    const decided = decideCi({ ...input, head });
+    expect(decided.action).toEqual({ kind: 'wait' });
+    expect(decided.classes.map((entry) => entry.kind)).toEqual(['skipped']);
+  });
+
+  test('a skipped check beside one that ran neither blocks nor counts as run', () => {
+    const head = [check('1', 'scan', 'skipped'), check('2', 'test', 'passed')];
+    expect(decideCi({ ...input, head }).action).toEqual({
+      kind: 'ready',
+      basis: 'forge',
+      flaky: [],
+      baseFailing: [],
+    });
+  });
+
+  test('once nothing ran on the head and CI counts as none, ready rests on verify, never on CI', () => {
+    const head = [check('1', 'scan', 'skipped')];
+    expect(decideCi({ ...input, head, ci: 'none' }).action).toMatchObject({
+      kind: 'ready',
+      basis: 'edgar_verify',
+    });
+    expect(decideCi({ ...input, head, ci: 'none', verify: 'failed' }).action).toMatchObject({
+      kind: 'stop',
+      reason: 'unverified',
+    });
+  });
 });

@@ -5,7 +5,7 @@ import { errors } from '../error';
 import { ask, heard, optionsOf } from './questions';
 import { withOutcomes } from './parts';
 import { afterTriage } from './triage';
-import { cleared, unvetted } from './vetting';
+import { cleared, stoppedHeld, unvetted } from './vetting';
 import { apart } from './review';
 import { approveQuestion, stoppedText, triageOffReason } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
@@ -242,7 +242,8 @@ export async function vetGate(
   const gated = await gate(ports, context, 'vet', read);
   if (gated !== undefined) return ok(gated);
   const { reask: _reask, ...reviewed } = read;
-  const next = await cleared(ports, context, { ...reviewed, vetting: unvetted(reviewed) });
+  const vetting = stoppedHeld(unvetted(reviewed), reviewed);
+  const next = await cleared(ports, context, { ...reviewed, vetting });
   if (!next.ok) return next;
   return ok(next.value instanceof Jump ? next.value : new Jump('hold', next.value));
 }

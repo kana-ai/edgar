@@ -36,6 +36,7 @@ import {
   cardMove,
   deploySignal,
   Jump,
+  pullSignal,
   type CardNaming,
   type LocalContext,
   type QueuedNotice,
@@ -352,7 +353,7 @@ export function world(): World {
       }),
       bounce: JSON.stringify({
         upheld: [],
-        dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+        dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
         risk: 'low',
         riskReason: 'Only the click handler changes',
       }),
@@ -649,6 +650,7 @@ function forge(state: World): Forge {
       state.open = { ...ownPull(state), draft: true };
       return logged(state, 'forge:toDraft', undefined);
     },
+    close: async () => logged(state, 'forge:close', undefined),
     editBody: async (request) => {
       state.edits.push(request);
       if (state.editFailure !== undefined) return err(state.editFailure);
@@ -884,8 +886,14 @@ export function ports(state: World): CardPorts {
     unchecked: (_context, failure) => {
       state.log.push(`unchecked:${failure.code}`);
     },
+    unheld: (_context, failure) => {
+      state.log.push(`unheld:${failure.code}`);
+    },
     unjudged: (_context, failure) => {
       state.log.push(`unjudged:${failure.code}`);
+    },
+    unkept: (_context, failure) => {
+      state.log.push(`unkept:${failure.code}`);
     },
     unposted: (_context, failure) => {
       state.log.push(`unposted:${failure.code}`);
@@ -961,7 +969,12 @@ async function runStep(
     }
     case 'wait':
       state.effects[step.name]?.shift()?.(state);
-      if (step.on === 'person') return ok(state.answers.shift());
+      if (step.on === 'person')
+        return ok(
+          step.signal === pullSignal && state.answers.length === 0
+            ? state.pulls.shift()
+            : state.answers.shift(),
+        );
       return ok(step.signal === deploySignal ? state.heard : (state.pulls.shift() ?? state.closed));
     default:
       step satisfies never;
@@ -996,6 +1009,16 @@ function undocumented(prompt: string, text: string): string[] {
 }
 
 /**
+ * Tells whether a person wait also hears its pull request, as a held draft's question does, and a word on it is queued.
+ * @param state The world.
+ * @param step The wait.
+ * @returns Whether it takes the queued word.
+ */
+function hears(state: World, step: Workflow['steps'][number]): boolean {
+  return step.kind === 'wait' && step.signal === pullSignal && state.pulls.length > 0;
+}
+
+/**
  * Drives a run through a workflow's steps the way the engine does: each input stored as JSON, a jump followed to its target, a cancel ending the run, and a person wait with no answer left parked.
  * @param workflow The workflow.
  * @param state The world.
@@ -1020,7 +1043,12 @@ export async function drive(
     if (!parsed.success) throw new Error(`step ${step.name} got an input it does not take`);
     state.stored.set(step.name, value);
     reached.push(step.name);
-    if (step.kind === 'wait' && step.on === 'person' && state.answers.length === 0)
+    if (
+      step.kind === 'wait' &&
+      step.on === 'person' &&
+      state.answers.length === 0 &&
+      !hears(state, step)
+    )
       return { reached, failure: undefined, waiting: step.name };
     const result = await runStep(state, step, parsed.data);
     if (!result.ok) return { reached, failure: result.error, waiting: undefined };

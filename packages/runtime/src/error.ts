@@ -159,12 +159,12 @@ export const errors = {
   error_proxy_request_refused: {
     kind: 'denied',
     description: 'The model proxy refused the request: #{reason}.',
-    fix: 'Send plain model calls only: client tools, inline text and images; sessions have no network, so provider-side tools, MCP servers, files and URL sources are refused.',
+    fix: 'Send plain model calls only: client tools, inline text and images; sessions reach no outside host but the model proxy and the registry proxy, so provider-side tools, MCP servers, files and URL sources are refused.',
   },
   error_tunnel_refused: {
     kind: 'denied',
     description: 'The registry proxy refused the request: #{reason}.',
-    fix: 'Reach only the package registries, with CONNECT to host:443; sessions have no other network.',
+    fix: 'Reach only the package registries, with CONNECT to host:443; sessions reach no other outside host.',
   },
   error_tunnel_busy: {
     kind: 'rate_limited',

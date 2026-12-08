@@ -416,7 +416,32 @@ describe('stage settings in a run', () => {
     ]);
     const kept = Reviewed.parse(state.stored.get('fix'));
     expect(kept.rounds[0]?.upheld.map(({ id }) => id)).toEqual(['f1']);
-    expect(kept.rounds[0]?.dropped).toEqual([{ finding: finding('f2'), reason: noProof }]);
+    expect(kept.rounds[0]?.dropped).toEqual([
+      { finding: finding('f2'), reason: noProof, kind: 'unreproduced' },
+    ]);
+  });
+
+  test('with bounce_reads_first on, a duplicate of a finding dropped for want of evidence is never dropped with it: it goes back once, then is upheld for the fixer', async () => {
+    const state = readingFirst();
+    state.replies.review = JSON.stringify({ findings: [finding('f1'), finding('f2')] });
+    const twin = { id: 'f2', kind: 'duplicate', reason: 'Same root cause as f1.', of: 'f1' };
+    state.replies.bounce = JSON.stringify({ upheld: ['f1'], dropped: [twin], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const reasked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(reasked.map((prompt) => prompt.includes('f2 is dropped without a kind'))).toEqual([
+      true,
+    ]);
+    const kept = Reviewed.parse(state.stored.get('fix'));
+    expect(kept.rounds[0]?.upheld.map(({ id }) => id)).toEqual(['f2']);
+    expect(kept.rounds[0]?.dropped).toEqual([
+      { finding: finding('f1'), reason: noProof, kind: 'unreproduced' },
+    ]);
   });
 
   test('a disabled review is skipped, and the pull request says no reviewer read the change', async () => {

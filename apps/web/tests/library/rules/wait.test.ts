@@ -1,6 +1,7 @@
+import { Timeline } from '@edgar/contracts';
 import type { TimelineStage } from '@edgar/ui/timeline';
 import { describe, expect, test } from 'bun:test';
-import { askedBlocksOf, waitBlocksOf } from '#web/library/rules/wait';
+import { askedBlocksOf, heardLabelsOf, waitBlocksOf } from '#web/library/rules/wait';
 import { approvalId, detail, questionId } from '#tests/fixtures/runs';
 
 const stages: readonly TimelineStage[] = [
@@ -95,5 +96,25 @@ describe('askedBlocksOf', () => {
 
   test('a run that asked nothing adds no blocks', () => {
     expect(askedBlocksOf(detail({ state: 'running' }), 'UTC')).toBeUndefined();
+  });
+});
+
+describe('heardLabelsOf', () => {
+  test("a held draft's question that heard the merge says when the pull request merged, as the merge wait does", () => {
+    const run = detail({
+      workflow: 'card.to-pr',
+      outcome: 'merged',
+      startedAt: '2026-11-30T01:12:00Z',
+    });
+    const held = {
+      id: 'held',
+      label: 'held',
+      state: 'done',
+      kind: 'tool',
+      span: { start: 0, end: 600 },
+    };
+    const stage = { id: 'merge', label: 'Merge', state: 'done', number: 9, steps: [held] };
+    const timeline = Timeline.parse({ now: 700, stages: [stage] });
+    expect(heardLabelsOf(run, timeline, 'UTC').get('held')).toBe('Merged at 01:22');
   });
 });

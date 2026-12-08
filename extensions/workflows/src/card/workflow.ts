@@ -29,7 +29,7 @@ import {
   repairSteps,
 } from './delivery';
 import { withHearings } from './hearing';
-import { answered, checked, decided, fixed, unblocked } from './loop';
+import { answered, checked, decided, fixed, restored, unblocked } from './loop';
 import { asked, Confirmed, confirmed, triaged } from './triage';
 import { released, vetted } from './vetting';
 import type { CardPorts } from '../shared/ports';
@@ -563,7 +563,7 @@ function reviewSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
 }
 
 /**
- * The fixer, which jumps back to verify and so to the next review, or for a refusal back to the planner, and the park a stuck loop waited on before this release, kept for runs waiting there at the upgrade.
+ * The fixer, which jumps back to verify and so to the next review, or for a refusal back to the planner, the park a stuck loop waited on before this release, kept for runs waiting there at the upgrade, and the step that puts back the last reviewed tree after a refusal once the run planned again as often as it may, which goes on to the evidence.
  * @param ports The ports.
  * @returns The steps.
  */
@@ -575,7 +575,7 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 5,
       kind: 'local',
       show: true,
-      jumps: ['verify', 'plan', 'ended', 'fix'],
+      jumps: ['verify', 'plan', 'ended', 'fix', 'restore'],
       input: Reply,
       output: z.union([Proved, Reviewed, Triaged, Halt]),
       run: (context, reply) => fixed(ports, context, reply),
@@ -591,6 +591,14 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       output: z.union([Reviewed, Proved, Triaged, Halt]),
       run: (context, answer) => answered(ports, context, answer),
     }),
+    idempotent(
+      'restore',
+      5,
+      { input: Reviewed, output: Reviewed },
+      (state) => state.slot.path,
+      (context, state, signal) => restored(ports, context, state, signal),
+      checksSeconds,
+    ),
   ];
 }
 
@@ -610,7 +618,7 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       evidenceSeconds,
     ),
     ...gateSteps(ports, 'vet'),
-    agentStep('vet', 6, cardAgents.verify, Reviewed, vetPrompt),
+    agentStep('vet', 6, cardAgents.verify, Reviewed, (state) => vetPrompt(state, true)),
     carry(
       'vetted',
       6,

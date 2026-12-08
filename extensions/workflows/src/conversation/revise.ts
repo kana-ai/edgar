@@ -29,6 +29,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle } from '../card/body';
 import {
+  noneRanWhy,
   prose,
   pullLink,
   reviewDone,
@@ -81,7 +82,8 @@ import { runChecks } from '../verdicts/verify';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { cardAgents, cardAnswers } from '../card/catalog';
 import { afterFix, afterRound, FixAnswer } from '../card/loop';
-import { cleared, heldOpen, unvetted, VetReply } from '../card/vetting';
+import { cleared, heldOpen, unvetted, VetReply, vouched } from '../card/vetting';
+import { blocking, recordedRuns } from '../verdicts/review';
 import { gate, type ApprovableStage } from '../card/settings';
 import { refused } from '../card/implement';
 import { unjudged } from '../card/revet';
@@ -460,11 +462,11 @@ async function checked(
 }
 
 /**
- * Whether the checks let the edits be pushed: all passed, or the project lists none.
+ * Whether the checks let the edits be pushed: all passed, or none ran, which is no failure; edits pushed with none run are never worded or handed over as checked, as `outcomeOf` and `handed` say.
  * @param state The revised state.
  * @returns True when the push may go ahead.
  */
-function passed(state: z.infer<typeof Revised>): boolean {
+function pushable(state: z.infer<typeof Revised>): boolean {
   if (state.refusal !== undefined) return false;
   return state.verify?.verdict === 'passed' || state.verify?.verdict === 'no_checks';
 }
@@ -499,7 +501,7 @@ async function committed(
   state: z.infer<typeof Revised>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Revised>, CallFailure>> {
-  if (!passed(state)) return ok(state);
+  if (!pushable(state)) return ok(state);
   const message =
     notDoneOf(state).length === 0
       ? 'Apply the changes asked for in review'
@@ -698,9 +700,7 @@ function blockOf(
   const last = state.rounds.at(-1);
   if (last === undefined) return undefined;
   if (last.unreviewed !== null) return 'error_review_unread';
-  const minor: readonly (string | undefined)[] = ['major', 'suggestion'];
-  const blocker = last.upheld.some((finding) => !minor.includes(finding.severity));
-  return blocker ? 'error_review_blocked' : undefined;
+  return last.upheld.some(blocking) ? 'error_review_blocked' : undefined;
 }
 
 /**
@@ -817,7 +817,9 @@ async function gateVetted(
   const read = reread('vet', reply, VetReply, stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
-  return clearedRevision(ports, context, read.value.state, read.value.value);
+  const { state, value } = read.value;
+  const vetting = vouched(value, recordedRuns(state, state.stopped === undefined));
+  return clearedRevision(ports, context, state, vetting);
 }
 
 /**
@@ -868,6 +870,15 @@ function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
     question: question ?? 'Should a person check this change before the merge?',
     recommendation: recommendation ?? 'stop',
   };
+}
+
+/**
+ * The verify prompt of a revision: a loop that stopped short of clean keeps the fixer's edits, so the tree the push sends is not the one its last round read, and runs recorded there lift nothing.
+ * @param state The reviewed state.
+ * @returns The prompt.
+ */
+function revisionVetPrompt(state: z.infer<typeof Reviewed>): string {
+  return vetPrompt(state, state.stopped === undefined);
 }
 
 /** What card.revise reads of whether anybody was told of the revised run's pull request yet; a run from before this was kept was told when it opened. */
@@ -966,7 +977,7 @@ function lean({ hunks: _hunks, ...round }: z.infer<typeof RoundFacts>): z.infer<
   return {
     ...round,
     upheld: round.upheld.map(bare),
-    dropped: round.dropped.map(({ finding, reason }) => ({ finding: bare(finding), reason })),
+    dropped: round.dropped.map(({ finding, ...drop }) => ({ ...drop, finding: bare(finding) })),
     ...(round.personChecks === undefined ? {} : { personChecks: round.personChecks.map(bare) }),
   };
 }
@@ -1053,7 +1064,7 @@ function heldFor(vetting: z.infer<typeof Vetting> | undefined): HeldFor {
 }
 
 /**
- * What happened to the edits: pushed, with why it is held for a person; a question the reviser still had; nothing to push; failing checks, with those that fail on the base commit too and advisory ones kept apart; or another refusal, such as a protected path or a broken check environment.
+ * What happened to the edits: pushed, with why it is held for a person and why no check of Edgar's ran on it when none did; a question the reviser still had; nothing to push; failing checks, with those that fail on the base commit too and advisory ones kept apart; or another refusal, such as a protected path or a broken check environment.
  * @param state The revised state.
  * @returns The outcome.
  */
@@ -1065,6 +1076,7 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
       link,
       held: heldFor(state.vetting),
       standing: standingOf(state.draft),
+      ...(state.verify?.verdict === 'no_checks' ? { noneRan: noneRanWhy(state.project) } : {}),
     };
   }
   if (state.asked !== undefined) return { kind: 'asked', question: state.asked };
@@ -1075,7 +1087,7 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
   const { refusal } = state;
   if (refusal !== undefined && (refusal.code !== 'error_verify_failed' || failing.length === 0))
     return { kind: 'refused', reason: refusal.message };
-  if (state.verify === null || passed(state)) return { kind: 'unchanged' };
+  if (state.verify === null || pushable(state)) return { kind: 'unchanged' };
   const onBase = checks.filter((check) => check.verdict !== 'passed' && check.failsOnBase === true);
   return {
     kind: 'failed',
@@ -1295,7 +1307,7 @@ function loopEndSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
       jumps: ['vet', 'commit', 'replied', 'hold'],
       run: (context, state) => vetStarted(ports, context, state),
     }),
-    agentStep('vet', pushStage, cardAgents.verify, Reviewed, vetPrompt),
+    agentStep('vet', pushStage, cardAgents.verify, Reviewed, revisionVetPrompt),
     carry(
       'vetted',
       pushStage,

@@ -8,6 +8,7 @@ import {
   declinedNotice,
   declinedText,
   heldBecause,
+  heldQuestion,
   heldText,
   holdQuestion,
   openedText,
@@ -133,6 +134,41 @@ describe('heldBecause', () => {
   });
 });
 
+describe('heldQuestion', () => {
+  const link = 'https://example.com/octo/example/pull/7';
+
+  /**
+   * The line just above each listed hold in a prompt.
+   * @param prompt The prompt.
+   * @param hold The hold.
+   * @returns That line.
+   */
+  function headingOf(prompt: string, hold: string): string {
+    const lines = prompt.split('\n');
+    return lines[lines.indexOf(`- ${hold}`) - 1] ?? '';
+  }
+
+  test('lists checks a person must run apart from findings review left open, each under its own words', () => {
+    const { prompt } = heldQuestion(
+      link,
+      { checks: ['Run it on a phone'], open: ['TLS on every database'] },
+      false,
+    );
+    const checks = headingOf(prompt, 'Run it on a phone');
+    const open = headingOf(prompt, 'TLS on every database');
+    expect(checks).not.toBe(open);
+    expect(checks).toContain('only a person can run');
+    expect(open).toContain('left open');
+    expect(prompt).not.toContain('cannot check');
+  });
+
+  test('names only the kinds that hold the draft', () => {
+    const { prompt } = heldQuestion(link, { checks: [], open: ['TLS on every database'] }, true);
+    expect(prompt).not.toContain('only a person can run');
+    expect(headingOf(prompt, 'TLS on every database')).toContain('left open');
+  });
+});
+
 describe('model text in a message', () => {
   test('starts a model reason with a capital, as its own sentence', () => {
     expect(declinedText('plan', 'the fix belongs in the vendor SDK')).toBe(
@@ -195,6 +231,12 @@ describe('openedText', () => {
   test('says nothing tested a change no check ran on in a repository with no CI', () => {
     expect(openedText('link', none, 'none', undefined)).toBe(
       'I opened a pull request for this: link. No check of mine ran on this change: the project lists none. This repository has no CI, so nothing has tested it. It needs a review and a merge.',
+    );
+  });
+
+  test('says no tests ran in CI when every CI check skipped', () => {
+    expect(openedText('link', ran, 'unran', undefined)).toBe(
+      'I opened a pull request for this: link. My checks ran on this change: unit passed. No tests ran in CI: every check skipped. It needs a review and a merge.',
     );
   });
 

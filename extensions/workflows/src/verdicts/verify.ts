@@ -25,10 +25,13 @@ export type RunCheck = (
   signal: AbortSignal,
 ) => Promise<Result<CheckExit, Problem>>;
 
+/** The verdict of one of Edgar's own checks, which always runs its command, so it is never skipped. */
+type OwnVerdict = Exclude<CheckVerdict, 'skipped'>;
+
 /** One check's verdict, its exit code, the end of its output when it failed, how long it ran, the port's problem when it could not run, and how its run on the base commit ended: the same failure, a pass, or another failure with the end of its output there, with the first lines that fail there quoted for either failure. */
 export interface CheckOutcome {
   readonly name: string;
-  readonly verdict: CheckVerdict;
+  readonly verdict: OwnVerdict;
   readonly exitCode: number | null;
   readonly problem: Problem | undefined;
   readonly output?: string;
@@ -52,12 +55,12 @@ export const failsOnBaseDifferentlyText =
 
 /** The verdict of every check together; `no_checks` is not `passed`, and the caller decides what it means. */
 export interface VerifyOutcome {
-  readonly verdict: CheckVerdict | 'no_checks';
+  readonly verdict: OwnVerdict | 'no_checks';
   readonly checks: readonly CheckOutcome[];
 }
 
 const rank = { failed: 3, unavailable: 2, pending: 1, passed: 0 } satisfies Record<
-  CheckVerdict,
+  OwnVerdict,
   number
 >;
 
@@ -66,7 +69,7 @@ const rank = { failed: 3, unavailable: 2, pending: 1, passed: 0 } satisfies Reco
  * @param exit How the command ended.
  * @returns The verdict.
  */
-function verdictOf(exit: CheckExit): CheckVerdict {
+function verdictOf(exit: CheckExit): OwnVerdict {
   if (exit.timedOut || exit.exitCode === null) return 'unavailable';
   return exit.exitCode === 0 ? 'passed' : 'failed';
 }
@@ -229,8 +232,8 @@ export async function runChecks(
  * @param outcomes The checks' outcomes.
  * @returns The verdict.
  */
-function worstOf(outcomes: readonly CheckOutcome[]): CheckVerdict {
-  return outcomes.reduce<CheckVerdict>((worst, outcome) => {
+function worstOf(outcomes: readonly CheckOutcome[]): OwnVerdict {
+  return outcomes.reduce<OwnVerdict>((worst, outcome) => {
     const verdict =
       outcome.failsOnBase === true || outcome.advisory === true ? 'passed' : outcome.verdict;
     return rank[verdict] > rank[worst] ? verdict : worst;

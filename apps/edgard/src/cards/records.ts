@@ -579,6 +579,15 @@ function targetsOf(card: z.infer<typeof RunCard>): string[] {
 const RunPull = z.strictObject({ title: z.string(), url: z.string() });
 
 /**
+ * Matches the runs that can still move, the only ones another run's wait counts: every run but one that ended or parked, so a run waiting on a person or a merge still holds its waiters and a parked one, which never moves on its own, holds none.
+ * @param table The runs table or its alias in the query, such as runs or r.
+ * @returns The condition.
+ */
+function moving(table: string): RawBuilder<boolean> {
+  return sql<boolean>`${sql.ref(`${table}.status`)} NOT IN ('succeeded', 'failed', 'cancelled', 'parked')`;
+}
+
+/**
  * Pairs each project with every other project whose first repository is the same, as two lists of slugs read side by side.
  * @param projects The workspace's projects.
  * @returns The slugs of each project and of the other project that shares its repository.
@@ -601,7 +610,7 @@ function sharedOf(projects: readonly Project[]): {
 }
 
 /**
- * Builds the port that lists the other open cards of the run's project, and of every other project whose first repository is the same, that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the key and link `namedCard` gives it for text posted where this run's comments go, so a machine finding is named by the card filed for it and never by its own link, and a card that lives on another mount by its title alone, since triage's and the planner's reasons are posted there, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
+ * Builds the port that lists the other open cards of the run's project, and of every other project whose first repository is the same, that Edgar has card runs for, newest first, at most 50, in the step's own transaction: each card with an unfinished run that can still move, as `moving` says, and started before this one, by start time and then id, which a card closed upstream would have cancelled, by its run's title and the key and link `namedCard` gives it for text posted where this run's comments go, so a machine finding is named by the card filed for it and never by its own link, and a card that lives on another mount by its title alone, since triage's and the planner's reasons are posted there, with the fix targets of the cards that run carries, the paths its newest plan changes and the pull request it opened, each when it has them.
  * Only an earlier run counts, so of two runs that triage the same ask filed twice, the later one stands down and the earlier one does the work. A replay is never another card's run; a replay itself sees the runs that started before the run it replays, as that run saw them.
  * shortcut: a card whose runs all ended is left out though it may still be open; read the tracker when triage needs those too.
  * @param projects The workspace's projects, whose first repositories tell which other projects work on the same one; none lists only the run's own project.
@@ -636,7 +645,7 @@ export function othersOf(projects: readonly Project[] = []): CardPorts['others']
             WHERE op.id = own.project_id AND rp.id = r.project_id))
           AND r.workflow = ${cardWorkflow}
           AND r.ticket IS NOT NULL AND r.ticket IS DISTINCT FROM own.ticket
-          AND r.status NOT IN ('succeeded', 'failed', 'cancelled') AND ${notReplay('r')}
+          AND ${moving('r')} AND ${notReplay('r')}
           AND (r.created_at, r.id) < (coalesce(origin.created_at, own.created_at), coalesce(origin.id, own.id))
         ORDER BY r.ticket, r.created_at DESC
       ) open ORDER BY created_at DESC LIMIT 50`.execute(context.transaction);
@@ -738,7 +747,7 @@ const ClaimedLines = z.array(ChangedLines);
 const claimsLimit = 200;
 
 /**
- * Builds the port that takes the project's branch claim lock for the step's transaction, then lists the open card runs of the project, other than this one, never a replay and never one whose pull request merged while it waits for the deploy, that claimed their branch or pushed one, whatever their start, oldest first: each by its title, its card's key and link as `namedCard` gives them for text posted where this run's comments go, the address of its newest pull request and the changed lines of its latest round, which a run stored before they were kept lacks, and lines that cannot be read are logged and read as none. The lock and the read are two statements, so the read sees every claim committed while the lock was awaited.
+ * Builds the port that takes the project's branch claim lock for the step's transaction, then lists the open card runs of the project that can still move, as `moving` says, other than this one, never a replay and never one whose pull request merged while it waits for the deploy, that claimed their branch or pushed one, whatever their start, oldest first: each by its title, its card's key and link as `namedCard` gives them for text posted where this run's comments go, the address of its newest pull request and the changed lines of its latest round, which a run stored before they were kept lacks, and lines that cannot be read are logged and read as none. The lock and the read are two statements, so the read sees every claim committed while the lock was awaited.
  * @param logger Hears of stored lines that cannot be read.
  * @returns The port.
  */
@@ -766,10 +775,10 @@ export function claimsOf(logger: Logger): CardPorts['claims'] {
           ORDER BY s.seq DESC, s.iteration DESC LIMIT 1) AS hunks
       FROM runs r JOIN runs own ON own.id = ${context.runId}
       WHERE r.project_id = own.project_id AND r.id <> own.id AND r.workflow = ${cardWorkflow}
-        AND r.status NOT IN ('succeeded', 'failed', 'cancelled') AND ${notReplay('r')}
+        AND ${moving('r')} AND ${notReplay('r')}
         AND EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id
           AND (s.output->'claimed' = 'true'::jsonb OR jsonb_typeof(s.output->'branch') = 'string'))
-        AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id AND s.name = 'merge'
+        AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id AND s.name IN ('merge', 'held')
           AND s.status = 'succeeded' AND s.output->>'state' = 'merged')
       ORDER BY r.created_at, r.id LIMIT ${claimsLimit}`.execute(context.transaction);
     return claimed.rows.map((row) => {

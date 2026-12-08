@@ -102,6 +102,42 @@ async function stepOf(
     .execute();
 }
 
+/** Where a running run another run's wait may count goes next: a wait on a person or a merge, parked, failed or cancelled. */
+type Moved = 'person' | 'merge' | 'parked' | 'failed' | 'cancelled';
+
+/**
+ * Moves a running run to a state, with the columns its status needs.
+ * @param run The run.
+ * @param to Where it goes.
+ * @returns Once moved.
+ */
+async function moveTo(run: RunId, to: Moved): Promise<void> {
+  const update = fresh.database.updateTable('runs').where('id', '=', run);
+  const ended = { finished_at: new Date() };
+  const failure = jsonb({ code: 'error_step_failed', message: 'failed' });
+  const later = new Date(Date.now() + 3_600_000);
+  switch (to) {
+    case 'person':
+      await update.set({ status: 'waiting', waiting_on: 'person' }).execute();
+      return;
+    case 'merge':
+      await update.set({ status: 'waiting', waiting_on: 'signal', wake_at: later }).execute();
+      return;
+    case 'parked':
+      await update.set({ status: 'parked', park_reason: 'crash_budget' }).execute();
+      return;
+    case 'failed':
+      await update.set({ status: 'failed', failure, ...ended }).execute();
+      return;
+    case 'cancelled':
+      await update.set({ status: 'cancelled', ...ended }).execute();
+      return;
+    default:
+      to satisfies never;
+      throw new Error('unreachable');
+  }
+}
+
 describe('the naming port', () => {
   test("reads the card filed for the run's finding, whether a machine wrote it, its tracker and the mount of its feed, and no card before it is filed", async () => {
     const run = await runOf('filed');
@@ -1852,6 +1888,34 @@ describe('the others port', () => {
     );
   });
 
+  test('drops an earlier run once it parks, so a run waiting on it alone goes on at its next wake', async () => {
+    const project = await seedProject(fresh.database, 'others-parked');
+    const asking = await carded(project, 'p-own');
+    const blocker = await carded(project, 'p-blocker', { minutes: 1 });
+    const titles = async () => {
+      const read = await transaction(fresh.database, async (open) =>
+        ok(await othersOf()({ runId: asking, step: 'plan-overlap', transaction: open })),
+      );
+      return read.ok ? read.value.map((other) => other.title) : [];
+    };
+    expect(await titles()).toEqual(['Card p-blocker']);
+    await moveTo(blocker, 'parked');
+    expect(await titles()).toEqual([]);
+  });
+
+  test('drops an earlier run that failed or was cancelled, and keeps one waiting on a person or a merge', async () => {
+    const project = await seedProject(fresh.database, 'others-moving');
+    const asking = await carded(project, 'm-own');
+    const moves: readonly Moved[] = ['person', 'merge', 'failed', 'cancelled'];
+    for (const [index, to] of moves.entries())
+      await moveTo(await carded(project, `m-${to}`, { minutes: index + 1 }), to);
+    const read = await transaction(fresh.database, async (open) =>
+      ok(await othersOf()({ runId: asking, step: 'triage-wait', transaction: open })),
+    );
+    const titles = read.ok ? read.value.map((other) => other.title) : [];
+    expect(titles).toEqual(['Card m-person', 'Card m-merge']);
+  });
+
   test('also lists the cards of another project on the same repository, never of one on another repository', async () => {
     const project = await seedProject(fresh.database, 'others-shared');
     const sibling = await seedProject(fresh.database, 'others-sibling');
@@ -2443,23 +2507,26 @@ describe('the claims port', () => {
     ]);
   });
 
-  test('never lists a run whose pull request merged and that waits for the deploy', async () => {
-    const project = await seedProject(fresh.database, 'claims-merged');
-    const asking = await changing(project, 'm-own');
-    const deploying = await changing(project, 'm-deploying', { minutes: 30 });
-    await transaction(fresh.database, async (open) => ok(await claimIn(open, deploying)));
-    await seedStep(fresh.database, deploying, {
-      name: 'merge',
-      seq: 2,
-      stage: 8,
-      kind: 'wait',
-      status: 'succeeded',
-      started_at: new Date(),
-      finished_at: new Date(),
-      output: { state: 'merged', number: 3, url: 'https://example.com/octo/web/pull/3' },
-    });
-    expect(await claimsSeen(asking)).toEqual([]);
-  });
+  test.each(['merge', 'held'])(
+    'never lists a run whose pull request merged at the %s wait and that waits for the deploy',
+    async (wait) => {
+      const project = await seedProject(fresh.database, `claims-merged-${wait}`);
+      const asking = await changing(project, `m-own-${wait}`);
+      const deploying = await changing(project, `m-deploying-${wait}`, { minutes: 30 });
+      await transaction(fresh.database, async (open) => ok(await claimIn(open, deploying)));
+      await seedStep(fresh.database, deploying, {
+        name: wait,
+        seq: 2,
+        stage: 8,
+        kind: 'wait',
+        status: 'succeeded',
+        started_at: new Date(),
+        finished_at: new Date(),
+        output: { state: 'merged', number: 3, url: 'https://example.com/octo/web/pull/3' },
+      });
+      expect(await claimsSeen(asking)).toEqual([]);
+    },
+  );
 
   test('logs a claim whose stored lines cannot be read, and reads it as changing no file', async () => {
     const project = await seedProject(fresh.database, 'claims-unreadable');
@@ -2505,6 +2572,22 @@ describe('the claims port', () => {
     for (const run of [original, replay, failed, cancelled])
       await transaction(fresh.database, async (open) => ok(await claimIn(open, run)));
     expect(await claimsSeen(asking)).toEqual([]);
+  });
+
+  test('drops a run that claimed once it parks, and keeps one waiting on a person or a merge', async () => {
+    const project = await seedProject(fresh.database, 'claims-moving');
+    const asking = await changing(project, 'v-own');
+    const parked = await changing(project, 'v-parked', { minutes: 3 });
+    const person = await changing(project, 'v-person', { minutes: 2 });
+    const merge = await changing(project, 'v-merge', { minutes: 1 });
+    for (const run of [parked, person, merge])
+      await transaction(fresh.database, async (open) => ok(await claimIn(open, run)));
+    const titles = async () => (await claimsSeen(asking)).map((claim) => claim.title);
+    expect(await titles()).toEqual(['Card v-parked', 'Card v-person', 'Card v-merge']);
+    await moveTo(parked, 'parked');
+    await moveTo(person, 'person');
+    await moveTo(merge, 'merge');
+    expect(await titles()).toEqual(['Card v-person', 'Card v-merge']);
   });
 
   test('covers the run that reaches the claim second, though it was created first', async () => {

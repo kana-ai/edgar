@@ -163,6 +163,37 @@ describe('the card ports', () => {
     ]);
   });
 
+  test('logs a run it waited on that stopped holding it as info, named with the run, never as a change not compared', () => {
+    const lines: unknown[] = [];
+    const ports = cardPorts({
+      ...context,
+      logger: {
+        log: (level, message, fields) => {
+          lines.push([level, message, fields]);
+        },
+      },
+    });
+    ports.unheld(
+      { runId: run, step: 'claim' },
+      {
+        code: 'error_wait_released',
+        message: '"Fix the export" no longer holds this run.',
+      },
+    );
+    expect(lines).toEqual([
+      [
+        'info',
+        'a run or pull request this one waited on stopped holding it',
+        {
+          run,
+          step: 'claim',
+          code: 'error_wait_released',
+          reason: '"Fix the export" no longer holds this run.',
+        },
+      ],
+    ]);
+  });
+
   test('scans for the values of secret variables only', () => {
     expect(
       secretsOf({

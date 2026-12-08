@@ -202,6 +202,39 @@ describe('the check after the plan against earlier open runs', () => {
     ]);
   });
 
+  test('goes on at its next wake once the only earlier run that held it parks or ends, and names it on the log once', async () => {
+    const state = world();
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [];
+      },
+    ];
+    const driven = await drive(flow(state, { reason: 'Raise the floors.' }), state, finding);
+    expect(driven.cancelled).toBeUndefined();
+    const wait = driven.reached.indexOf('plan-overlap-wait');
+    expect(driven.reached.slice(wait - 1, wait + 5)).toEqual([
+      'plan-overlap',
+      'plan-overlap-wait',
+      'plan-overlap-again',
+      'plan-open',
+      'plan-overlap',
+      'slot',
+    ]);
+    expect(state.log.filter((line) => line === 'unheld:error_wait_released')).toHaveLength(1);
+  });
+
+  test('keeps waiting while the earlier run that holds it is still listed, and names nothing when its days run out', async () => {
+    const state = world();
+    const later = (hours: number) => (now: World) => {
+      now.now = new Date(now.now.getTime() + hours * 3600 * 1000);
+    };
+    state.effects['plan-overlap-wait'] = [later(1), later(4 * 24)];
+    const driven = await drive(flow(state, { reason: 'Raise the floors.' }), state, finding);
+    expect(driven.reached.filter((step) => step === 'plan-overlap-wait')).toHaveLength(2);
+    expect(driven.reached).toContain('slot');
+    expect(state.log).not.toContain('unheld:error_wait_released');
+  });
+
   test('an earlier run triage did not name that already opened its pull request neither covers nor holds the plan', async () => {
     const state = world();
     const workflow = flow(state, { reason: 'Raise the floors.' });

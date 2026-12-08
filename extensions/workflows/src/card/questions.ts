@@ -10,7 +10,7 @@ import {
   type NoticeItem,
 } from '../shared/messages';
 import type { AskedQuestion, CardPorts, QuestionOption } from '../shared/ports';
-import { ApproveOption, AskOption, ParkOption, Slotted } from '../shared/state';
+import { ApproveOption, AskOption, HeldOption, ParkOption, Slotted } from '../shared/state';
 import { moved, speaks } from './tracker';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
@@ -21,8 +21,13 @@ export const answerLabels = {
   work: 'Work on it',
   go: 'Go on',
   stop: 'Stop',
+  mark_ready: 'Checked, mark it ready',
+  close_pull: 'Close the pull request',
 } satisfies Record<
-  z.infer<typeof ParkOption> | z.infer<typeof AskOption> | z.infer<typeof ApproveOption>,
+  | z.infer<typeof ParkOption>
+  | z.infer<typeof AskOption>
+  | z.infer<typeof ApproveOption>
+  | z.infer<typeof HeldOption>,
   string
 >;
 
@@ -66,9 +71,9 @@ export interface Decided {
   readonly decision: { readonly optionId: string; readonly because: string };
 }
 
-/** The only questions that still go to a person, each because a person chose to be asked: the review level a pull request's author picked in Settings, and an approval a project's own settings put before a stage. */
+/** The only questions that still go to a person, each because a person chose to be asked, or because only a person can act: the review level a pull request's author picked in Settings, an approval a project's own settings put before a stage, and a held draft, which waits on checks only a person can run. */
 export interface Consented {
-  readonly consented: 'review-level' | 'stage-approval';
+  readonly consented: 'review-level' | 'stage-approval' | 'held-draft';
 }
 
 /**
@@ -76,7 +81,7 @@ export interface Consented {
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param item The card the question or the decision goes on.
- * @param question The wait it is for, its text, its options, how many questions that wait had with this one, the run's open pull requests a notice lists, the wait's own comment, if it words one, the repository of the part of a change that asks, and Edgar's decision, or the person's consent to be asked.
+ * @param question The wait it is for, its text, its options, how many questions that wait had with this one, or for a question a person is asked the key that names it, the run's open pull requests a notice lists, the wait's own comment, if it words one, the repository of the part of a change that asks, and Edgar's decision, or the person's consent to be asked.
  * @returns Nothing.
  */
 export async function raise(
@@ -85,11 +90,10 @@ export async function raise(
   item: NoticeItem,
   question: AskedQuestion & {
     readonly brief: string;
-    readonly count: number;
     readonly pulls?: readonly NoticePull[];
     readonly comment?: string;
     readonly part?: string;
-  } & (Decided | Consented),
+  } & ((Decided & { readonly count: number }) | (Consented & { readonly count: number | string })),
 ): Promise<void> {
   if ('decision' in question) return decided(ports, context, item, question);
   const { count, pulls, brief, comment, part } = question;

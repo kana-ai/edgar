@@ -5,7 +5,7 @@ import { errors } from '../error';
 import type { CardPorts } from '../shared/ports';
 import { openLimit, type OpenChange, type OtherCard, type Planned } from '../shared/state';
 import { namesCard } from '../verdicts/triage';
-import { overlapBudget } from './claim';
+import { overlapBudget, released } from './claim';
 import { names, staleDays } from './landed';
 import { listed, listerOf, ownLimit } from './open';
 
@@ -119,6 +119,12 @@ export async function planOverlap(
   const held =
     others.some((other) => holds(state, other)) ||
     pendingPulls(ports, context, state, others).length > 0;
+  if (!held && state.overlapFrom !== undefined)
+    released(
+      ports,
+      context,
+      state.others.filter((other) => holds(state, other)),
+    );
   const { overlapWaited: _waited, overlapFrom: _from, ...rest } = state;
   const budget = overlapBudget(ports, state, held);
   const kept = { ...rest, ...budget.kept };

@@ -236,6 +236,17 @@ export interface RanFacts {
 }
 
 /**
+ * Says why none of Edgar's own checks ran on a change its checks did run for: the project lists none, or none of them covers the paths it changes.
+ * @param project The project, for its checks.
+ * @returns The reason.
+ */
+export function noneRanWhy(project: { readonly checks: readonly unknown[] }): string {
+  return project.checks.length === 0
+    ? 'the project lists none'
+    : "none of the project's checks covers the paths it changes";
+}
+
+/**
  * Says in one sentence what Edgar's own checks ran on a change, the one sentence the card comment, the pull request's body, the questions to a person and the verifier all read: each check that ran with its verdict, each that could not run apart, or why none ran, then the test written for the fault when it failed on the base commit.
  * @param facts What ran.
  * @returns The sentence, and whether any check ran on the change.
@@ -260,9 +271,7 @@ export function ranOf(facts: RanFacts): {
       ? 'the head was pushed with no check of mine run on it'
       : couldNot !== ''
         ? couldNot
-        : facts.project.checks.length === 0
-          ? 'the project lists none'
-          : "none of the project's checks covers the paths it changes";
+        : noneRanWhy(facts.project);
   const what = facts.handed === undefined ? 'this change' : 'the latest push';
   const checks =
     ran.length === 0
@@ -293,7 +302,7 @@ function onBaseOf(facts: RanFacts): string {
  * The comment a card gets once its pull request is ready for review, never while it is a draft: what Edgar's checks ran, in the words the body and the verifier read, with the lines a check failing on the base commit too fails with there, then what CI said, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
  * @param link The pull request's link.
  * @param ran What Edgar's checks ran, from `ranOf`.
- * @param ci What CI said: passed, shown on the pull request, or none for a repository with no CI.
+ * @param ci What CI said: passed, shown on the pull request, unran when every CI check skipped, or none for a repository with no CI.
  * @param behalf The name of whoever the card is a request of, when the feeder named one.
  * @param images How many images the run kept, such as screenshots, which the pull request shows at the top.
  * @returns The comment.
@@ -301,7 +310,7 @@ function onBaseOf(facts: RanFacts): string {
 export function openedText(
   link: string,
   ran: { readonly text: string; readonly any: boolean; readonly onBase?: string },
-  ci: 'passed' | 'shown' | 'none',
+  ci: 'passed' | 'shown' | 'none' | 'unran',
   behalf: string | undefined,
   images = 0,
 ): string {
@@ -310,9 +319,11 @@ export function openedText(
       ? 'CI passed.'
       : ci === 'shown'
         ? 'The pull request shows where its CI stands.'
-        : ran.any
-          ? 'This repository has no CI.'
-          : 'This repository has no CI, so nothing has tested it.';
+        : ci === 'unran'
+          ? 'No tests ran in CI: every check skipped.'
+          : ran.any
+            ? 'This repository has no CI.'
+            : 'This repository has no CI, so nothing has tested it.';
   const shown = behalf?.split('@')[0]?.trim() ?? '';
   const forWhom = shown === '' ? '' : ` on behalf of ${shown}`;
   const shows =
@@ -363,7 +374,7 @@ export function changeOpenedText(
   added: readonly AddedRepository[],
   apart: readonly string[],
   ran: { readonly text: string; readonly any: boolean; readonly onBase?: string },
-  ci: 'passed' | 'shown' | 'none',
+  ci: 'passed' | 'shown' | 'none' | 'unran',
   behalf: string | undefined,
 ): string {
   const own = lines[0]?.repository ?? 'this repository';
@@ -374,7 +385,9 @@ export function changeOpenedText(
       ? 'CI passed.'
       : ci === 'shown'
         ? 'Its pull request shows where its CI stands.'
-        : 'It has no CI.';
+        : ci === 'unran'
+          ? 'No tests ran in its CI: every check skipped.'
+          : 'It has no CI.';
   return [
     `This change spans ${lines.length} repositories. I opened its pull requests${forWhom}:`,
     ...changeList(lines),
@@ -768,6 +781,25 @@ export function reviewStopText(stop: ReviewStop): string {
 }
 
 /**
+ * What a card's ending says of the real defects the review found in code the change neither touches nor calls, which the run did not fix: each on its own plain line, with the file it is about.
+ * @param found The real defects outside the change.
+ * @returns The paragraph, or nothing when there are none.
+ */
+export function outsideText(
+  found: readonly { readonly summary: string; readonly path: string }[],
+): string[] {
+  if (found.length === 0) return [];
+  const lines = found.map(
+    (finding) => `${clip(plain(finding.summary), 200).replace(/[.!?]+$/, '')} (${finding.path})`,
+  );
+  const lead =
+    found.length === 1
+      ? 'My review also found a real defect outside this change, in code it neither touches nor calls. I did not fix it here:'
+      : `My review also found ${found.length} real defects outside this change, in code it neither touches nor calls. I did not fix them here:`;
+  return [[lead, ...firstOf(lines, 'defects').map((line) => `- ${line}`)].join('\n')];
+}
+
+/**
  * Joins names as a sentence lists them: a, b and c.
  * @param names The names, never empty.
  * @returns The list.
@@ -905,6 +937,45 @@ export function approvalQuestion(ran: string): Asking {
   };
 }
 
+/**
+ * The question a held draft asks, or its one reminder: its link, that it is a draft and not ready for review, each check only a person can run, then each finding review left open for a person to look at, and the answers; any other reply revises it.
+ * @param link The pull request's link.
+ * @param holds Each check a person must run, and each finding review left open.
+ * @param reminder Whether this is the reminder.
+ * @returns The question, and the comment that words it on the card.
+ */
+export function heldQuestion(
+  link: string,
+  holds: { readonly checks: readonly string[]; readonly open: readonly string[] },
+  reminder: boolean,
+): Asking & { readonly comment: string } {
+  const opening = reminder
+    ? `A reminder: my pull request ${link} is still a draft, not ready for review.`
+    : `My pull request ${link} is a draft, not ready for review.`;
+  const listed = (heading: string, lines: readonly string[]) =>
+    lines.length === 0 ? [] : [heading, ...lines.map((line) => `- ${line}`)];
+  const prompt = [
+    opening,
+    ...listed('It waits on checks only a person can run:', holds.checks),
+    ...listed('Findings my review left open, for a person to look at:', holds.open),
+    'Once a person checked these, should I mark it ready, or close it?',
+  ].join('\n');
+  const comment = [
+    prompt,
+    '',
+    'Reply with one of these answers as the first line of your comment:',
+    '- Checked, mark it ready',
+    '- Close the pull request',
+    '',
+    'Any other reply here or on the pull request is an instruction, and I revise the pull request with it.',
+  ].join('\n');
+  const brief = briefOf(
+    'Should I mark it ready, or close it?',
+    `My pull request ${link} is a draft`,
+  );
+  return { prompt, brief, comment };
+}
+
 /** What the reviser said it did with a comment, as the thread reply lists it. */
 export interface RevisedSaid {
   readonly done: readonly { readonly change: string }[];
@@ -942,13 +1013,14 @@ function leftLine(point: LeftPoint): string {
   }
 }
 
-/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check and how the pull request stands after the push; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
+/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check, how the pull request stands after the push, and why none of Edgar's own checks ran on the edits when none did; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
   | {
       readonly kind: 'pushed';
       readonly link: string;
       readonly held: HeldFor;
       readonly standing: PullStanding;
+      readonly noneRan?: string;
     }
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'asked'; readonly question: string }
@@ -1019,7 +1091,7 @@ const standingText = {
 } as const satisfies Record<PullStanding, string>;
 
 /**
- * The first line of a revise run's reply: what happened to the edits, and, once pushed, that the pull request is decided again only once the checks pass on the pushed commit.
+ * The first line of a revise run's reply: what happened to the edits, and, once pushed, that no check of Edgar's ran on them when none did, and that the pull request is decided again only once the checks pass on the pushed commit.
  * @param outcome What happened to the edits.
  * @returns The line.
  */
@@ -1028,6 +1100,9 @@ function revisedHead(outcome: RevisedOutcome): string {
     case 'pushed':
       return [
         `I pushed the change to ${outcome.link}.`,
+        ...(outcome.noneRan === undefined
+          ? []
+          : [`No check of mine ran on these edits: ${outcome.noneRan}.`]),
         ...heldSentences(outcome.held),
         standingText[outcome.standing],
       ].join(' ');
@@ -1314,7 +1389,7 @@ export function closedPartText(
  * The notice for a question; the engine puts a question into the run's thread instead, naming whoever answered there, once a person answered in it.
  * @param item The card the question is about.
  * @param waitStep The wait the question is for.
- * @param count How many questions for that wait were asked, this one included.
+ * @param count How many questions for that wait were asked, this one included, or the key that names the question.
  * @param question The question, its one sentence brief, and whether only the person who asked for the run answers it, such as a pull request's author.
  * @param pulls The run's open pull requests, in order, none before the first one opens.
  * @returns The notice and the key that keeps it once.
@@ -1322,7 +1397,7 @@ export function closedPartText(
 export function questionNotice(
   item: NoticeItem,
   waitStep: string,
-  count: number,
+  count: number | string,
   question: Asking & { readonly personal?: boolean },
   pulls: readonly NoticePull[] = [],
 ): { readonly notice: OtherNotice; readonly key: string } {
@@ -1335,7 +1410,7 @@ export function questionNotice(
     ...(question.personal === true ? { personal: true as const } : {}),
   };
   return {
-    key: count <= 1 ? first : `${first}:${count}`,
+    key: typeof count === 'number' && count <= 1 ? first : `${first}:${count}`,
     notice: pulls.length === 0 ? notice : { ...notice, context: { pulls } },
   };
 }

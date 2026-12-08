@@ -243,6 +243,21 @@ export function overlapBudget(
 }
 
 /**
+ * Notes on the run's log, by its title, each run or pull request it waited for, once the run goes on after the wait with nothing left holding it, so the log names what let it go.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param waited What held the run when it last waited.
+ */
+export function released(
+  ports: CardPorts,
+  context: LocalContext,
+  waited: readonly { readonly title: string }[],
+): void {
+  for (const { title } of waited)
+    ports.unheld(context, problem(errors, 'error_wait_released', { title }));
+}
+
+/**
  * Sends a run that no other change covers on: to the branch, with its claim, when no open run changes its lines differently or the run's overlap waits ran out, which keeps them for the pull request to name; otherwise to the wait, as `overlapBudget` counts it.
  * @param ports The ports.
  * @param state The vetted state.
@@ -285,7 +300,7 @@ async function covering(
 }
 
 /**
- * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes ends it the same way: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told; an open pull request of the run's repository that provably makes the same change, whoever opened it, ends it the same way, naming that pull request. When a pull request it waited for merged without making the same change, the run goes back to a fresh checkout of the new base, once, and makes there only what is left. An open run or open pull request that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, within the 3 days its overlap waits share, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes and a run that claimed already is never stopped here.
+ * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes ends it the same way: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told; an open pull request of the run's repository that provably makes the same change, whoever opened it, ends it the same way, naming that pull request. When a pull request it waited for merged without making the same change, the run goes back to a fresh checkout of the new base, once, and makes there only what is left. An open run or open pull request that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, within the 3 days its overlap waits share, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes. A run that comes back to the claim after it claimed, as after it parked, when other runs could not see its claim and one may have claimed the same lines, is checked again against the other open runs' claims like any other, so it never pushes over a claim made meanwhile; the pull requests merged or closed lately are not read again for it, as `landedChecked` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction holds the lock and stores the claim.
  * @param state The vetted state.
@@ -296,9 +311,9 @@ export async function claimed(
   context: LocalContext,
   state: z.infer<typeof Vetted>,
 ): Promise<Result<ClaimNext, CallFailure>> {
-  if (state.claimed === true) return ok(new Jump('branch', state));
   const found = await covering(ports, context, state, state.rounds.at(-1)?.hunks ?? []);
   if (found instanceof Jump) return ok(found);
+  if (found.length === 0) released(ports, context, state.waiting?.near ?? []);
   const { moved: _moved, pending: _pending, ...rest } = state;
   return ok(onward(ports, rest, found));
 }
@@ -328,6 +343,7 @@ export async function earlyClaimed(
   if (hunks === undefined || hunks.length === 0) return ok(new Jump('stage-review', rest));
   const found = await covering(ports, context, state, hunks);
   if (found instanceof Jump) return ok(found);
+  if (found.length === 0) released(ports, context, waiting?.near ?? []);
   const wait = waitOf(ports, waiting, found);
   const budget = overlapBudget(ports, state, wait !== undefined);
   const kept = { ...rest, ...budget.kept };

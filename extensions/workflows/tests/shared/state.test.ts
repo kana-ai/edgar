@@ -11,6 +11,7 @@ import {
   Reviewed,
   moveLimit,
   movesLeft,
+  DropKind,
   proofOnly,
   RoundFacts,
   RunInput,
@@ -68,6 +69,7 @@ describe('person answers', () => {
       'approve-review': 'go',
       'approve-bounce': 'go',
       'approve-vet': 'go',
+      held: 'mark_ready',
     };
     expect(Object.keys(options).sort()).toEqual(Object.keys(cardAnswers).sort());
     const taken = Object.entries(cardAnswers).flatMap(([wait, schema]) => {
@@ -309,6 +311,33 @@ describe('Reviewed', () => {
     expect(RoundFacts.parse(round)).toEqual({ ...round, unreviewed: null });
     const long = RoundFacts.parse({ ...round, changed: 'word '.repeat(500) }).changed ?? '';
     expect(long).toBe('word '.repeat(400).trim());
+  });
+
+  test('reads a drop with each closed kind and a minor finding, keeps a drop stored without a kind as it was, and refuses any other kind', () => {
+    const plain = { id: 'f1', path: 'src/button.ts', summary: 'Submits twice.' };
+    const round = {
+      round: 1,
+      changedPaths: ['src/button.ts'],
+      diffLines: 2,
+      fingerprint: { kind: 'failed' },
+      upheld: [{ ...plain, severity: 'minor' }],
+      reReviewed: true,
+    };
+    for (const kind of DropKind.options) {
+      const dropped = [{ finding: plain, reason: 'Why.', kind }];
+      expect(RoundFacts.parse({ ...round, dropped }).dropped).toEqual(dropped);
+    }
+    expect(DropKind.options).toEqual([
+      'disproved',
+      'unreproduced',
+      'taste',
+      'duplicate',
+      'unrelated',
+    ]);
+    const old = [{ finding: plain, reason: 'Not real.' }];
+    expect(RoundFacts.parse({ ...round, dropped: old }).dropped[0]).not.toHaveProperty('kind');
+    const minor = [{ finding: plain, reason: 'Minor; does not block.', kind: 'minor' }];
+    expect(RoundFacts.safeParse({ ...round, dropped: minor }).success).toBe(false);
   });
 
   test('reads the paths the fix before a round changed, from 1 to 500 characters each and at most 100 of them', () => {

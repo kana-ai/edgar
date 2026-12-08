@@ -16,12 +16,14 @@ import { errors } from '../error';
 import { bounded } from '../card/checks';
 import { evidenceLines } from '../card/body';
 import { forgeOf } from '../card/push';
+import { segments } from '../card/review';
 import { collectSeconds } from '../card/catalog';
 import { collected, unread } from '../card/collect';
 import { carried } from '../shared/reply';
-import { code, plain } from '../shared/messages';
+import { code, outsideText, plain } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { stop, type Finding, type Reviewed } from '../shared/state';
+import { outsideFindings } from '../verdicts/review';
 import { askIds, doneText, unreadText } from './answers';
 import { planOf } from './plan';
 import { Opened, type Posted, type ReviewedPull } from './state';
@@ -125,6 +127,7 @@ function headingOf(head: string, findings: readonly z.infer<typeof Finding>[]): 
   const parts = [
     counted(weight('blocker'), 'blocker', 'blockers'),
     counted(weight('major'), 'major', 'major'),
+    counted(weight('minor'), 'minor', 'minor'),
     counted(weight('suggestion'), 'suggestion', 'suggestions'),
   ].filter((part) => !part.startsWith('0 '));
   const said = parts.length === 0 ? 'nothing to change' : parts.join(', ');
@@ -382,16 +385,16 @@ async function sent(
 }
 
 /**
- * Numbers the last round's upheld findings, those only a person can check last, and splits the others by the level the pull request's author picked, read now, and the rails into those it fixes at once and those it asks about.
+ * Numbers the last round's upheld findings, those only a person can check last, and splits the others by the level the pull request's author picked, read now, and the rails into those it fixes at once, those it asks about, and those in files the pull request does not change, which it only reports.
  * @param ports The ports.
  * @param context The step's context.
- * @param state The reviewed state.
+ * @param state The reviewed state, with the pull request.
  * @returns Every finding with its id, and the plan, or the failure.
  */
 async function planned(
   ports: CardPorts,
   context: StepContext,
-  state: z.infer<typeof Reviewed>,
+  state: z.infer<typeof Reviewed> & { readonly pull: z.infer<typeof ReviewedPull> },
 ): Promise<
   Result<
     { readonly all: z.infer<typeof Finding>[]; readonly plan: ReturnType<typeof planOf> },
@@ -403,7 +406,11 @@ async function planned(
   const all = upheld.map((finding, index) => ({ ...finding, id: `F${index + 1}` }));
   const level = await levelOf(ports, context, state);
   if (!level.ok) return level;
-  const rails = { root: state.slot.path, protected: state.project.protected };
+  const rails = {
+    root: state.slot.path,
+    protected: state.project.protected,
+    changed: changedOf(state),
+  };
   const fixable = all.filter((finding) => finding.personCheck !== true);
   return ok({ all, plan: planOf(fixable, level.value, rails) });
 }
@@ -432,10 +439,45 @@ export async function reviewCollected(
   const level = await levelOf(ports, context, state);
   if (!level.ok) return level;
   const read = { ...state, reviewLevel: level.value };
-  const made = await planned(ports, context, read);
+  const made = await planned(ports, context, { ...read, pull });
   if (!made.ok) return made;
   if (made.value.plan.fix.length > 0) return ok(read);
   return collected(ports, context, read, signal, collectSeconds, pull.head);
+}
+
+/**
+ * Names every file the pull request changes against its base, the only ones a fix on the author's branch may touch: the checkout's whole list, never the plan's, which keeps only its first 200; a pull request stored before the list was kept has the plan's.
+ * @param state The reviewed state, with the pull request.
+ * @returns The paths.
+ */
+function changedOf(
+  state: z.infer<typeof Reviewed> & { readonly pull: z.infer<typeof ReviewedPull> },
+): Set<string> {
+  return new Set(state.pull.changed.length > 0 ? state.pull.changed : state.plan.paths);
+}
+
+/**
+ * Says what the review found that it does not change on the author's branch: the upheld findings in files the pull request does not change, by id, and the real defects the bouncer dropped as outside the change, so none goes unsaid.
+ * @param all The numbered findings.
+ * @param outside The ids of the findings in files the pull request does not change.
+ * @param state The reviewed state, with the review rounds.
+ * @returns The paragraphs, none when there is nothing to say.
+ */
+function foundText(
+  all: readonly z.infer<typeof Finding>[],
+  outside: readonly string[],
+  state: z.infer<typeof Reviewed>,
+): string[] {
+  const named = all.filter((finding) => outside.includes(finding.id) && !finding.personCheck);
+  const ids = named.map((finding) => finding.id).join(', ');
+  return [
+    ...(named.length === 0
+      ? []
+      : [
+          `${ids} ${named.length === 1 ? 'is' : 'are'} in code this pull request calls but does not change, so I did not change ${named.length === 1 ? 'it' : 'them'} on your branch.`,
+        ]),
+    ...outsideText(outsideFindings(state)),
+  ];
 }
 
 /**
@@ -478,7 +520,7 @@ export async function posted(
     return err(
       stop(problem(errors, 'error_forge_review_unsupported', { mount, number: pull.number })),
     );
-  const made = await planned(ports, context, state);
+  const made = await planned(ports, context, { ...state, pull });
   if (!made.ok) return made;
   const { all, plan } = made.value;
   const opening = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };
@@ -489,7 +531,7 @@ export async function posted(
     return ok({ ...state, pull, diff: bounded(tree.value.text), review });
   }
   const open = new Set(all.map((finding) => finding.id));
-  const said = { lines: [], asking: plan.ask.length > 0 };
+  const said = { lines: foundText(all, plan.outside, state), asking: plan.ask.length > 0 };
   const review = await sent(ports, context, { ...state, pull }, { all, open }, said, signal);
   if (!review.ok) return review;
   const { diff, ...discussion } = review.value;
@@ -524,7 +566,15 @@ export async function summarized(
   );
   const open = new Set(all.filter((finding) => !fixed.has(finding.id)).map((each) => each.id));
   const asking = stopped === undefined && askIds(review).length > 0;
-  const lines = [...(stopped === undefined ? [] : [stopped]), ...unreadText(state)];
+  const changed = new Set([...changedOf(state)].map(segments));
+  const outside = all
+    .filter((finding) => !changed.has(segments(finding.path)))
+    .map((each) => each.id);
+  const lines = [
+    ...(stopped === undefined ? [] : [stopped]),
+    ...foundText(all, outside, state),
+    ...unreadText(state),
+  ];
   const said = { marks, lines, asking, ...(reviewed === undefined ? {} : { reviewed }) };
   const posted = await sent(ports, context, state, { all, open }, said, signal);
   if (!posted.ok) return posted;

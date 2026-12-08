@@ -86,7 +86,7 @@ const shellDenies = {
       ['git', 'apply', '--index'],
       ['git', 'apply', '--cached'],
     ],
-  'the sandbox has no network but the model proxy': [
+  'network tools are refused in the session': [
     'curl',
     'wget',
     'nc',

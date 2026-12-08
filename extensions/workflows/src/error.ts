@@ -58,6 +58,18 @@ export const errors = {
       '"#{title}" may make the same change but has not been updated in #{days} days, so the run did not wait for it.',
     fix: 'Nothing to do; the run went on. Close that pull request if it is abandoned.',
   },
+  error_wait_released: {
+    kind: 'conflict',
+    description:
+      '"#{title}" no longer holds this run: it ended, parked, or no longer changes the same files, so the run went on.',
+    fix: 'Nothing to do; the run went on. Read that run if it parked, and retry or cancel it.',
+  },
+  error_wait_end_unread: {
+    kind: 'unavailable',
+    description:
+      'The end a wait kept could not be read (#{reason}), so the run went back to the merge wait without it.',
+    fix: 'Nothing to do; the run went on, and the merge wait ends by the other end it kept, or by its own length.',
+  },
   error_flow_read_only: {
     kind: 'denied',
     description: "The card's author is outside the team, so the run answered without pushing.",
@@ -177,7 +189,8 @@ export const errors = {
   },
   error_flow_stopped: {
     kind: 'rejected',
-    description: 'A person answered stop to #{question}, so the run ended without a pull request.',
+    description:
+      'The run stopped at #{question} without a pull request: Edgar decided to stop and said why on the card, or a person answered stop.',
     fix: 'Start a new run from the card when it should be worked on again.',
   },
   error_paths_unrecorded: {
@@ -230,7 +243,7 @@ export const errors = {
   error_catch_up_stopped: {
     kind: 'rejected',
     description:
-      'A person answered stop when pull request #{number} could not catch up with its base, so the run ended and the pull request stays open.',
+      'Pull request #{number} could not catch up with its base, and Edgar stopped, since another try would fail the same way, or a person answered stop; the run ended and the pull request stays open.',
     fix: 'Resolve the conflicts on the pull request by hand, or close it.',
   },
   error_pull_closed: {

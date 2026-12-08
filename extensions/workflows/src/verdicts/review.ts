@@ -81,6 +81,67 @@ export function reviewsFixOnly(
 /** The most checks only a person can run that a run keeps. */
 const personCheckLimit = 50;
 
+/** The most real defects outside the change that a run keeps. */
+const outsideLimit = 50;
+
+/** What `recordedRuns` reads: Edgar's own checks with their commands, and the review rounds. */
+type RunSources = {
+  readonly verify: {
+    readonly checks: readonly { readonly name: string; readonly verdict: string }[];
+  };
+  readonly project: { readonly checks: readonly { readonly name: string; readonly run: string }[] };
+  readonly rounds: readonly RoundFacts[];
+  readonly personChecks?: readonly Finding[];
+};
+
+/** The runs recorded on the tree a verdict judges, by id, with what a lift that cites one is checked against: the command of each of Edgar's own checks that passed, by its run id, and the checks only a person can run. */
+export type RecordedRuns = ReadonlyMap<string, string> & {
+  readonly commands: ReadonlyMap<string, string>;
+  readonly checks: readonly Finding[];
+};
+
+/**
+ * Tells whether a card run's pull request head is still the tree the last review round and Edgar's checks read: no CI fix, catch-up or hand-over pushed since. A card run whose review loop stopped short of clean ships the tree its last round read, as `restored` puts back after a fixer's refusal, so the stop changes nothing here.
+ * @param state The CI fixes, catch-ups and hand-overs pushed.
+ * @returns Whether runs recorded there still speak for the head.
+ */
+export function reviewedTree(state: {
+  readonly repairs: number;
+  readonly catchUp: { readonly count: number };
+  readonly handed?: number | undefined;
+}): boolean {
+  return state.repairs === 0 && state.catchUp.count === 0 && state.handed === undefined;
+}
+
+/**
+ * Lists the runs recorded on the tree a verdict judges, each under the id a verifier cites to lift a check only a person can run with it: `verify:<check>` for each of Edgar's own checks that passed, with its command, and `bounce:<round>:<finding>` for what the bouncer ran for each finding it upheld in the last round, which shows a defect or a check's own failed attempt, so only the passed checks' commands can lift one. A tree that changed since, as after a push no round read, has none.
+ * @param state Edgar's checks, the project's commands, the review rounds and the checks carried across a plan sent back.
+ * @param sameTree Whether the tree judged is the one the last round and the checks read.
+ * @returns What each run ran and showed, by its id, with the passed checks' commands and the checks only a person can run.
+ */
+export function recordedRuns(state: RunSources, sameTree: boolean): RecordedRuns {
+  const checks = personFindings(state);
+  if (!sameTree) return Object.assign(new Map<string, string>(), { commands: new Map(), checks });
+  const commands = new Map(state.project.checks.map((check) => [check.name, check.run]));
+  const passed = state.verify.checks.filter((check) => check.verdict === 'passed');
+  const verified = passed.map((check): [string, string] => [
+    `verify:${check.name}`,
+    `\`${commands.get(check.name) ?? 'command unknown'}\` passed`,
+  ]);
+  const ran = passed.flatMap((check): [string, string][] => {
+    const command = commands.get(check.name)?.trim() ?? '';
+    return command === '' ? [] : [[`verify:${check.name}`, command]];
+  });
+  const last = state.rounds.at(-1);
+  const findings = last === undefined ? [] : [...last.upheld, ...(last.personChecks ?? [])];
+  const bounced = findings.flatMap((finding): [string, string][] =>
+    last === undefined || finding.evidence === undefined
+      ? []
+      : [[`bounce:${last.round}:${finding.id}`, finding.evidence]],
+  );
+  return Object.assign(new Map([...verified, ...bounced]), { commands: new Map(ran), checks });
+}
+
 /**
  * Lists each check only a person can run that a run holds, once by path and summary: those carried across a plan sent back, then each review round's, oldest first, so a check upheld in an earlier round, or before the plan went back, is never lost.
  * @param state The run's review rounds and the checks it carried across a plan sent back.
@@ -122,8 +183,44 @@ export type Finding = z.infer<typeof FindingSchema>;
 /** The recorded facts of one review round. */
 export type RoundFacts = z.infer<typeof RoundSchema>;
 
-/** A finding the bouncer could not reproduce, and why it was dropped. */
+/** A finding the bouncer dropped, why, and the kind of drop, which one stored before kinds existed lacks. */
 export type DroppedFinding = RoundFacts['dropped'][number];
+
+/** The kind of a drop: disproved, unreproduced, taste, duplicate, or a real defect outside the change. */
+export type DropKind = NonNullable<DroppedFinding['kind']>;
+
+/**
+ * Tells whether an upheld finding blocks shipping: a blocker, or one nobody rated, as a reply from before reviewers rated findings has; a major, minor or suggestion still open is listed, never blocking.
+ * @param finding The finding.
+ * @returns Whether it blocks.
+ */
+export function blocking(finding: Finding): boolean {
+  return finding.severity === undefined || finding.severity === 'blocker';
+}
+
+/**
+ * Lists the real defects the bouncer found in code the change neither touches nor calls, once by path and summary: those carried across a plan sent back, then each review round's, oldest first, which the run does not fix but never loses.
+ * @param state The run's review rounds and the defects it carried across a plan sent back.
+ * @returns The findings.
+ */
+export function outsideFindings(state: {
+  readonly rounds: readonly RoundFacts[];
+  readonly outsideDefects?: readonly Finding[];
+}): Finding[] {
+  const seen = new Set<string>();
+  const dropped = state.rounds
+    .flatMap((round) => round.dropped)
+    .filter((entry) => entry.kind === 'unrelated')
+    .map((entry) => entry.finding);
+  return [...(state.outsideDefects ?? []), ...dropped]
+    .filter((finding) => {
+      const key = `${finding.path}\n${finding.summary}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    })
+    .slice(0, outsideLimit);
+}
 
 /** The fingerprint of the slot's tree after a round, or a marker that it failed to compute. */
 export type Fingerprint = RoundFacts['fingerprint'];
