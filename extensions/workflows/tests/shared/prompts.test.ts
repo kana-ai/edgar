@@ -341,7 +341,7 @@ describe("card.to-pr's review prompts", () => {
         '',
         'Rate each finding\'s "severity": "blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, "major" for one that should be fixed, and "minor" for a real defect with a small, bounded effect.',
         '',
-        'Before you call a proof impossible, run it with what the checkout and the project\'s checks provide. Installing packages in this session is refused by its guard, so never spend turns on an install: dependencies come from the project\'s setup step and its checks. A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person\'s access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to run what it needs and that failed, with the exact command and its error in "why"; a guard refusal counts when it blocks what the check really needs, quoting the refused command and the guard\'s reason, never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.',
+        'Before you call a proof impossible, run it with what the checkout and the project\'s checks provide. The session\'s guard refuses the usual package-install commands of the project\'s package managers, so never spend turns on an install: dependencies come from the project\'s setup step and its checks. A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person\'s access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to run what it needs and that failed, with the exact command and its error in "why"; a guard refusal counts when it blocks what the check really needs, quoting the refused command and the guard\'s reason, never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.',
         '',
         'Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, "severity": "blocker" | "major" | "minor" | "suggestion", "summary": string, "why": string, "personCheck"?: true, "personNeeds"?: "access" | "environment"}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.',
         '',
@@ -400,7 +400,7 @@ describe("card.to-pr's review prompts", () => {
         '',
         'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
         '',
-        'Before you call a proof impossible, run it with what the checkout and the project\'s checks provide. Installing packages in this session is refused by its guard, so never spend turns on an install: dependencies come from the project\'s setup step and its checks. A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person\'s access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to run what it needs and that failed, with the exact command and its error in "evidence"; a guard refusal counts when it blocks what the check really needs, quoting the refused command and the guard\'s reason, never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.',
+        'Before you call a proof impossible, run it with what the checkout and the project\'s checks provide. The session\'s guard refuses the usual package-install commands of the project\'s package managers, so never spend turns on an install: dependencies come from the project\'s setup step and its checks. A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person\'s access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to run what it needs and that failed, with the exact command and its error in "evidence"; a guard refusal counts when it blocks what the check really needs, quoting the refused command and the guard\'s reason, never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.',
         '',
         "Uphold every defect you reproduced, or showed from the code when you decide by reading, whatever its severity: in the change's own lines, in a file it touches, or in code it calls or depends on, which the fixer may change too. Never drop a finding because it is small: a minor defect is upheld and fixed. A test that cannot fail, one whose check you can remove while every test still passes, is a defect: uphold it.",
         '',
@@ -733,6 +733,27 @@ describe('every judge reads the whole review history', () => {
     );
     expect(prompt).not.toContain(`Evidence: ${evidenceOf(2)}`);
     expect(prompt).not.toContain(`Evidence: ${evidenceOf(3)}`);
+  });
+
+  test("the verifier may lift a person check only with one of Edgar's own checks that passed, never a bouncer's attempt or a check that needs access", () => {
+    const { diff: _diff, rounds, ...verified } = reviewable();
+    const live = {
+      ...plain,
+      id: 'p1',
+      personCheck: true,
+      personNeeds: 'environment',
+      evidence: 'Ran the store tests against a real server: red, then green.',
+    };
+    const round = { ...rounds[0], upheld: [], personChecks: [live] };
+    const verify = {
+      verdict: 'passed',
+      checks: [{ name: 'unit', verdict: 'passed', exitCode: 0 }],
+    };
+    const prompt = vetPrompt(Reviewed.parse({ ...verified, verify, rounds: [round] }), true);
+    expect(prompt).toContain('- verify:unit: `bun test` passed');
+    expect(prompt).not.toContain('bounce:');
+    expect(prompt).toContain("Never lift a check that needs a person's access");
+    expect(prompt).toContain("never lift one by a bouncer's attempt");
   });
 
   test('each round lists what it dropped and what waits for a person before what it upheld', () => {

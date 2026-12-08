@@ -436,13 +436,17 @@ describe('cardToPr', () => {
       timeoutSeconds: mergeWaitSeconds,
     });
     expect(mergeWaitSeconds).toBe(14 * 24 * 3600);
-    expect(PullWatch.parse(state.stored.get('merge'))).toEqual({
+    const until = new Date(state.now.getTime() + mergeWaitSeconds * 1000).toISOString();
+    const watch = PullWatch.parse(state.stored.get('merge'));
+    expect(watch).toEqual({
       mount: 'github',
       repository: 'octo/example',
       number: 7,
       announce: false,
       asked: true,
+      until,
     });
+    expect(merge?.kind === 'wait' ? merge.endsBy?.(watch) : undefined).toEqual(new Date(until));
   });
 
   test('a project that names its releases waits for the merged fix to run, then tells the card it is live', async () => {
@@ -2351,6 +2355,43 @@ describe('a check only a person can run', () => {
     expect(state.stored.get('held')).not.toHaveProperty('remindAt');
   });
 
+  test('waking to remind, and going back to the merge wait without asking, keep the end the merge wait was first given, so a held draft waits at most the merge wait in all', async () => {
+    const state = await heldDraft();
+    const first = PullWatch.parse(state.stored.get('held'));
+    const end = Date.parse(first.until ?? '');
+    expect(end - Date.parse(first.remindAt ?? '')).toBeLessThan(mergeWaitSeconds * 1000);
+    expect(end - state.now.getTime()).toBeLessThanOrEqual(mergeWaitSeconds * 1000);
+    state.answers.push({ number: 7, state: 'remind', url: 'u', head: later, draft: true });
+    expect((await drive(flow(state), state, first, 'held')).waiting).toBe('held');
+    const held = flow(state).steps.find((step) => step.name === 'held');
+    const reminded = PullWatch.parse(state.stored.get('held'));
+    expect(reminded.until).toBe(first.until);
+    expect(held?.kind === 'wait' ? held.endsBy?.(reminded) : undefined).toEqual(new Date(end));
+    state.answers.push({ ...heldPush(later), number: 8 });
+    await drive(flow(state), state, reminded, 'held');
+    expect(PullWatch.parse(state.stored.get('merge')).until).toBe(first.until);
+  });
+
+  test('a draft woken at the merge wait that owes no question goes back to it with the end it was first given', async () => {
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    const until = '2026-01-10T03:04:05.000Z';
+    plain.pulls.push({ number: 7, state: 'draft', url: 'u', head: made });
+    const watch = { mount: 'github', repository: 'octo/example', number: 7, until };
+    const back = await drive(flow(plain), plain, watch, 'merge');
+    expect(back.reached.slice(0, 3)).toEqual(['merge', 'merged', 'merge']);
+    expect(PullWatch.parse(plain.stored.get('merge')).until).toBe(until);
+  });
+
+  test('a push word the held draft does not take sends it back to the merge wait with its one reminder still due', async () => {
+    const state = await heldDraft();
+    const held = z.object({ remindAt: z.string() }).parse(state.stored.get('held'));
+    state.answers.push({ ...heldPush(later), number: 8 });
+    const driven = await drive(flow(state), state, state.stored.get('held'), 'held');
+    expect(driven.reached.slice(0, 3)).toEqual(['held', 'held-heard', 'merge']);
+    expect(state.stored.get('merge')).toMatchObject({ asked: true, remindAt: held.remindAt });
+  });
+
   test('a run that waited at the merge from before held drafts asked gets the one question on its next word, and a run with nothing held goes back to waiting', async () => {
     const state = await heldDraft();
     const {
@@ -2470,6 +2511,7 @@ describe('a check only a person can run', () => {
     expect(driven.failure).toBeUndefined();
     const vet = state.prompts.find((prompt) => prompt.includes('verify:unit')) ?? '';
     expect(vet).toContain('"lifted"');
+    expect(state.prompts.filter((prompt) => prompt.includes('bounce:1:f1'))).toEqual([]);
     expect(state.log).toContain('forge:ready');
     expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'ship' } });
   });
@@ -2537,7 +2579,7 @@ describe('a check only a person can run', () => {
     }
     for (const prompt of [review, bounce, implement]) {
       expect(prompt).toContain(
-        "Installing packages in this session is refused by its guard, so never spend turns on an install: dependencies come from the project's setup step and its checks.",
+        "The session's guard refuses the usual package-install commands of the project's package managers, so never spend turns on an install: dependencies come from the project's setup step and its checks.",
       );
       expect(prompt).not.toMatch(/no containers|reaches the network|package registries/);
     }
@@ -3992,6 +4034,43 @@ describe('CI', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toMatchObject({ code: 'error_ci_pending', retry: 'temporary' });
     expect(state.log).not.toContain('forge:ready');
+  });
+
+  test('the checks a first head waits for are learned once per head: the next cycle in the settle window reads no closed pull request', async () => {
+    const state = world();
+    const merged = 'f'.repeat(40);
+    state.closedPulls = ok([
+      {
+        number: 3,
+        url: 'https://example.com/3',
+        title: 'Earlier change',
+        state: 'merged',
+        closedAt: state.now,
+        paths: [],
+      },
+    ]);
+    state.pullReads.set(
+      3,
+      ok({
+        number: 3,
+        url: 'https://example.com/3',
+        head: 'earlier',
+        headSha: merged,
+        draft: false,
+        state: 'merged',
+      }),
+    );
+    state.shaChecks.set(merged, [{ id: '9', name: 'jest', verdict: 'passed' }]);
+    state.checks = [[{ id: '1', name: 'unit', verdict: 'passed' }]];
+    const workflow = flow(state);
+    const first = await drive(workflow, state, team);
+    expect(first.failure?.code).toBe('error_ci_pending');
+    const read = state.closedReads.length;
+    const step = first.reached.at(-1) ?? '';
+    expect(Drafted.parse(state.stored.get(step)).ci.expected).toEqual(['jest']);
+    const next = await drive(workflow, state, state.stored.get(step), step);
+    expect(next.failure?.code).toBe('error_ci_pending');
+    expect(state.closedReads).toHaveLength(read);
   });
 
   test('after CI decides, the body is updated once with its outcome, keyed by the head, before ready', async () => {

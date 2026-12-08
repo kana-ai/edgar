@@ -406,7 +406,7 @@ function settling(ports: CardPorts, state: DraftedState, missing: readonly strin
 }
 
 /**
- * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, and for a check that ran rather than skipped within `ci_wait_minutes`, and, before it decides ready, for the checks it expects, as `expectedOf` says, to start on this one, at most `settleMinutes`, while a real failure goes to the fixer at once; re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer, with the names this head reported; a cycle after the decision passes the state on.
+ * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, and for a check that ran rather than skipped within `ci_wait_minutes`, and, before it decides ready, for the checks it expects, as `expectedOf` says, to start on this one, at most `settleMinutes`, keeping the checks it learned so the next cycle reads them from the state, while a real failure goes to the fixer at once; re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer, with the names this head reported; a cycle after the decision passes the state on.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state.
@@ -439,7 +439,10 @@ export async function cycled(
       ? await expectedOf(ports, forge.value, state, signal)
       : state.ci.expected;
   const missing = unreportedOf(expected, head.value);
-  if (action.kind === 'ready' && settling(ports, state, missing)) return pending(ports, state);
+  if (action.kind === 'ready' && settling(ports, state, missing))
+    return expected === state.ci.expected
+      ? pending(ports, state)
+      : ok({ ...state, ci: { ...state.ci, expected: [...expected] } });
   const decided = { forge: forge.value, head: head.value, missing };
   return acted(ports, { ...state, ci: reported }, action, decided, { key, signal });
 }
@@ -921,6 +924,41 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
 }
 
 /**
+ * When a merge wait entered now ends: the merge wait's length from now.
+ * @param ports The ports, for the time.
+ * @returns The end.
+ */
+function mergeEnd(ports: Pick<CardPorts, 'now'>): string {
+  return new Date(ports.now().getTime() + mergeWaitSeconds * 1000).toISOString();
+}
+
+/**
+ * The end a merge wait, or a held draft's question, keeps across wakes, which the engine ends the wait by, so a word that changes nothing never restarts it; a watch kept before it said so ends at its own limit.
+ * @param watch The wait's watch.
+ * @returns The end, or undefined.
+ */
+export function endOf(watch: z.infer<typeof PullWatch>): Date | undefined {
+  return watch.until === undefined ? undefined : new Date(watch.until);
+}
+
+/**
+ * Keeps the end of the wait a word woke the run from on the wait it goes back to, so waking to ask, to remind or to go back never restarts the merge wait; a watch kept before it had an end gets one from now, once.
+ * @param ports The ports, for the time.
+ * @param next Where the word takes the run.
+ * @param woken The watch of the wait the word woke.
+ * @returns The jump, with the end kept when it goes back to a wait.
+ */
+function keptEnd(
+  ports: Pick<CardPorts, 'now'>,
+  next: Merged,
+  woken: z.infer<typeof PullWatch>,
+): Merged {
+  if (next.goto !== 'merge' && next.goto !== 'held') return next;
+  const until = woken.until ?? mergeEnd(ports);
+  return new Jump(next.goto, { ...next.output, until });
+}
+
+/**
  * Tells everyone of a pull request once it is ready for review, and never while it is a draft, as `Announcement.decided` says: the first time, the card's opened comment, its move to review and the ready notice, each once a run; later, only the card's move to review again, where a CI repair or an answer may have moved it from. A change across repositories is announced only whole, by the run that planned it, as `standOf` reads its other members: once every one opened its pull request or ended declined, covered or merged, with one comment for all of them; a member that failed or whose pull request closed tells the card so in place of any review, as `stoppedChange` says; and while one is still on its way nothing is told. A part tells only the run that planned it, as `toldReady` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
@@ -1172,9 +1210,25 @@ export async function watched(
   const told = await announce(ports, context, kept, kept.marked ?? decisionOf(kept));
   const stage = askedOn(told)?.stage;
   if (stage !== undefined) await moved(ports, context, told, stage);
-  if (!owesQuestion(told, told.marked ?? decisionOf(told))) return ok(watchOf(told));
+  return ok(await rested(ports, context, told));
+}
+
+/**
+ * The merge wait a decided pull request goes to, ending the merge wait's length from now: with its one question first for a held draft that owes it, as `owesQuestion` says.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param told The decided state.
+ * @returns The watch, or the jump to the held draft's question.
+ */
+async function rested(
+  ports: CardPorts,
+  context: LocalContext,
+  told: DraftedState,
+): Promise<z.infer<typeof PullWatch> | Jump<'held', z.infer<typeof PullWatch>>> {
+  const watch = { ...watchOf(told), until: mergeEnd(ports) };
+  if (!owesQuestion(told, told.marked ?? decisionOf(told))) return watch;
   await askHeld(ports, context, told, false);
-  return ok(new Jump('held', heldWatch(ports, watchOf(told))));
+  return new Jump('held', heldWatch(ports, watch));
 }
 
 /**
@@ -1326,7 +1380,7 @@ export async function heldHeard(
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card on as `mergedChange` says once nothing else of the change is left to merge, and otherwise, for the run that planned a change across repositories, waits for the other members to merge, as `partsMerged` says; or closed without a merge, which tells the card, with the other pull requests of a change across repositories left as they are, as `partsLeftOf` says, and moves it to waiting, handed to the person who asked for the run, and hands the problem to the last step. A part tells the run that planned its change that it merged. A word that leaves the pull request open goes on as `reopened` says, a word on a draft as `heldOn` says, and another member of the change that told the run something as `partEndedOn` says.
+ * Tells the card the forge's word: merged, which moves the card on as `mergedChange` says once nothing else of the change is left to merge, and otherwise, for the run that planned a change across repositories, waits for the other members to merge, as `partsMerged` says; or closed without a merge, which tells the card, with the other pull requests of a change across repositories left as they are, as `partsLeftOf` says, and moves it to waiting, handed to the person who asked for the run, and hands the problem to the last step. A part tells the run that planned its change that it merged. A word that leaves the pull request open goes on as `reopened` says, a word on a draft as `heldOn` says, and another member of the change that told the run something as `partEndedOn` says; a push or such a word heard at a held draft's question that goes back to the merge wait keeps the question's reminder, as `reminding` says, and a jump back to either wait keeps the end of the wait the word woke, as `keptEnd` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
@@ -1341,31 +1395,57 @@ export async function merged(
 ): Promise<Result<Merged, CallFailure>> {
   const state = await resting(ports, context, from);
   if (!state.ok) return state;
+  const woken = await carried(ports, context, from, PullWatch);
+  if (!woken.ok) return woken;
+  const next = await routed(ports, context, state.value, closed);
+  const reminds = from === 'held' && (closed.state === 'part_ended' || closed.state === 'pushed');
+  return ok(keptEnd(ports, reminds ? reminding(next, woken.value) : next, woken.value));
+}
+
+/**
+ * Where the forge's word takes the run, as `merged` says.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment joins.
+ * @param state The state the wait rests on.
+ * @param closed What the wait received.
+ * @returns The jump.
+ */
+async function routed(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+  closed: PullWord,
+): Promise<Merged> {
   if (closed.state === 'draft' || closed.state === 'remind')
-    return ok(await heldOn(ports, context, state.value, closed));
-  if (closed.state === 'part_ended')
-    return ok(await partEndedOn(ports, context, state.value, closed));
+    return heldOn(ports, context, state, closed);
+  if (closed.state === 'part_ended') return partEndedOn(ports, context, state, closed);
   if (closed.state === 'pushed' || closed.state === 'conflicting' || closed.state === 'ready')
-    return ok(await reopened(ports, context, state.value, closed));
+    return reopened(ports, context, state, closed);
   if (closed.state !== 'merged') {
-    const link = pullLink(state.value.project.repository, closed);
-    const left = await partsLeftOf(ports, context, state.value);
-    await comment(
-      ports,
-      context,
-      state.value,
-      closed.state,
-      `${closedText(link, closed.state)}${left}`,
-    );
-    await moved(ports, context, state.value, 'waiting', 'requester');
-    return ok(
-      new Jump('ended', { halt: problem(errors, 'error_pull_closed', { number: closed.number }) }),
-    );
+    const link = pullLink(state.project.repository, closed);
+    const left = await partsLeftOf(ports, context, state);
+    await comment(ports, context, state, closed.state, `${closedText(link, closed.state)}${left}`);
+    await moved(ports, context, state, 'waiting', 'requester');
+    return new Jump('ended', {
+      halt: problem(errors, 'error_pull_closed', { number: closed.number }),
+    });
   }
-  if (!speaks(state.value)) await ports.endPart(context, { ending: 'merged', reason: closed.url });
-  const members = await membersOf(ports, context, state.value);
-  if (!mergedAll(members)) return ok(new Jump('parts-wait', { closed, polls: 0 }));
-  return ok(await mergedChange(ports, context, state.value, closed, members));
+  if (!speaks(state)) await ports.endPart(context, { ending: 'merged', reason: closed.url });
+  const members = await membersOf(ports, context, state);
+  if (!mergedAll(members)) return new Jump('parts-wait', { closed, polls: 0 });
+  return mergedChange(ports, context, state, closed, members);
+}
+
+/**
+ * Keeps a held draft's one reminder on a jump back to the merge wait, so the run still reminds the person of the question it asked.
+ * @param next Where the word takes the run.
+ * @param woken The held draft's watch.
+ * @returns The jump, with the question's reminder when it goes back to the merge wait.
+ */
+function reminding(next: Merged, woken: z.infer<typeof PullWatch>): Merged {
+  const { remindAt } = woken;
+  if (next.goto !== 'merge' || remindAt === undefined) return next;
+  return new Jump('merge', { ...next.output, remindAt });
 }
 
 /**

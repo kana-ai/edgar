@@ -340,9 +340,9 @@ export function findingLine(finding: Finding): string {
   return `${finding.id} ${finding.path}${span}${weight}${person}: ${finding.summary}`;
 }
 
-/** What every session that makes or checks a change is told of installs: its guard refuses them, so it spends no turn on one. */
+/** What every session that makes or checks a change is told of installs: its guard refuses the usual install commands of the package managers, so it spends no turn on one. */
 const installsRefused =
-  "Installing packages in this session is refused by its guard, so never spend turns on an install: dependencies come from the project's setup step and its checks.";
+  "The session's guard refuses the usual package-install commands of the project's package managers, so never spend turns on an install: dependencies come from the project's setup step and its checks.";
 
 /**
  * How the reviewer and the bouncer mark a finding only a person can check: they try the proof with what the session provides first, and mark a check for an environment only after an attempt failed, a guard refusal of what the check needs included, never from an assumption about what the session can reach, since that differs between deployments and projects.
@@ -1554,15 +1554,15 @@ function heldByEdgar(state: z.infer<typeof Drafted>): string[] {
   ];
   if (lines.length === 0) return [];
   return [
-    'Edgar keeps this change a draft for these whatever you answer: only a later review clears what review left open, only a person who ran a check, or a run recorded on this tree that you cite as below, lifts it, and only a person lifts a hold for another part. Judge the rest of the change, and do not repeat these as your own reason:',
+    "Edgar keeps this change a draft for these whatever you answer: only a later review clears what review left open, only a person who ran a check, or one of Edgar's own checks that passed on this tree, cited as below, lifts it, and only a person lifts a hold for another part. Judge the rest of the change, and do not repeat these as your own reason:",
     fence(untrusted(lines.join('\n')), 'what holds the change'),
   ];
 }
 
 /**
- * Lists the checks only a person can run beside the runs recorded on the tree the verifier judges, each under its id, with the one way a check is lifted: a run listed there that already did what it asks, cited by both ids; nothing when either list is empty.
+ * Lists the checks only a person can run beside Edgar's own checks that passed on the tree the verifier judges, each under its id, with the one way a check is lifted: one of those checks that already did what it asks, cited by both ids, never a check that needs a person's access and never a bouncer's attempt; nothing when either list is empty.
  * @param state The review rounds and the checks carried across a plan sent back.
- * @param runs The runs recorded on that tree, by id.
+ * @param runs The runs recorded on that tree, by id, of which only Edgar's own passed checks are listed.
  * @returns The paragraphs.
  */
 function liftLines(
@@ -1570,19 +1570,20 @@ function liftLines(
   runs: ReadonlyMap<string, string>,
 ): string[] {
   const checks = personFindings(state);
-  if (checks.length === 0 || runs.size === 0) return [];
+  const passed = [...runs].filter(([id]) => id.startsWith('verify:'));
+  if (checks.length === 0 || passed.length === 0) return [];
   return [
     'These checks are held for a person to run:',
     fence(
       untrusted(checks.map((check) => `- ${findingLine(check)}`).join('\n')),
       'the person checks',
     ),
-    "These runs are recorded on the tree you judge, by Edgar's own checks and by the bouncer:",
+    "These of Edgar's own checks passed on the tree you judge, each with its command:",
     fence(
-      untrusted([...runs].map(([id, text]) => `- ${id}: ${text}`).join('\n')),
-      'the recorded runs',
+      untrusted(passed.map(([id, text]) => `- ${id}: ${text}`).join('\n')),
+      'the passed checks',
     ),
-    'A check stays held unless one of these runs already did what it asks on this tree, such as the very test against a real server. Then lift it: add {"finding": its id, "run": the run\'s id} to "lifted", in your reply\'s JSON object as "lifted"?: [{"finding": string, "run": string}]. Never lift a check no listed run covers; Edgar keeps a lift only when its run is listed here.',
+    'A check stays held unless one of these passed checks already did what it asks on this tree: the person check\'s summary, why or evidence names that check or its command, or that check\'s command contains the path the person check is about. Then lift it: add {"finding": its id, "run": the passed check\'s id} to "lifted", in your reply\'s JSON object as "lifted"?: [{"finding": string, "run": string}]. Never lift a check that needs a person\'s access, never lift one by a bouncer\'s attempt or any run not listed here, and never lift one no listed check covers; Edgar keeps a lift only when it cites one of these passed checks that way.',
   ];
 }
 

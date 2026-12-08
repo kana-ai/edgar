@@ -10,24 +10,29 @@ import { moved, speaks } from './tracker';
 type DraftedState = z.infer<typeof Drafted>;
 
 /**
- * Names what holds a draft that only a person can clear: each check only a person can run, then each finding review left open.
+ * Names what holds a draft that only a person can clear: each check only a person can run, and each finding review left open.
  * @param state The drafted state.
- * @returns The lines, none when nothing such holds it.
+ * @returns The checks and the findings, none when nothing such holds it.
  */
-function heldBy(state: DraftedState): string[] {
+function heldBy(state: DraftedState): {
+  readonly checks: readonly string[];
+  readonly open: readonly string[];
+} {
   const { personChecks = [], leftOpen = [] } = state.vetting;
-  return [...personChecks, ...leftOpen.map((entry) => entry.what)];
+  return { checks: personChecks, open: leftOpen.map((entry) => entry.what) };
 }
 
 /**
- * Tells whether a pull request left a draft owes its one question: the run speaks for the card, CI did not stop it, and the verifier's verdict holds it for checks only a person can run or for what review left open, which a person has not answered on this head.
+ * Tells whether a pull request left a draft owes its one question: the run speaks for the card, CI did not stop it, and the verifier's verdict holds it for checks only a person can run or for what review left open, which a person has not answered on this head, and no push nobody judged holds it, since a person's word cannot ready that one.
  * @param state The drafted state.
  * @param marked What the pull request is now.
  * @returns Whether it owes the question.
  */
 export function owesQuestion(state: DraftedState, marked: 'draft' | 'ready'): boolean {
   const checked = state.asks?.head === state.head && state.asks.checked === true;
-  const holds = state.vetting.verdict === 'hold' && heldBy(state).length > 0;
+  const { verdict, unjudged } = state.vetting;
+  const { checks, open } = heldBy(state);
+  const holds = verdict === 'hold' && unjudged !== true && checks.length + open.length > 0;
   return speaks(state) && state.ci.stopped === null && holds && marked === 'draft' && !checked;
 }
 

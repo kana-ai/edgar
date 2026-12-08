@@ -836,6 +836,38 @@ describe('executeStep', () => {
     expect(capped.deadline_at.getTime()).toBeLessThan(Date.now() + 120_000);
   });
 
+  test('ends a wait no later than the end its input keeps, so a wait entered again never restarts its limit, and one with none waits its whole limit', async () => {
+    const waited = async (until: number) => {
+      const fence = await runningRun(database());
+      const merge = defineWaitStep({
+        name: 'merge',
+        stage: 0,
+        kind: 'wait',
+        on: 'signal',
+        signal: 'pull',
+        timeoutSeconds: 14 * 86_400,
+        outlivesDeadline: true,
+        endsBy: () => (until === 0 ? undefined : new Date(until)),
+        input: z.string(),
+        output: z.unknown(),
+      });
+      expect(await executeStep(execution(fence), merge, await stepOf(fence, merge))).toEqual(
+        ok({ step: 'waiting', run: 'waiting' }),
+      );
+      return database()
+        .selectFrom('runs')
+        .select(['wake_at', 'deadline_at'])
+        .where('id', '=', fence.runId)
+        .executeTakeFirstOrThrow();
+    };
+    const end = Date.now() + 2 * 86_400_000;
+    const kept = await waited(end);
+    expect(kept.wake_at?.getTime()).toBe(end);
+    expect(kept.deadline_at.getTime()).toBe(end);
+    const whole = await waited(0);
+    expect(whole.wake_at?.getTime()).toBeGreaterThan(Date.now() + 13 * 86_400_000);
+  });
+
   test('stops the deadline clock while a time wait waits, so a run that waits 3 days keeps exactly the working time it had and runs its next step', async () => {
     const fence = await runningRun(database());
     await database()
