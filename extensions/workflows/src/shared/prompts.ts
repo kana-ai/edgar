@@ -11,7 +11,15 @@ import {
 } from '../verdicts/triage';
 import { partStatus, siblingsOf } from '../card/parts';
 import { planWaitDays } from '../card/plan';
-import { everyRound, rerunnable, type Finding, type RoundFacts } from '../verdicts/review';
+import {
+  everyRound,
+  personFindings,
+  recordedRuns,
+  rerunnable,
+  reviewedTree,
+  type Finding,
+  type RoundFacts,
+} from '../verdicts/review';
 import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../verdicts/verify';
 import type { Posted } from '../pull/state';
 import {
@@ -334,6 +342,10 @@ export function findingLine(finding: Finding): string {
 /** What the session that makes and checks a change cannot do, which the reviewer and the bouncer read, so a finding that only asks for such a proof goes to a person instead of blocking the change. */
 const sessionLimits =
   'The session that makes and checks this change has no containers and no external services or real databases, and reaches the network only through the package registries. A finding whose only demand is a proof that needs what only a person has, such as a live run against a real database server, is not a code defect: mark it "personCheck": true with "personNeeds": "access" when it needs a person\'s access, such as credentials, money or production, or "environment" when it needs an environment the session cannot reach, such as a real server or a physical device, and a person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.';
+
+/** What the implementer may fetch: the package registries, through the proxy every session's package managers use. */
+const registryReach =
+  'The session reaches the package registries, such as npm and PyPI, through a proxy its package managers already use, so you can install a tool or package a check needs, such as a test runner, and run the test; nothing else on the network is reachable.';
 
 /** What the implementer does with a choice between behaviours the plan leaves open: it decides, and never leaves it for a person. */
 const ownChoices =
@@ -914,6 +926,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
     ...refused(state, 'Your last attempt was refused; fix that first.'),
     ...instructed(state.instructions),
     dependencyVersions,
+    registryReach,
     ownChoices,
     voice,
     'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string, "proofSkipped": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know, in at most 2000 characters; leave either out when you have nothing to say. "proofSkipped" says in one sentence why no test can fail before the change, such as a refactor or a new option; leave it out when your test fails on the base commit. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
@@ -1419,6 +1432,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     ...ownDecisions(state),
+    ...liftLines(state, recordedRuns(state, state.stopped === undefined)),
     'A dependency version the change writes must be a release that exists in its registry, and an open range such as >1.2.3 written over a pin is never a fix: list either as untested and choose "hold".',
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
     'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
@@ -1483,8 +1497,35 @@ function heldByEdgar(state: z.infer<typeof Drafted>): string[] {
   ];
   if (lines.length === 0) return [];
   return [
-    'Edgar keeps this change a draft for these whatever you answer: only a later review clears what review left open, only a person who ran a check lifts it, and only a person lifts a hold for another part. Judge the rest of the change, and do not repeat these as your own reason:',
+    'Edgar keeps this change a draft for these whatever you answer: only a later review clears what review left open, only a person who ran a check, or a run recorded on this tree that you cite as below, lifts it, and only a person lifts a hold for another part. Judge the rest of the change, and do not repeat these as your own reason:',
     fence(untrusted(lines.join('\n')), 'what holds the change'),
+  ];
+}
+
+/**
+ * Lists the checks only a person can run beside the runs recorded on the tree the verifier judges, each under its id, with the one way a check is lifted: a run listed there that already did what it asks, cited by both ids; nothing when either list is empty.
+ * @param state The review rounds and the checks carried across a plan sent back.
+ * @param runs The runs recorded on that tree, by id.
+ * @returns The paragraphs.
+ */
+function liftLines(
+  state: Parameters<typeof personFindings>[0],
+  runs: ReadonlyMap<string, string>,
+): string[] {
+  const checks = personFindings(state);
+  if (checks.length === 0 || runs.size === 0) return [];
+  return [
+    'These checks are held for a person to run:',
+    fence(
+      untrusted(checks.map((check) => `- ${findingLine(check)}`).join('\n')),
+      'the person checks',
+    ),
+    "These runs are recorded on the tree you judge, by Edgar's own checks and by the bouncer:",
+    fence(
+      untrusted([...runs].map(([id, text]) => `- ${id}: ${text}`).join('\n')),
+      'the recorded runs',
+    ),
+    'A check stays held unless one of these runs already did what it asks on this tree, such as the very test against a real server. Then lift it: add {"finding": its id, "run": the run\'s id} to "lifted", in your reply\'s JSON object as "lifted"?: [{"finding": string, "run": string}]. Never lift a check no listed run covers; Edgar keeps a lift only when its run is listed here.',
   ];
 }
 
@@ -1599,6 +1640,7 @@ export function revetPrompt(state: z.infer<typeof Drafted>): string {
     'Your earlier verdict:',
     fence(untrusted(earlierVerdict(state)), 'your earlier verdict'),
     ...heldByEdgar(state),
+    ...liftLines(state, recordedRuns(state, reviewedTree(state))),
     ...history(everyRound(state)),
     ...(forge ? ciParts(state) : []),
     ...instructed(state.instructions),

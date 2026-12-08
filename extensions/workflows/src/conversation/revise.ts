@@ -81,7 +81,8 @@ import { runChecks } from '../verdicts/verify';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { cardAgents, cardAnswers } from '../card/catalog';
 import { afterFix, afterRound, FixAnswer } from '../card/loop';
-import { cleared, heldOpen, unvetted, VetReply } from '../card/vetting';
+import { cleared, heldOpen, unvetted, VetReply, vouched } from '../card/vetting';
+import { recordedRuns } from '../verdicts/review';
 import { gate, type ApprovableStage } from '../card/settings';
 import { refused } from '../card/implement';
 import { unjudged } from '../card/revet';
@@ -817,7 +818,9 @@ async function gateVetted(
   const read = reread('vet', reply, VetReply, stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
-  return clearedRevision(ports, context, read.value.state, read.value.value);
+  const { state, value } = read.value;
+  const vetting = vouched(value, recordedRuns(state, state.stopped === undefined));
+  return clearedRevision(ports, context, state, vetting);
 }
 
 /**

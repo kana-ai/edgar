@@ -2211,6 +2211,53 @@ describe('a check only a person can run', () => {
     heldForPerson(state);
   });
 
+  /** A bouncer that ran the check against a real server itself, red then green. */
+  const ran = {
+    ...live,
+    evidence: 'Ran `pytest tests/store` against a real server: red before the change, green after.',
+  };
+
+  /**
+   * A second look that ships, citing a recorded run for f1.
+   * @param run The run it cites.
+   * @returns The reply.
+   */
+  function lifting(run: string): string {
+    return JSON.stringify({
+      untested: [],
+      risk: 'low',
+      riskReason: 'The bouncer ran the store tests against a real server.',
+      verdict: 'ship',
+      lifted: [{ finding: 'f1', run }],
+    });
+  }
+
+  test('a verifier that cites a run the bouncer recorded on the same tree lifts the check, and the pull request is marked ready', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    state.replies.bounce = JSON.stringify({ upheld: [ran], dropped: [], ...rated });
+    state.replies.vet = lifting('bounce:1:f1');
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const vet = state.prompts.find((prompt) => prompt.includes('bounce:1:f1')) ?? '';
+    expect(vet).toContain('"lifted"');
+    expect(state.log).toContain('forge:ready');
+    expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'ship' } });
+  });
+
+  test('a verifier that cites no recorded run never lifts the check', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    state.replies.bounce = JSON.stringify({ upheld: [ran], dropped: [], ...rated });
+    state.replies.vet = lifting('bounce:9:f9');
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).not.toContain('forge:ready');
+    expect(state.stored.get('ready')).toMatchObject({
+      vetting: { verdict: 'hold', personChecks: [expect.stringContaining('No live run')] },
+    });
+  });
+
   test('the reviewer and the bouncer are told what the session cannot do, and how to mark such a finding', async () => {
     const state = world();
     await drive(flow(state), state, team);

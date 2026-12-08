@@ -81,6 +81,55 @@ export function reviewsFixOnly(
 /** The most checks only a person can run that a run keeps. */
 const personCheckLimit = 50;
 
+/** What `recordedRuns` reads: Edgar's own checks with their commands, and the review rounds. */
+type RunSources = {
+  readonly verify: {
+    readonly checks: readonly { readonly name: string; readonly verdict: string }[];
+  };
+  readonly project: { readonly checks: readonly { readonly name: string; readonly run: string }[] };
+  readonly rounds: readonly RoundFacts[];
+};
+
+/**
+ * Tells whether a pull request's head is still the tree the last review round and Edgar's checks read: no CI fix, catch-up or hand-over pushed since, and the review loop ended clean.
+ * @param state The CI fixes, catch-ups and hand-overs pushed, and why the review loop stopped short, if it did.
+ * @returns Whether runs recorded there still speak for the head.
+ */
+export function reviewedTree(state: {
+  readonly repairs: number;
+  readonly catchUp: { readonly count: number };
+  readonly handed?: number | undefined;
+  readonly stopped?: string | undefined;
+}): boolean {
+  const pushed = state.repairs > 0 || state.catchUp.count > 0 || state.handed !== undefined;
+  return !pushed && state.stopped === undefined;
+}
+
+/**
+ * Lists the runs recorded on the tree a verdict judges, each under the id a verifier cites to lift a check only a person can run with it: `verify:<check>` for each of Edgar's own checks that passed, with its command, and `bounce:<round>:<finding>` for what the bouncer ran for each finding it upheld in the last round. A tree that changed since, as after a push no round read, has none.
+ * @param state Edgar's checks, the project's commands and the review rounds.
+ * @param sameTree Whether the tree judged is the one the last round and the checks read.
+ * @returns What each run ran and showed, by its id.
+ */
+export function recordedRuns(state: RunSources, sameTree: boolean): ReadonlyMap<string, string> {
+  if (!sameTree) return new Map();
+  const commands = new Map(state.project.checks.map((check) => [check.name, check.run]));
+  const verified = state.verify.checks
+    .filter((check) => check.verdict === 'passed')
+    .map((check): [string, string] => [
+      `verify:${check.name}`,
+      `\`${commands.get(check.name) ?? 'command unknown'}\` passed`,
+    ]);
+  const last = state.rounds.at(-1);
+  const findings = last === undefined ? [] : [...last.upheld, ...(last.personChecks ?? [])];
+  const bounced = findings.flatMap((finding): [string, string][] =>
+    last === undefined || finding.evidence === undefined
+      ? []
+      : [[`bounce:${last.round}:${finding.id}`, finding.evidence]],
+  );
+  return new Map([...verified, ...bounced]);
+}
+
 /**
  * Lists each check only a person can run that a run holds, once by path and summary: those carried across a plan sent back, then each review round's, oldest first, so a check upheld in an earlier round, or before the plan went back, is never lost.
  * @param state The run's review rounds and the checks it carried across a plan sent back.

@@ -22,7 +22,7 @@ import {
   type Halt,
   type HoldAnswer,
 } from '../shared/state';
-import { personFindings } from '../verdicts/review';
+import { personFindings, recordedRuns } from '../verdicts/review';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
@@ -61,6 +61,38 @@ function decided(reply: z.infer<typeof VetAnswer>): z.infer<typeof VetAnswer> {
 }
 
 /**
+ * Keeps only the lifts of a verdict that cite a run recorded on the tree it judged, so a check only a person can run is lifted by evidence, never by the verifier's word alone.
+ * @param vetting The verdict.
+ * @param runs The runs recorded on that tree, by id.
+ * @returns The verdict with the lifts it may keep.
+ */
+export function vouched<T extends z.infer<typeof Vetting>>(
+  vetting: T,
+  runs: ReadonlyMap<string, string>,
+): T {
+  if (vetting.lifted === undefined) return vetting;
+  return { ...vetting, lifted: vetting.lifted.filter((lift) => runs.has(lift.run)) };
+}
+
+/**
+ * Names the checks only a person can run that a verdict's kept lifts cover, as a verdict lists them.
+ * @param vetting The verdict, its lifts already vouched for.
+ * @param state The review rounds and the checks carried across a plan sent back.
+ * @returns The lines of the checks lifted.
+ */
+function liftedLines(
+  vetting: z.infer<typeof Vetting>,
+  state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
+): Set<string> {
+  const ids = new Set((vetting.lifted ?? []).map((lift) => lift.finding));
+  return new Set(
+    personFindings(state)
+      .filter((finding) => ids.has(finding.id))
+      .map(personLine),
+  );
+}
+
+/**
  * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request stays a draft that says why; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request. A replay ends before any branch, as `cleared` decides.
  * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
  * @param ports The ports.
@@ -84,7 +116,8 @@ export async function vetted(
   const read = reread('vet', reply, VetReply, stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
-  const { value: vetting, state } = read.value;
+  const { value: answer, state } = read.value;
+  const vetting = vouched(answer, recordedRuns(state, state.stopped === undefined));
   return cleared(ports, context, { ...state, vetting });
 }
 
@@ -282,7 +315,7 @@ export function stillHeld(
 }
 
 /**
- * Holds a verdict for the checks only a person can run that an earlier verdict listed, recommending stop when one is rated a blocker, not rated, or not found in the rounds.
+ * Holds a verdict for the checks only a person can run that an earlier verdict listed, but those its kept lifts cover, recommending stop when one is rated a blocker, not rated, or not found in the rounds.
  * @param vetting The verdict.
  * @param personChecks The checks, as the earlier verdict lists them.
  * @param state The review rounds and the checks carried across a plan sent back, which rate them.
@@ -293,12 +326,14 @@ function stillChecked(
   personChecks: readonly string[],
   state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
 ): z.infer<typeof Vetting> {
-  if (personChecks.length === 0) return vetting;
+  const lifted = liftedLines(vetting, state);
+  const left = personChecks.filter((check) => !lifted.has(check));
+  if (left.length === 0) return vetting;
   const rated = new Map(personFindings(state).map((finding) => [personLine(finding), finding]));
   return checksHeld(
     vetting,
-    personChecks,
-    personChecks.some((check) => blocks(rated.get(check))),
+    left,
+    left.some((check) => blocks(rated.get(check))),
   );
 }
 
@@ -357,7 +392,7 @@ function personQuestion(checks: readonly string[], asked: string | undefined): s
 }
 
 /**
- * Holds a verdict on a change whose review upheld checks only a person can run, also before a plan went back: the pull request stays a draft that lists each of them, its question asks the hold's own question first and then names them, a hold from elsewhere keeps its reason, the risk is at least medium, and a check rated a blocker, or not rated, recommends stop; a change with none keeps its verdict, and so does a verdict that already lists them, so applying it twice gives the same verdict.
+ * Holds a verdict on a change whose review upheld checks only a person can run, also before a plan went back, but those its kept lifts cover: the pull request stays a draft that lists each of them, its question asks the hold's own question first and then names them, a hold from elsewhere keeps its reason, the risk is at least medium, and a check rated a blocker, or not rated, recommends stop; a change with none keeps its verdict, and so does a verdict that already lists them, so applying it twice gives the same verdict.
  * @param vetting The verdict.
  * @param state The review rounds and the checks carried across a plan sent back.
  * @returns The verdict, held when any person check is upheld.
@@ -366,7 +401,8 @@ function personHeld(
   vetting: z.infer<typeof Vetting>,
   state: Pick<z.infer<typeof Reviewed>, 'rounds' | 'personChecks'>,
 ): z.infer<typeof Vetting> {
-  const found = personFindings(state);
+  const ids = new Set((vetting.lifted ?? []).map((lift) => lift.finding));
+  const found = personFindings(state).filter((finding) => !ids.has(finding.id));
   if (found.length === 0 || vetting.personChecks !== undefined) return vetting;
   return checksHeld(vetting, found.map(personLine), found.some(blocks));
 }

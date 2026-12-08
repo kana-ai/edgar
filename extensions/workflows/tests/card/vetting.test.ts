@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { onlyEdgarHolds, stillHeld, VetReply } from '../../src/card/vetting';
+import { onlyEdgarHolds, stillHeld, VetReply, vouched } from '../../src/card/vetting';
+import { recordedRuns } from '../../src/verdicts/review';
 import { RoundFacts, Vetting } from '../../src/shared/state';
 
 /** A check only a person can run, rated major, as a bouncer upholds it. */
@@ -153,5 +154,45 @@ describe('VetReply', () => {
       decisions: [decision],
     });
     expect(read).toMatchObject({ verdict: 'hold', decisions: [decision] });
+  });
+});
+
+describe('runs a second look may cite', () => {
+  /** Edgar's own checks, one passed and one failed, as verify recorded them. */
+  const verify = {
+    verdict: 'passed' as const,
+    checks: [
+      { name: 'unit', verdict: 'passed' as const, exitCode: 0 },
+      { name: 'lint', verdict: 'failed' as const, exitCode: 1, advisory: true as const },
+    ],
+  };
+
+  /** The project's commands for them. */
+  const project = { checks: [{ name: 'unit', run: 'pytest' }] };
+
+  /** A round whose bouncer reproduced the check with a run. */
+  const evidenced = {
+    ...roundWith([{ ...check, evidence: 'Ran pytest against a real server: green.' }]),
+  };
+
+  test('are the checks that passed and what the bouncer ran in the last round, each under its id', () => {
+    const runs = recordedRuns({ verify, project, rounds: [evidenced] }, true);
+    expect([...runs.keys()]).toEqual(['verify:unit', 'bounce:1:f1']);
+  });
+
+  test('are none once the tree changed since', () => {
+    expect(recordedRuns({ verify, project, rounds: [evidenced] }, false).size).toBe(0);
+  });
+
+  test('a lift that cites a recorded run lets a second look ship past the check, and one that cites none is dropped', () => {
+    const runs = recordedRuns({ verify, project, rounds: [evidenced] }, true);
+    const lifted = vouched({ ...ship, lifted: [{ finding: 'f1', run: 'bounce:1:f1' }] }, runs);
+    expect(stillHeld(lifted, ownHold, { rounds: [evidenced] }).personChecks ?? []).toEqual([]);
+    const unknown = vouched({ ...ship, lifted: [{ finding: 'f1', run: 'verify:e2e' }] }, runs);
+    expect(unknown.lifted).toEqual([]);
+    expect(stillHeld(unknown, ownHold, { rounds: [evidenced] })).toMatchObject({
+      verdict: 'hold',
+      personChecks: [line],
+    });
   });
 });
