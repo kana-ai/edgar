@@ -43,6 +43,7 @@ import {
   pullLink,
   pullsReady,
   ranOf,
+  outsideText,
 } from '../shared/messages';
 import type { CardPorts, PartPull } from '../shared/ports';
 import { forgeOf, fresh, reviewOf, textOf } from './push';
@@ -68,7 +69,7 @@ import {
 import { partHeld } from './vetting';
 import { askHeld, heldWatch, owesQuestion } from './held';
 import { heard } from './questions';
-import { everyRound } from '../verdicts/review';
+import { everyRound, outsideFindings } from '../verdicts/review';
 import {
   Drafted,
   handedRoundLimit,
@@ -1076,7 +1077,7 @@ function firstWords(
           behalf,
         );
   return {
-    opened,
+    opened: [opened, ...outsideText(outsideFindings(state.rounds))].join('\n\n'),
     notice: pullsReady(state.input, state.plan, pull, touchedNotices(state)),
   };
 }
@@ -1137,25 +1138,26 @@ export async function watched(
 > {
   const link = pullLink(state.project.repository, state.pull);
   const { stopped } = state.ci;
+  const outside = outsideText(outsideFindings(state.rounds));
   if (stopped !== null && stopped.reason !== 'unverified' && state.handed === undefined) {
     const checks = stopped.checks.join(', ') || 'none';
     const found = problem(errors, 'error_ci_stopped', { reason: stopped.reason, checks });
-    const text = ciStoppedText(link, stopped, ranOf(state).text);
-    const ended = await halted(ports, context, state, text, found);
+    const ended = await halted(ports, context, state, stoppedText(state, link, stopped), found);
     const watch = state.unannounced === true ? { watch: watchOf(state) } : {};
     return ok(new Jump('ended', { ...ended.output, ...watch }));
   }
   const { vetting } = state;
   const event = state.handed === undefined ? 'draft' : (`draft-${state.handed}` as const);
-  if (stopped !== null)
-    await comment(ports, context, state, event, ciStoppedText(link, stopped, ranOf(state).text));
+  if (stopped !== null) await comment(ports, context, state, event, stoppedText(state, link, stopped));
   else if (vetting.verdict === 'hold' && decisionOf(state) === 'draft')
     await comment(
       ports,
       context,
       state,
       event,
-      heldText(link, vetting.riskReason, vetting.question, heldHow(state)),
+      [heldText(link, vetting.riskReason, vetting.question, heldHow(state)), ...outside].join(
+        '\n\n',
+      ),
     );
   if (state.overrode !== undefined)
     await comment(
@@ -1172,6 +1174,22 @@ export async function watched(
   if (!owesQuestion(told, told.marked ?? decisionOf(told))) return ok(watchOf(told));
   await askHeld(ports, context, told, false);
   return ok(new Jump('held', heldWatch(ports, watchOf(told))));
+}
+
+/**
+ * What the card hears when CI stopped on the pull request: why, then each real defect the review found outside the change.
+ * @param state The drafted state after the ready step.
+ * @param link The pull request's link.
+ * @param stopped Why CI stopped.
+ * @returns The comment.
+ */
+function stoppedText(
+  state: DraftedState,
+  link: string,
+  stopped: Parameters<typeof ciStoppedText>[1],
+): string {
+  const outside = outsideText(outsideFindings(state.rounds));
+  return [ciStoppedText(link, stopped, ranOf(state).text), ...outside].join('\n\n');
 }
 
 /**

@@ -416,7 +416,9 @@ describe('stage settings in a run', () => {
     ]);
     const kept = Reviewed.parse(state.stored.get('fix'));
     expect(kept.rounds[0]?.upheld.map(({ id }) => id)).toEqual(['f1']);
-    expect(kept.rounds[0]?.dropped).toEqual([{ finding: finding('f2'), reason: noProof }]);
+    expect(kept.rounds[0]?.dropped).toEqual([
+      { finding: finding('f2'), reason: noProof, kind: 'unreproduced' },
+    ]);
   });
 
   test('a disabled review is skipped, and the pull request says no reviewer read the change', async () => {

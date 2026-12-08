@@ -482,7 +482,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       (next) => {
         next.replies.bounce = JSON.stringify({
           upheld: [],
-          dropped: [{ id: 'f1', reason: 'Fixed.' }],
+          dropped: [{ id: 'f1', kind: 'disproved', reason: 'Fixed.' }],
           risk: 'low',
           riskReason: 'Only a constant moved',
         });
@@ -518,6 +518,17 @@ describe("a revision passes the first change's gates, then hands its push to the
     const summary = notice?.kind === 'review_done' ? notice.summary : '';
     expect(summary).not.toBe('Applied the changes asked for in review.');
     expect(summary).toContain('Double submit on Enter');
+  });
+
+  test('a minor finding still upheld after the rounds the project allows is pushed held, never blocked, and reported as not done', async () => {
+    const state = await revisable();
+    state.limits = { ...state.limits, reviewPasses: 2 };
+    state.replies.review = majorFinding.replace('"major"', '"minor"');
+    state.replies.bounce = upheldOnce;
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed).toHaveLength(1);
+    expect(state.replied.get('reply:c-1')?.text ?? '').toContain('Not done:');
   });
 
   test('a point the reviser did not do is named as not done in the notice, never folded into the line that says all was performed', async () => {
@@ -607,6 +618,9 @@ describe("a revision passes the first change's gates, then hands its push to the
     ]);
     expect(findings.length).toBeGreaterThan(0);
     expect(findings.filter((finding) => 'why' in finding || 'suggestion' in finding)).toEqual([]);
+    expect(rounds.flatMap((round) => round.dropped.map((entry) => entry.kind))).toContain(
+      'unreproduced',
+    );
   });
 
   test('a revision whose review came out clean hands over an empty left-open list, so it clears a hold an earlier revision left open', async () => {
@@ -738,7 +752,9 @@ describe("a revision passes the first change's gates, then hands its push to the
     state.replies.review = JSON.stringify({ findings: [] });
     state.replies.bounce = JSON.stringify({
       upheld: ['left-open-1'],
-      dropped: [{ id: 'left-open-2', reason: 'The cache key now includes the version.' }],
+      dropped: [
+        { id: 'left-open-2', kind: 'disproved', reason: 'The cache key now includes the version.' },
+      ],
       risk: 'low',
       riskReason: 'Only a constant moved',
     });

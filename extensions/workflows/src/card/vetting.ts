@@ -5,6 +5,7 @@ import { errors } from '../error';
 import {
   approvalQuestion,
   holdQuestion,
+  outsideText,
   ranOf,
   stoppedText,
   withEvidence,
@@ -22,7 +23,7 @@ import {
   type Halt,
   type HoldAnswer,
 } from '../shared/state';
-import { personFindings, recordedRuns } from '../verdicts/review';
+import { blocking, outsideFindings, personFindings, recordedRuns } from '../verdicts/review';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
@@ -118,7 +119,42 @@ export async function vetted(
   if (read.value instanceof Jump) return ok(read.value);
   const { value: answer, state } = read.value;
   const vetting = vouched(answer, recordedRuns(state, state.stopped === undefined));
-  return cleared(ports, context, { ...state, vetting });
+  return cleared(ports, context, { ...state, vetting: stoppedHeld(vetting, state) });
+}
+
+/**
+ * Holds a card run's verdict for what its review left open when the loop stopped short of clean with no blocker left, as heldOpen says, so the pull request stays a draft that names each finding; a run whose loop came out clean keeps its verdict.
+ * @param vetting The verifier's verdict, or the one with the vet stage off.
+ * @param state The reviewed state.
+ * @returns The verdict.
+ */
+export function stoppedHeld(
+  vetting: z.infer<typeof VetReply>,
+  state: z.infer<typeof Reviewed>,
+): z.infer<typeof VetReply> {
+  return state.stopped === undefined ? vetting : replyOf(heldOpen(vetting, state, state.stopped));
+}
+
+/**
+ * The verdict as the gate before the branch reads it: a hold always names its question and the answer recommended.
+ * @param vetting The verdict.
+ * @returns The verdict as a verifier's reply.
+ */
+export function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
+  const { leftOpen: _leftOpen, question, recommendation, ...rest } = vetting;
+  if (rest.verdict === 'ship')
+    return {
+      ...rest,
+      verdict: 'ship',
+      ...(question === undefined ? {} : { question }),
+      ...(recommendation === undefined ? {} : { recommendation }),
+    };
+  return {
+    ...rest,
+    verdict: 'hold',
+    question: question ?? 'Should a person check this change before the merge?',
+    recommendation: recommendation ?? 'stop',
+  };
 }
 
 /**
@@ -196,7 +232,10 @@ export async function released(
   const found = problem(errors, 'error_flow_stopped', {
     question: 'the question about the unproven change',
   });
-  return ok(await halted(ports, context, state.value, stoppedText, found));
+  const outside = outsideText(outsideFindings(state.value.rounds));
+  return ok(
+    await halted(ports, context, state.value, [stoppedText, ...outside].join('\n\n'), found),
+  );
 }
 
 /**
@@ -413,8 +452,7 @@ function personHeld(
  * @returns Whether it blocks.
  */
 function blocks(finding: z.infer<typeof Finding> | undefined): boolean {
-  const minor: readonly (string | undefined)[] = ['major', 'suggestion'];
-  return finding === undefined || !minor.includes(finding.severity);
+  return finding === undefined || blocking(finding);
 }
 
 /**

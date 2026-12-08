@@ -353,7 +353,7 @@ export function world(): World {
       }),
       bounce: JSON.stringify({
         upheld: [],
-        dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+        dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
         risk: 'low',
         riskReason: 'Only the click handler changes',
       }),

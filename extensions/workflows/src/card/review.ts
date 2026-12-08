@@ -6,6 +6,8 @@ import {
   Bounced,
   bouncerFindingLimit,
   BouncerRisk,
+  DropKind,
+  Dropped,
   Finding,
   Findings,
   Reviewable,
@@ -147,68 +149,165 @@ const Risk = z
   .enum(['low', 'moderate', 'medium', 'high'])
   .transform((level) => (level === 'moderate' ? 'medium' : level));
 
+/** A finding the bouncer dropped, by its id, with why and the kind of drop; a kind that is missing or not one of the closed kinds reads as none, and a duplicate names the finding it repeats in `of`, which a null leaves out. */
+const DropEntry = z.strictObject({
+  id: z.string(),
+  kind: DropKind.optional().catch(undefined),
+  reason: z.string().min(1),
+  of: z.string().nullish(),
+});
+
 /** The bouncer's verdicts, with the `significant_paths` its review standard asks it to return read and left unused, since card.to-pr names no watched folders. */
 const Verdicts = z.strictObject({
   upheld: z.array(Upheld),
-  dropped: z.array(z.strictObject({ id: z.string(), reason: z.string().min(1) })),
+  dropped: z.array(DropEntry),
   own: z.array(Finding).max(bouncerFindingLimit).default([]),
   risk: Risk,
   riskReason: BouncerRisk.shape.reason,
   significant_paths: z.array(z.string()).exactOptional(),
 });
 
+/** What the bouncer's verdicts for one round must carry besides a verdict for every finding: the evidence of each finding it upholds, and a kind for each it drops. */
+type Demands = { readonly evidence: boolean; readonly kinds: boolean };
+
+/** What a drop's kind is checked against: the findings a duplicate may repeat, those upheld and the bouncer's own, each reviewer finding's path, and the paths the change touches, where no defect is unrelated. */
+interface Scope {
+  readonly kept: ReadonlySet<string>;
+  readonly paths: ReadonlyMap<string, string>;
+  readonly touched: ReadonlySet<string>;
+}
+
 /**
- * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped, and when the project turns `bounce_reads_first` on, every finding it upholds must carry its evidence, so one with none goes back too.
- * @param ids The ids of the reviewer's findings.
- * @param evidenced Whether every upheld finding must carry its evidence.
+ * Reads what a round's drops are checked against: the ids upheld and the bouncer's own, the reviewer findings' paths, and the paths the change touches, from the plan, the change's files and the last round's.
+ * @param state The state with the reviewer's findings.
+ * @param verdicts The bouncer's verdicts.
+ * @returns The scope.
+ */
+function scopeOf(state: z.infer<typeof Findings>, verdicts: z.infer<typeof Verdicts>): Scope {
+  return {
+    kept: new Set([...verdicts.upheld.map(upheldId), ...verdicts.own.map((finding) => finding.id)]),
+    paths: new Map(state.findings.map((finding) => [finding.id, finding.path])),
+    touched: new Set([
+      ...state.plan.paths,
+      ...(state.diffStat?.paths ?? []),
+      ...(state.rounds.at(-1)?.changedPaths ?? []),
+    ]),
+  };
+}
+
+/**
+ * Names the kind of a drop the engine takes: one of the closed kinds, a duplicate only when it names another finding the round upholds or the bouncer found, and unrelated only for a finding on a path the change does not touch.
+ * @param entry The drop.
+ * @param scope What the kind is checked against.
+ * @returns The kind, or nothing when the drop has no kind the engine takes, so the finding is upheld.
+ */
+function dropKind(
+  entry: z.infer<typeof DropEntry>,
+  scope: Scope,
+): z.infer<typeof DropKind> | undefined {
+  if (entry.kind === 'duplicate') {
+    const of = entry.of ?? undefined;
+    return of !== undefined && of !== entry.id && scope.kept.has(of) ? 'duplicate' : undefined;
+  }
+  if (entry.kind === 'unrelated') {
+    const path = scope.paths.get(entry.id);
+    return path === undefined || scope.touched.has(path) ? undefined : 'unrelated';
+  }
+  return entry.kind;
+}
+
+/**
+ * Lists what a verdict leaves out: a reviewer finding neither upheld nor dropped, an upheld finding without evidence when evidence is required, and a drop without a kind the engine takes when kinds are required.
+ * @param state The state with the reviewer's findings.
+ * @param value The bouncer's verdicts.
+ * @param demands What the verdicts must carry.
+ * @returns One gap each, with the list it is in and what is wrong.
+ */
+function gapsOf(
+  state: z.infer<typeof Findings>,
+  value: z.infer<typeof Verdicts>,
+  demands: Demands,
+): { readonly path: 'upheld' | 'dropped'; readonly message: string }[] {
+  const named = new Set([...value.upheld.map(upheldId), ...value.dropped.map((entry) => entry.id)]);
+  const scope = scopeOf(state, value);
+  return [
+    ...state.findings
+      .map((finding) => finding.id)
+      .filter((id) => !named.has(id))
+      .map((id) => ({ path: 'upheld' as const, message: `${id} is neither upheld nor dropped` })),
+    ...(demands.evidence
+      ? value.upheld
+          .filter((entry) => upheldEvidence(entry).length === 0)
+          .map((entry) => ({
+            path: 'upheld' as const,
+            message: `${upheldId(entry)} is upheld without evidence`,
+          }))
+      : []),
+    ...(demands.kinds
+      ? value.dropped
+          .filter((entry) => dropKind(entry, scope) === undefined)
+          .map((entry) => ({
+            path: 'dropped' as const,
+            message: `${entry.id} is dropped without a kind: ${kindRule}`,
+          }))
+      : []),
+  ];
+}
+
+/** What a drop's kind must be, as a verdict that lacks one is told. */
+const kindRule = `name one of ${DropKind.options.join(', ')}; a duplicate names in "of" another finding you upheld or found, and unrelated is only for a file the change does not touch`;
+
+/**
+ * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped; when the project turns `bounce_reads_first` on, every finding it upholds must carry its evidence, and on a first reply every drop must carry a kind the engine takes, so one without goes back too.
+ * @param state The state with the reviewer's findings.
+ * @param demands What the verdicts must carry.
  * @returns The schema.
  */
-function verdictsFor(ids: readonly string[], evidenced: boolean) {
+function verdictsFor(state: z.infer<typeof Findings>, demands: Demands) {
   return Verdicts.superRefine((value, check) => {
-    const named = new Set([
-      ...value.upheld.map(upheldId),
-      ...value.dropped.map((entry) => entry.id),
-    ]);
-    for (const id of ids)
-      if (!named.has(id))
-        check.addIssue({
-          code: 'custom',
-          path: ['upheld'],
-          message: `${id} is neither upheld nor dropped`,
-        });
-    if (!evidenced) return;
-    for (const entry of value.upheld)
-      if (upheldEvidence(entry).length === 0)
-        check.addIssue({
-          code: 'custom',
-          path: ['upheld'],
-          message: `${upheldId(entry)} is upheld without evidence`,
-        });
+    for (const gap of gapsOf(state, value, demands))
+      check.addIssue({ code: 'custom', path: [gap.path], message: gap.message });
   });
 }
 
 /** Why a finding the bouncer upheld without evidence, once it was asked again, is dropped. */
 const noProof = 'The bouncer upheld it without evidence: no proof, no uphold.';
 
+/** How a finding the bouncer dropped is recorded beside the finding: why, and the kind of drop. */
+type Drop = Omit<z.infer<typeof Dropped>, 'finding'>;
+
+/** Why a finding the bouncer neither upheld nor dropped is listed as dropped, which a verdict that passed its shape never leaves. */
+const unjudged = 'The bouncer upheld neither this nor dropped it.';
+
 /**
- * Sorts the bouncer's verdicts by reviewer finding: the ids it upheld, with their evidence, and the reason of each it dropped; when every upheld finding must carry its evidence, one upheld without it is dropped as unproven, which only a reply asked again can give, since the first is sent back for it.
+ * Sorts the bouncer's verdicts by reviewer finding: the ids it upheld, with their evidence, and the reason and kind of each it dropped; when every upheld finding must carry its evidence, one upheld without it is dropped as unreproduced, which only a reply asked again can give, since the first is sent back for it; a drop with no kind the engine takes, which also only a reply asked again can give, upholds the finding: no reason, no drop.
  * @param verdicts The bouncer's verdicts.
  * @param evidenced Whether every upheld finding must carry its evidence.
- * @returns The ids kept, the evidence by id, and the drop reasons by id.
+ * @param scope What each drop's kind is checked against.
+ * @returns The ids kept, the evidence by id, and the drops by id.
  */
-function sortedVerdicts(verdicts: z.infer<typeof Verdicts>, evidenced: boolean) {
+function sortedVerdicts(verdicts: z.infer<typeof Verdicts>, evidenced: boolean, scope: Scope) {
   const evidence = new Map(verdicts.upheld.flatMap(upheldEvidence));
   const named = verdicts.upheld.map(upheldId);
-  const kept = new Set(named.filter((id) => !evidenced || evidence.has(id)));
-  const reasons = new Map([
-    ...named.filter((id) => !kept.has(id)).map((id): [string, string] => [id, noProof]),
-    ...verdicts.dropped.map((entry): [string, string] => [entry.id, entry.reason]),
+  const unkinded = verdicts.dropped.filter((entry) => dropKind(entry, scope) === undefined);
+  const kept = new Set([
+    ...named.filter((id) => !evidenced || evidence.has(id)),
+    ...unkinded.map((entry) => entry.id),
   ]);
-  return { kept, evidence, reasons };
+  const drops = new Map<string, Drop>([
+    ...named
+      .filter((id) => !kept.has(id))
+      .map((id): [string, Drop] => [id, { reason: noProof, kind: 'unreproduced' }]),
+    ...verdicts.dropped.flatMap((entry): [string, Drop][] => {
+      const kind = dropKind(entry, scope);
+      return kind === undefined ? [] : [[entry.id, { reason: entry.reason, kind }]];
+    }),
+  ]);
+  return { kept, evidence, drops };
 }
 
 /**
- * Reads the bouncer's verdicts: a finding it upheld stays, apart from the others when the bouncer's own verdict marks it as one only a person can check, since the reviewer's mark alone counts only when no bouncer ran, one it dropped goes with the reason recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run.
+ * Reads the bouncer's verdicts: a finding it upheld stays, apart from the others when the bouncer's own verdict marks it as one only a person can check, since the reviewer's mark alone counts only when no bouncer ran, one it dropped goes with the reason and kind recorded, so a finding it did not reproduce never holds the loop open, the problems it found itself are upheld beside the reviewer's, and its risk of the change as it will ship is kept for the verifier; a reply that leaves a finding or the risk out, or drops one without a kind, goes back to the bouncer. With `bounce_reads_first` on, a reply that upholds a finding without evidence goes back too, and a reply asked again that still does drops that finding, so missing evidence never ends the run; a reply asked again that still drops one without a kind upholds it.
  * @param ports The ports.
  * @param context The step's context.
  * @param reply The bouncer's reply.
@@ -225,20 +324,21 @@ export async function bounced(
   if (!stored.ok) return stored;
   const ids = stored.value.findings.map((finding) => finding.id);
   const evidenced = stored.value.project.knobs.bounceReadsFirst;
-  const required = evidenced && stored.value.reask?.step !== 'bounce';
-  const read = reread('bounce', reply, verdictsFor(ids, required), stored.value);
+  const first = stored.value.reask?.step !== 'bounce';
+  const demands = { evidence: evidenced && first, kinds: first };
+  const read = reread('bounce', reply, verdictsFor(stored.value, demands), stored.value);
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: verdicts, state } = read.value;
-  const { kept, evidence, reasons } = sortedVerdicts(verdicts, evidenced);
-  const findings = state.findings;
+  const scope = scopeOf(state, verdicts);
+  const { kept, evidence, drops } = sortedVerdicts(verdicts, evidenced, scope);
   const taken = new Set(ids);
   const own = verdicts.own.map((finding) =>
     taken.has(finding.id) ? { ...finding, id: `bouncer-${finding.id}` } : finding,
   );
   const marked = new Map(verdicts.upheld.flatMap(upheldPersonCheck));
   const confirmed = [
-    ...findings.flatMap((finding) => {
+    ...state.findings.flatMap((finding) => {
       if (!kept.has(finding.id)) return [];
       const { personCheck: _reviewerMark, personNeeds: _reviewerNeeds, ...unmarked } = finding;
       const reproduced = evidence.get(finding.id);
@@ -248,12 +348,9 @@ export async function bounced(
     }),
     ...own,
   ];
-  const dropped = findings
+  const dropped = state.findings
     .filter((finding) => !kept.has(finding.id))
-    .map((finding) => ({
-      finding,
-      reason: reasons.get(finding.id) ?? 'The bouncer upheld neither this nor dropped it.',
-    }));
+    .map((finding) => ({ finding, ...(drops.get(finding.id) ?? { reason: unjudged }) }));
   const risk = { level: verdicts.risk, reason: verdicts.riskReason };
   return ok({ ...state, ...apart(confirmed), dropped, unreviewed: null, risk });
 }

@@ -26,7 +26,7 @@ const rated = { risk: 'low', riskReason: 'Only the click handler changes' };
 const upheld = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
 const clean = JSON.stringify({
   upheld: [],
-  dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+  dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
   ...rated,
 });
 
