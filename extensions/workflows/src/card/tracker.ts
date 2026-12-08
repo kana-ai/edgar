@@ -147,8 +147,8 @@ export async function moved(
   }
 }
 
-/** How a run's end leaves its card: done when nothing is left to do, waiting on the person who asked when a person must act, and waiting on that person, or on nobody, when the run stopped. */
-export type CardEnd = 'done' | 'person' | 'stopped';
+/** How a run's end leaves its card: done when nothing is left to do, testing when a merged pull request already made its change, waiting on the person who asked when a person must act, and waiting on that person, or on nobody, when the run stopped. */
+export type CardEnd = 'done' | 'testing' | 'person' | 'stopped';
 
 /** The codes of the halts that refuse a card, every one of which must say how it leaves the card, so a new one fails to compile until it does. */
 type RefusedCode = {
@@ -192,7 +192,7 @@ function endOf(code: string): CardEnd {
 }
 
 /**
- * Owes the move a run's end makes on its card: done, or waiting and handed to the person who asked, or for a stopped run to that person or nobody.
+ * Owes the move a run's end makes on its card: done, testing, or waiting and handed to the person who asked, or for a stopped run to that person or nobody.
  * @param ports The ports.
  * @param context The step's context, whose transaction the write joins.
  * @param state Any state with the run input.
@@ -205,7 +205,7 @@ async function ending(
   state: { readonly input: RunInput },
   end: CardEnd,
 ): Promise<void> {
-  if (end === 'done') return moved(ports, context, state, 'done');
+  if (end === 'done' || end === 'testing') return moved(ports, context, state, end);
   const assignee = end === 'person' ? 'requester' : 'requester-or-nobody';
   return moved(ports, context, state, 'waiting', assignee);
 }

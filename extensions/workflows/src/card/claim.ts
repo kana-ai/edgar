@@ -3,7 +3,7 @@ import { ok, problem, type CallFailure, type Result } from '@edgar/core';
 import { clipUnits, Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
-import { coveredText, landedText, openCoveredText } from '../shared/messages';
+import { followingText, landedText } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import {
   changedFilesLimit,
@@ -17,6 +17,7 @@ import {
   Vetted,
   type LandedPull,
   type ChangedLines,
+  type Covering,
   type Halt,
   type Held,
   type HoldReason,
@@ -25,8 +26,9 @@ import {
   type OtherCard,
 } from '../shared/state';
 import { carried } from '../shared/reply';
+import { Announcement } from './announce';
 import { plannedFields } from './implement';
-import { halted } from './tracker';
+import { comment, halted, moved } from './tracker';
 
 /** One changed range of a file: its first base line and how many base lines it replaces. */
 type LineRange = ChangedLines['ranges'][number];
@@ -141,6 +143,27 @@ export type Checked = z.infer<typeof Reviewable> | z.infer<typeof Vetted>;
 /** Where either check sends a run another change covers: its end as covered, or a fresh checkout of the new base. */
 type Covered = Jump<'ended', z.infer<typeof Halt>> | Jump<'slot', z.infer<typeof Planned>>;
 
+/** An open change that already makes the run's change: its title, its card's key and link when it may be shown, and its pull request once one is open. */
+interface FollowedChange {
+  readonly title: string;
+  readonly key?: string | undefined;
+  readonly url?: string | undefined;
+  readonly pull?: string | undefined;
+}
+
+/** The open change a run follows instead of opening a second pull request. */
+class Followed {
+  readonly other: FollowedChange;
+
+  /**
+   * Keeps the change the run follows.
+   * @param other The change.
+   */
+  constructor(other: FollowedChange) {
+    this.other = other;
+  }
+}
+
 /** Where the claim sends the run: the branch, the wait for other open runs, or where a covered run goes. */
 type ClaimNext =
   | Covered
@@ -169,7 +192,7 @@ function askedAgain(input: Checked['input'], pull: LandedPull): boolean {
 }
 
 /**
- * Ends the run as covered when the check before the claim found a pull request that provably makes the same change: always for a merged one, and for one closed without merging unless a team member asked for it again, as `askedAgain` says.
+ * Ends the run as covered when the check before the claim found a pull request that provably makes the same change: always for a merged one, whose card moves to testing as a merge moves it, and for one closed without merging unless a team member asked for it again, as `askedAgain` says, or it is the pull request the run followed, which leaves the change to the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The checked state.
@@ -183,8 +206,11 @@ async function landedEnd(
   const { landed } = state;
   if (landed === undefined) return undefined;
   if (landed.state === 'closed' && askedAgain(state.input, landed)) return undefined;
+  const left = state.covering?.pull ?? state.followed;
+  if (landed.state === 'closed' && landed.url === left) return undefined;
   const found = problem(errors, 'error_change_covered', { title: landed.title, pull: landed.url });
-  return halted(ports, context, state, landedText(landed), found);
+  const end = landed.state === 'merged' ? 'testing' : undefined;
+  return halted(ports, context, state, landedText(landed), found, undefined, end);
 }
 
 /** When a run began to wait for other open runs that change some of its lines differently, and which they are. */
@@ -359,14 +385,14 @@ function onward(
  * @param context The step's context, whose transaction holds the claim lock.
  * @param state The checked state.
  * @param own The run's changed lines.
- * @returns Where a covered run goes, or the open runs that change some of its lines differently.
+ * @returns Where a covered run goes, the open change it follows, or the open runs that change some of its lines differently.
  */
 async function covering(
   ports: CardPorts,
   context: LocalContext,
   state: Checked,
   own: readonly ChangedLines[],
-): Promise<Covered | readonly z.infer<typeof NearChange>[]> {
+): Promise<Covered | Followed | readonly z.infer<typeof NearChange>[]> {
   const end = await landedEnd(ports, context, state);
   if (end !== undefined) return end;
   const { moved, overlapFrom: _from, ...rest } = state;
@@ -376,7 +402,61 @@ async function covering(
 }
 
 /**
- * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes ends it the same way: its card and the person who started it hear which run and pull request make that change, its thread, when it posted one, hears that it was cancelled, and no other channel is told; an open pull request of the run's repository that provably makes the same change, whoever opened it, ends it the same way, naming that pull request. When a pull request it waited for merged without making the same change, the run goes back to a fresh checkout of the new base, once, and makes there only what is left. An open run or open pull request that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, within the 3 days its overlap waits share, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes. A run that comes back to the claim after it claimed, as after it parked, when other runs could not see its claim and one may have claimed the same lines, is checked again against the other open runs' claims like any other, so it never pushes over a claim made meanwhile; the pull requests merged or closed lately are not read again for it, as `landedChecked` says.
+ * Follows the open change that already makes the run's change instead of opening a second pull request: says so on the card the first time, moves the card to review once that change has a pull request open and to working before, only when that changes, so a recheck writes nothing, and records what the wait follows and since when; the wait has no limit, since the run follows that change until it merges, closes or goes away.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the comment and the move join.
+ * @param state The checked state, with what the run followed before, if anything.
+ * @param found The change to follow.
+ * @returns What the run follows and what its wait shows on the run page.
+ */
+async function follow(
+  ports: CardPorts,
+  context: LocalContext,
+  state: Checked,
+  found: Followed,
+): Promise<{
+  readonly covering: z.infer<typeof Covering>;
+  readonly holding: z.infer<typeof Held>;
+}> {
+  const { title, url, pull } = found.other;
+  if (state.covering === undefined)
+    await comment(ports, context, state, 'covered', followingText(found.other));
+  if (state.covering === undefined || state.covering.pull !== pull)
+    await moved(ports, context, state, pull === undefined ? 'working' : Announcement.following());
+  const since = state.covering?.since ?? ports.now().toISOString();
+  const covering = {
+    title: clipUnits(title, 1000),
+    ...(pull === undefined ? {} : { pull }),
+    since,
+  };
+  const link = pull ?? url;
+  const holder: Holder = { title, ...(link === undefined ? {} : { link }), why: 'covers' };
+  return { covering, holding: heldOf(ports, overlapCheckSeconds, [holder]) };
+}
+
+/**
+ * Moves the card back to working once the run no longer follows another change, as when that change closed without merging or its run ended with none, so the run makes the change itself; a run that followed nothing moves nothing.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the move joins.
+ * @param state The checked state.
+ * @returns Nothing.
+ */
+async function unfollow(ports: CardPorts, context: LocalContext, state: Checked): Promise<void> {
+  if (state.covering?.pull !== undefined) await moved(ports, context, state, 'working');
+}
+
+/**
+ * Keeps the pull request a run followed once it goes on to make the change itself, so that pull request, closed without merging, never covers the run at a later check.
+ * @param state The checked state.
+ * @returns The pull request to keep, or nothing.
+ */
+function followedOf(state: Checked): { readonly followed?: string } {
+  const followed = state.covering?.pull ?? state.followed;
+  return followed === undefined ? {} : { followed };
+}
+
+/**
+ * Claims the run's branch before anything is pushed, under the project's claim lock and in the step's own transaction. A pull request the check before found to make the same change ends the run declined as covered, as `landedEnd` says. Another open run that claimed or pushed the very same change on every range this run changes, or an open pull request of the run's repository that provably makes the same change, whoever opened it, is followed instead, as `follow` says: the run pushes nothing and checks again every 30 minutes with no limit, ends covered once that pull request merges, and makes the change itself once it closed without merging or the other run ended with none. When a pull request it waited for merged without making the same change, the run goes back to a fresh checkout of the new base, once, and makes there only what is left. An open run or open pull request that changes some of the same lines differently never covers it: the run waits silently and checks again every 30 minutes, within the 3 days its overlap waits share, then goes on and names it on its pull request. A shared file whose lines cannot be read covers nothing and is noted on the run's log. Any other change records the claim, so the run that claims first pushes. A run that comes back to the claim after it claimed, as after it parked, when other runs could not see its claim and one may have claimed the same lines, is checked again against the other open runs' claims like any other, so it never pushes over a claim made meanwhile; the pull requests merged or closed lately are not read again for it, as `landedChecked` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction holds the lock and stores the claim.
  * @param state The vetted state.
@@ -389,9 +469,16 @@ export async function claimed(
 ): Promise<Result<ClaimNext, CallFailure>> {
   const found = await covering(ports, context, state, state.rounds.at(-1)?.hunks ?? []);
   if (found instanceof Jump) return ok(found);
+  if (found instanceof Followed) {
+    const { moved: _moved, pending: _pending, ...kept } = state;
+    return ok(
+      new Jump('overlap-wait', { ...kept, ...(await follow(ports, context, state, found)) }),
+    );
+  }
   if (found.length === 0) released(ports, context, state.waiting?.near ?? []);
-  const { moved: _moved, pending: _pending, ...rest } = state;
-  return ok(onward(ports, rest, found));
+  await unfollow(ports, context, state);
+  const { moved: _moved, pending: _pending, covering: _covering, ...rest } = state;
+  return ok(onward(ports, { ...rest, ...followedOf(state) }, found));
 }
 
 /**
@@ -414,15 +501,27 @@ export async function earlyClaimed(
     pending: _pending,
     waiting,
     overlapFrom: _from,
+    covering: _covering,
     ...rest
   } = state;
   if (hunks === undefined || hunks.length === 0) return ok(new Jump('stage-review', rest));
   const found = await covering(ports, context, state, hunks);
   if (found instanceof Jump) return ok(found);
+  if (found instanceof Followed) {
+    const followed = await follow(ports, context, state, found);
+    return ok(
+      new Jump('early-wait', {
+        ...rest,
+        ...(waiting === undefined ? {} : { waiting }),
+        ...followed,
+      }),
+    );
+  }
   if (found.length === 0) released(ports, context, waiting?.near ?? []);
+  await unfollow(ports, context, state);
   const wait = waitOf(ports, waiting, found);
   const budget = overlapBudget(ports, state, wait !== undefined);
-  const kept = { ...rest, ...budget.kept };
+  const kept = { ...rest, ...followedOf(state), ...budget.kept };
   if (budget.waits && wait !== undefined)
     return ok(
       new Jump('early-wait', { ...kept, waiting: wait, holding: nearHeld(ports, wait.near) }),
@@ -437,38 +536,31 @@ export async function earlyClaimed(
 }
 
 /**
- * Compares the run's change with the other open runs, as `claimed` says, and then with the open pull requests of its repository the read before found, whoever opened them, leaving out those an open run's claim already stands for: one that provably makes the same change ends the run as covered, naming it, and those that change some of the same lines differently are waited for as an open run is.
+ * Compares the run's change with the other open runs, as `claimed` says, and then with the open pull requests of its repository the read before found, whoever opened them, leaving out those an open run's claim already stands for: one that provably makes the same change is the change the run follows, and those that change some of the same lines differently are waited for as an open run is.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The checked state.
  * @param own The run's changed lines.
- * @returns The end of a covered run, or the open runs and pull requests that change some of its lines differently.
+ * @returns The change the run follows, or the open runs and pull requests that change some of its lines differently.
  */
 async function compared(
   ports: CardPorts,
   context: LocalContext,
   state: Checked,
   own: readonly ChangedLines[],
-): Promise<Jump<'ended', z.infer<typeof Halt>> | readonly z.infer<typeof NearChange>[]> {
+): Promise<Followed | readonly z.infer<typeof NearChange>[]> {
   const claims = (await ports.claims(context)).map((claim) => ({
     claim,
     likeness: likeness(own, claim.hunks),
   }));
   const covering = claims.find((entry) => entry.likeness === 'same')?.claim;
-  if (covering !== undefined) {
-    const pull = covering.pull ?? 'no pull request yet';
-    const found = problem(errors, 'error_change_covered', { title: covering.title, pull });
-    const text = coveredText(covering);
-    return halted(ports, context, state, text, found);
-  }
+  if (covering !== undefined) return new Followed(covering);
   for (const { claim } of claims.filter((entry) => entry.likeness === 'unknown'))
     ports.unchecked(context, problem(errors, 'error_change_unknown', { title: claim.title }));
   const claimed = new Set(claims.map((entry) => entry.claim.pull));
   const { same, near = [] } = state.pending ?? {};
-  if (same?.url !== undefined && !claimed.has(same.url)) {
-    const found = problem(errors, 'error_change_covered', { title: same.title, pull: same.url });
-    return halted(ports, context, state, openCoveredText(same), found);
-  }
+  if (same?.url !== undefined && !claimed.has(same.url))
+    return new Followed({ title: same.title, pull: same.url });
   const waited = claims
     .filter((entry) => entry.likeness === 'different')
     .map(({ claim }) => ({

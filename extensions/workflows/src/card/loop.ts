@@ -162,7 +162,7 @@ async function emptied(
       title: rebased.title,
       pull: rebased.url,
     });
-    return halted(ports, context, state, landedText(rebased), found);
+    return halted(ports, context, state, landedText(rebased), found, undefined, 'testing');
   }
   const reason = state.work.notes ?? errors.error_change_empty.description;
   const again = replanOf(state, reason);

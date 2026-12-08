@@ -249,13 +249,14 @@ export type OpenChange = z.infer<typeof OpenChange>;
 /** The most runs and pull requests one wait names. */
 export const holdersLimit = 10;
 
-/** Why a run or pull request holds a waiting run: triage named it, its plan changes a path this plan changes, its cards fix a target this card fixes, it may make this change, or it changes some of the same lines differently; and, for a review's push, the run that opened the pull request, a revision of it, or another review of it still writes to it. */
+/** Why a run or pull request holds a waiting run: triage named it, its plan changes a path this plan changes, its cards fix a target this card fixes, it may make this change, it changes some of the same lines differently, or it already makes this change and the card follows it; and, for a review's push, the run that opened the pull request, a revision of it, or another review of it still writes to it. */
 export const HoldReason = z.enum([
   'named',
   'paths',
   'targets',
   'change',
   'lines',
+  'covers',
   'opener',
   'revision',
   'review',
@@ -556,7 +557,14 @@ const Waiting = z.strictObject({
   near: z.array(NearChange).max(nearLimit),
 });
 
-/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again; `stopped` is why a review loop stopped short of clean: a revision's checks then run once more on the tree it pushes and it goes straight to the verifier, and a card run whose loop stopped with no blocker left after it planned again as often as it may goes on to the verifier with what is left held open; `recheck` is what an earlier revision's review left open, which the bouncer of a revision's first review round upholds or drops beside the reviewer's findings; `waiting` is when the run began to wait for other open runs that change some of the same lines differently and which they are, kept through the review loop once the check before review waited, so the waits before review and before the claim share one 3-day limit, and kept past the wait before the claim only when it ran out, so the pull request names them. */
+/** The open change that already makes the run's change, which the run follows instead of repeating it: its title, its pull request once one is open, and when the run began to follow it. */
+export const Covering = z.strictObject({
+  title: z.string().max(1000),
+  pull: z.string().max(2000).exactOptional(),
+  since: z.iso.datetime(),
+});
+
+/** After the run's checkout was made at its base commit, with the loops' history: the implementer's refusals and the review rounds, and what its last reply said for the commit and the pull request; `context` is what pr.review read of the pull request, which card.to-pr has none of; `basePassed` names the checks that passed on the base commit, which verify does not run there again in the run; `extraRound` is set once a review that could not read the change got its one more round, so the next such review plans the change again; `stopped` is why a review loop stopped short of clean: a revision's checks then run once more on the tree it pushes and it goes straight to the verifier, and a card run whose loop stopped with no blocker left after it planned again as often as it may goes on to the verifier with what is left held open; `recheck` is what an earlier revision's review left open, which the bouncer of a revision's first review round upholds or drops beside the reviewer's findings; `waiting` is when the run began to wait for other open runs that change some of the same lines differently and which they are, kept through the review loop once the check before review waited, so the waits before review and before the claim share one 3-day limit, and kept past the wait before the claim only when it ran out, so the pull request names them; `covering` is the open change the run follows while it makes the same change, kept through its waits and dropped once the run goes on to make the change itself; `followed` is then that change's pull request, kept through every later step, so it never covers the run again once it closed without merging. */
 export const Slotted = Planned.extend({
   slot: slotFacts,
   failures: z.array(Failure),
@@ -570,6 +578,8 @@ export const Slotted = Planned.extend({
   stopped: z.string().min(1).max(2000).exactOptional(),
   recheck: z.array(Finding).max(50).exactOptional(),
   waiting: Waiting.exactOptional(),
+  covering: Covering.exactOptional(),
+  followed: z.string().max(2000).exactOptional(),
 });
 
 /** After the implementer named the test it added, or none. */

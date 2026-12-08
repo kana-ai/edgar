@@ -311,6 +311,7 @@ const holdWords = {
   targets: 'it fixes a package this card fixes',
   change: 'it may make the same change',
   lines: 'it changes some of the same lines differently',
+  covers: 'it already makes the same change, so the card follows it until it merges',
   opener: 'the run that opened the pull request is still working on it',
   revision: 'a revision of the pull request is still pushing to it',
   review: 'another review of the pull request is still pushing to it',

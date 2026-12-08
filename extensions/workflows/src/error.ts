@@ -37,7 +37,7 @@ export const errors = {
   error_change_covered: {
     kind: 'conflict',
     description:
-      '"#{title}" already makes the same change to the same lines (#{pull}): an open run, an open pull request, or a pull request merged or closed lately. Nothing was pushed.',
+      '"#{title}" already makes the same change to the same lines (#{pull}): a pull request merged since the base of the run, or one closed without merging lately. Nothing was pushed.',
     fix: 'Nothing to do; read that pull request. If a change closed without merging is still needed, reply on the card naming that pull request and say why.',
   },
   error_change_unknown: {
