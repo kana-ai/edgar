@@ -864,7 +864,13 @@ export interface RevisedSaid {
   readonly refused: readonly { readonly reason: string; readonly point?: string }[];
   readonly noticed: readonly { readonly what: string; readonly where: string }[];
   readonly left?: readonly LeftPoint[];
+  readonly read?: readonly { readonly point: string; readonly as: string }[];
 }
+
+/** A point of a comment that reads two ways that would ship different code, with both readings, or, as a state from before this release keeps it, the reviser's question. */
+type UnclearPoint =
+  | { readonly point: string; readonly readings: readonly [string, string] }
+  | string;
 
 /** A point the reviser left to Edgar, as what it asks Edgar to do: mark ready or back to a draft, ask for a review, run the checks again, or move the card to a stage. */
 type LeftPoint =
@@ -904,9 +910,10 @@ export type RevisedOutcome =
       readonly noneRan?: string;
       readonly unproved?: true;
       readonly assumed?: string;
+      readonly unclear?: UnclearPoint;
     }
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'asked'; readonly question: string }
+  | { readonly kind: 'asked'; readonly unclear: UnclearPoint }
   | {
       readonly kind: 'failed';
       readonly checks: readonly string[];
@@ -968,31 +975,55 @@ const standingText = {
 } as const satisfies Record<PullStanding, string>;
 
 /**
- * The first line of a revise run's reply: what happened to the edits, and, once pushed, that no check of Edgar's ran on them when none did, and that the pull request is decided again only once the checks pass on the pushed commit.
- * @param outcome What happened to the edits.
- * @returns The line.
+ * Says a point that reads two ways, as a statement: the point, then both readings; a question kept from before this release reads as the comment's two ways, without its question mark.
+ * @param unclear The point and its readings, or the old question.
+ * @returns The clause, without a closing stop.
  */
-function revisedHead(outcome: RevisedOutcome): string {
+function twoWays(unclear: UnclearPoint): string {
+  if (typeof unclear === 'string')
+    return `the comment reads two ways that ship different code: ${withoutStop(unclear)}`;
+  const [first, second] = unclear.readings;
+  return `${withoutStop(unclear.point)} reads two ways that ship different code: ${withoutStop(first)} or ${withoutStop(second)}`;
+}
+
+/**
+ * The readings the reviser took of open points, one statement each, with the old free note a state from before this release keeps.
+ * @param said The reviser's lists.
+ * @param outcome What happened to the edits.
+ * @returns The sentences.
+ */
+function readSentences(said: RevisedSaid, outcome: RevisedOutcome): string[] {
+  if (outcome.kind !== 'pushed') return [];
+  const read = (said.read ?? []).map(
+    (entry) => `I read ${withoutStop(entry.point)} as ${withoutStop(entry.as)}.`,
+  );
+  return outcome.assumed === undefined
+    ? read
+    : [...read, `I read the open point this way: ${withoutStop(outcome.assumed)}.`];
+}
+
+/**
+ * The first line of a revise run's reply: what happened to the edits, as the first version said it once pushed, then each reading the reviser took of an open point, that no check of Edgar's ran on them when none did, why a person holds them, and that the pull request is decided again only once the checks pass on the pushed commit.
+ * @param outcome What happened to the edits.
+ * @param said The reviser's lists, with its readings.
+ * @returns The line. */
+function revisedHead(outcome: RevisedOutcome, said: RevisedSaid): string {
   switch (outcome.kind) {
     case 'pushed':
       return [
-        `I pushed the change to ${outcome.link}.`,
+        'Changed it as asked and pushed it.',
+        ...readSentences(said, outcome),
         ...(outcome.noneRan === undefined
           ? []
           : [`No check of mine ran on these edits: ${outcome.noneRan}.`]),
         ...(outcome.unproved === true ? [unprovedText] : []),
-        ...(outcome.assumed === undefined
-          ? []
-          : [
-              `I settled one open point myself, by the reading my edits follow: ${sentence(outcome.assumed)}`,
-            ]),
         ...heldSentences(outcome.held),
         standingText[outcome.standing],
       ].join(' ');
     case 'unchanged':
       return 'I made no change to the code.';
     case 'asked':
-      return `I made no change: the comment reads two ways that would ship different code, and I could not settle which: ${sentence(outcome.question)}`;
+      return `I made no change: ${twoWays(outcome.unclear)}.`;
     case 'failed':
       return `I made the change but did not push it, because these checks did not pass: ${outcome.checks.join(', ')}.${outcome.onBase.length === 0 ? '' : ` ${outcome.onBase.join(', ')} also fail on the base commit, so they did not count against it.`}`;
     case 'refused':
@@ -1023,7 +1054,9 @@ function notDoneLines(said: RevisedSaid, outcome: RevisedOutcome): string[] {
   const refused = said.refused.map((entry) =>
     entry.point === undefined ? entry.reason : `${withoutStop(entry.point)}: ${entry.reason}`,
   );
-  if (pushed) return refused;
+  const unsettled =
+    outcome.kind === 'pushed' && outcome.unclear !== undefined ? [twoWays(outcome.unclear)] : [];
+  if (pushed) return [...refused, ...unsettled];
   const left =
     outcome.kind === 'unchanged'
       ? []
@@ -1046,7 +1079,7 @@ export function revisedText(said: RevisedSaid, outcome: RevisedOutcome): string 
   const list = (title: string, lines: readonly string[]) =>
     lines.length === 0 ? [] : ['', title, ...lines.map((line) => `- ${sentence(line)}`)];
   return [
-    revisedHead(outcome),
+    revisedHead(outcome, said),
     ...list('Done:', pushed ? said.done.map((entry) => entry.change) : []),
     ...list(
       'Answers:',

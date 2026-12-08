@@ -93,7 +93,7 @@ const ownAnswerLimit = 2;
 
 /** Edgar's answer to its reviser's question, so the reviser decides instead of asking the person. */
 const decideYourself =
-  'Nobody is asked: decide this yourself. Take the reading that best fits the comment, the code and the card, make that change, and say in your reply what you assumed.';
+  'Nobody is asked: decide this yourself. Take the reading that best fits the comment, the code and the card, make that change, put the point and the reading you took in "read", and set "unclear" to null.';
 
 /** The agent card.revise runs; it names an AGENT.md in the workspace. */
 export const reviseAgents = { revise: 'reviser' } as const satisfies Record<string, string>;
@@ -150,7 +150,13 @@ const Ready = Taken.extend({
 
 const commentRef = z.string().min(1).max(290);
 
-/** What the reviser replies: what it changed, answered, refused and noticed, what it left to Edgar, which a reply from before it was kept lacks, and one question or null. */
+/** A point of a comment that reads two ways that would ship different code, with both readings. */
+const Unclear = z.strictObject({
+  point: prose(300),
+  readings: z.tuple([prose(300), prose(300)]),
+});
+
+/** What the reviser replies: what it changed, answered, refused and noticed, what it left to Edgar, which a reply from before it was kept lacks, the readings it took of open points, and the one point that still reads two ways, or null; a reply from before this release has a free question instead. */
 const ReviserReply = z.strictObject({
   done: z.array(z.strictObject({ comment: commentRef, change: prose(1000) })).max(50),
   answered: z.array(z.strictObject({ comment: commentRef, answer: prose(1000) })).max(50),
@@ -182,7 +188,12 @@ const ReviserReply = z.strictObject({
     )
     .max(20)
     .exactOptional(),
-  question: prose(240).nullable(),
+  read: z
+    .array(z.strictObject({ point: prose(300), as: prose(300) }))
+    .max(10)
+    .exactOptional(),
+  unclear: Unclear.nullable().exactOptional(),
+  question: prose(240).nullable().exactOptional(),
 });
 
 /** One check of the edits as the reply reads it: its name and verdict, whether it fails the same way on the base commit, and whether it is advisory. */
@@ -193,9 +204,9 @@ const RevisedCheck = z.strictObject({
   advisory: z.literal(true).exactOptional(),
 });
 
-/** After the reviser answered without a question; the checks, the gates and the push fill in as they run, with the verifier's verdict on the revision, the findings review still upholds, its review rounds for the hand-over, why the review loop stopped short of clean, what refused the edits other than a failing check, the files of edits the gates held back, and the reviser's last question when it still had one past the answers Edgar gives, which a state from before the gates, or from before the files were kept, lacks. */
+/** After the reviser answered without a question; the checks, the gates and the push fill in as they run, with the verifier's verdict on the revision, the findings review still upholds, its review rounds for the hand-over, why the review loop stopped short of clean, what refused the edits other than a failing check, the files of edits the gates held back, and the point that still read two ways past the answers Edgar gives, with both readings, or, in a state from before this release, the reviser's last question; a state from before the gates, or from before the files were kept, lacks them. */
 const Revised = Ready.extend({
-  said: ReviserReply.omit({ question: true }),
+  said: ReviserReply.omit({ question: true, unclear: true }),
   verify: z
     .strictObject({
       verdict: z.enum(['passed', 'failed', 'pending', 'unavailable', 'no_checks', 'unproved']),
@@ -210,6 +221,7 @@ const Revised = Ready.extend({
   unpushed: z.array(z.string().min(1)).max(100).exactOptional(),
   ran: VerifyFacts.exactOptional(),
   asked: prose(240).exactOptional(),
+  unclear: Unclear.exactOptional(),
   rounds: z.array(RoundFacts).max(handedRoundLimit).exactOptional(),
 });
 
@@ -378,7 +390,7 @@ export function revisePrompt(state: z.infer<typeof Ready>): string {
       : ['Your earlier questions and the answers:', fence(untrusted(asked), 'the answers')]),
     dependencyVersions,
     voice,
-    'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "point": string, "reason": string}], "noticed": [{"what": string, "where": string}], "left": [{"comment": string, "point": string, "action": "ready" | "draft" | "review" | "checks" | "card", "stage"?: "working" | "waiting" | "testing" | "done"}], "question": null | string}. "comment" is the comment id below. Ask a question only when two readings of the comment would ship different code.',
+    'Reply with one JSON object: {"done": [{"comment": string, "change": string}], "answered": [{"comment": string, "answer": string}], "refused": [{"comment": string, "point": string, "reason": string}], "noticed": [{"what": string, "where": string}], "left": [{"comment": string, "point": string, "action": "ready" | "draft" | "review" | "checks" | "card", "stage"?: "working" | "waiting" | "testing" | "done"}], "read": [{"point": string, "as": string}], "unclear": null | {"point": string, "readings": [string, string]}}. "comment" is the comment id below. Set "unclear" only when a point reads two ways that would ship different code: "point" names it in a few words and "readings" gives both, each as a statement. For a point you read one way among several, put it in "read" with the reading you took. Never write a question.',
     'Put every point the comment asks for in exactly one list: done, answered, refused or left. For each point you did not do, "point" names it in a few words and "reason" says why.',
     'Edgar itself marks the pull request ready for review or back to a draft, asks for review, moves the card and runs the checks again, once its checks on your edits pass. Never refuse a point that asks for one of these: put it in "left", with "point" naming it in a few words, "action" saying which, and for a card move, "stage" saying where to.',
     `The comment's id: ${state.input.commentId}`,
@@ -411,17 +423,21 @@ async function revised(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: parsed, state } = read.value;
-  const { question, ...said } = parsed;
+  const { question, unclear, ...said } = parsed;
   const next = { ...state, said, verify: null, head: null };
-  if (question !== null) {
-    if (state.talk.length >= ownAnswerLimit)
-      return ok(
-        new Jump(said.done.length === 0 ? 'replied' : 'gated', { ...next, asked: question }),
-      );
-    const talk = [...state.talk, { question, answer: decideYourself }];
-    return ok(new Jump('revise', { ...state, talk, pending: null }));
-  }
-  return ok(new Jump(said.done.length === 0 ? 'replied' : 'gated', next));
+  const open = unclear ?? undefined;
+  const legacy = question ?? undefined;
+  if (open === undefined && legacy === undefined)
+    return ok(new Jump(said.done.length === 0 ? 'replied' : 'gated', next));
+  const goto = said.done.length === 0 ? 'replied' : 'gated';
+  if (state.talk.length >= ownAnswerLimit)
+    return ok(
+      new Jump(goto, open === undefined ? { ...next, asked: legacy } : { ...next, unclear: open }),
+    );
+  const asked =
+    open === undefined ? (legacy ?? '') : `${open.point}: ${open.readings.join(' or ')}`;
+  const talk = [...state.talk, { question: asked, answer: decideYourself }];
+  return ok(new Jump('revise', { ...state, talk, pending: null }));
 }
 
 /**
@@ -859,7 +875,7 @@ function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
   return {
     ...rest,
     verdict: 'hold',
-    question: question ?? 'Should a person check this change before the merge?',
+    question: question ?? 'A reviewer checks this change before the merge.',
     recommendation: recommendation ?? 'stop',
   };
 }
@@ -989,7 +1005,8 @@ async function handed(
   if ('halt' in outcome) return ok(outcome);
   const asks = asksOf(outcome.said.left ?? []);
   const asking = Object.keys(asks).length > 0;
-  if (outcome.head === null && (!asking || outcome.asked !== undefined)) return ok(outcome);
+  const unsettled = outcome.asked !== undefined || outcome.unclear !== undefined;
+  if (outcome.head === null && (!asking || unsettled)) return ok(outcome);
   const { number, url } = outcome.pull;
   const vetting = outcome.head === null ? untouched : (outcome.vetting ?? unjudged);
   const { ran } = outcome;
@@ -1071,9 +1088,11 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
       ...(state.verify?.verdict === 'no_checks' ? { noneRan: noneRanWhy(state.project) } : {}),
       ...(state.verify?.verdict === 'unproved' ? { unproved: true } : {}),
       ...(state.asked === undefined ? {} : { assumed: state.asked }),
+      ...(state.unclear === undefined ? {} : { unclear: state.unclear }),
     };
   }
-  if (state.asked !== undefined) return { kind: 'asked', question: state.asked };
+  if (state.unclear !== undefined) return { kind: 'asked', unclear: state.unclear };
+  if (state.asked !== undefined) return { kind: 'asked', unclear: state.asked };
   const checks = state.verify?.checks ?? [];
   const failing = checks.filter(
     (check) => check.verdict !== 'passed' && check.failsOnBase !== true && check.advisory !== true,

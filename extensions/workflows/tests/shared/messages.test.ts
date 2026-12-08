@@ -330,7 +330,7 @@ describe('revisedText', () => {
       }),
     ).toBe(
       [
-        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. I decide again once the checks on that commit pass.',
+        'Changed it as asked and pushed it. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. I decide again once the checks on that commit pass.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -358,8 +358,8 @@ describe('revisedText', () => {
     ],
     [
       'a point the reviser could not settle, with no edit',
-      { kind: 'asked', question: 'Which delay' } as const,
-      'I made no change: the comment reads two ways that would ship different code, and I could not settle which: Which delay.',
+      { kind: 'asked', unclear: 'Which delay' } as const,
+      'I made no change: the comment reads two ways that ship different code: Which delay.',
     ],
   ])('lists nothing as done when nothing was pushed: %s', (_name, outcome, head) => {
     expect(revisedText(said, outcome)).toBe(

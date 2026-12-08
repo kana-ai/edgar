@@ -165,7 +165,7 @@ describe('cardRevise', () => {
       parentId: 'c-0',
       item: comment.item,
       text: [
-        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). I decide again once the checks on that commit pass.',
+        'Changed it as asked and pushed it. I decide again once the checks on that commit pass.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -613,7 +613,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
     const reply = state.replied.get('reply:c-1')?.text ?? '';
     expect(reply.split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. I decide again once the checks on that commit pass.`,
+      `Changed it as asked and pushed it. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. I decide again once the checks on that commit pass.`,
     );
     expect(summaryOf(state)).toBe(
       'Applied the changes asked for in review. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
@@ -772,7 +772,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     });
     expect(replyOf(state).split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). I decide again once the checks on that commit pass.`,
+      `Changed it as asked and pushed it. It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). I decide again once the checks on that commit pass.`,
     );
     expect(replyOf(state)).not.toContain('nothing proved');
     expect(summaryOf(state)).toContain('since my review still upholds: Double submit on Enter');
@@ -1146,30 +1146,59 @@ describe("a revision passes the first change's gates, then hands its push to the
 
   test('a reviser that keeps asking, once Edgar answered it as often as it may, has what it did gated and pushed, and nobody is asked', async () => {
     const state = await revisable();
-    state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), question: 'Which delay?' });
+    const unclear = { point: 'The delay', readings: ['Two seconds', 'Five seconds?'] };
+    state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), unclear });
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
     expect(driven.waiting).toBeUndefined();
     expect(state.log).toContain('agent:review');
     expect(state.log).toContain('forge:commit');
     expect(state.handed).toHaveLength(1);
-    expect(replyOf(state)).toContain('Which delay?');
+    expect(replyOf(state)).toStartWith('Changed it as asked and pushed it.');
+    expect(replyOf(state)).toContain(
+      '\nNot done:\n- The delay reads two ways that ship different code: Two seconds or Five seconds.',
+    );
+    expect(replyOf(state)).not.toContain('?');
   });
 
-  test('a reviser that keeps asking with no edit made replies with nothing pushed, and nobody is asked', async () => {
+  test('a reviser that read an open point one way says so after the opening line, never as a question', async () => {
+    const state = await revisable();
+    const read = [{ point: 'The delay?', as: 'two seconds, as the card says' }];
+    state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), read, unclear: null });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(replyOf(state)).toStartWith(
+      'Changed it as asked and pushed it. I read The delay as two seconds, as the card says.',
+    );
+  });
+
+  test('a reply from before this release, with a free question, still pushes what it did and states the point', async () => {
+    const state = await revisable();
+    state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), question: 'Which delay?' });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:commit');
+    expect(replyOf(state)).toContain('I read the open point this way: Which delay.');
+    expect(replyOf(state)).not.toContain('?');
+  });
+
+  test('a reviser that keeps asking with no edit made replies with nothing pushed, both readings stated, and nobody is asked', async () => {
     const state = await revisable();
     state.replies.revise = JSON.stringify({
       done: [],
       answered: [],
       refused: [],
       noticed: [],
-      question: 'Which delay?',
+      unclear: { point: 'The delay', readings: ['Two seconds', 'Five seconds'] },
     });
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
     expect(driven.waiting).toBeUndefined();
     expect(state.log).not.toContain('forge:commit');
     expect(state.handed).toEqual([]);
+    expect(replyOf(state)).toStartWith(
+      'I made no change: The delay reads two ways that ship different code: Two seconds or Five seconds.',
+    );
   });
 
   test('a change to a protected path is reviewed and pushed like any other, never refused', async () => {
