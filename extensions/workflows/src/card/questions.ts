@@ -71,9 +71,9 @@ export interface Decided {
   readonly decision: { readonly optionId: string; readonly because: string };
 }
 
-/** The only questions that still go to a person, each because a person chose to be asked, or because only a person can act: the review level a pull request's author picked in Settings, an approval a project's own settings put before a stage, and a held draft, which waits on checks only a person can run. */
+/** The only questions that still go to a person, each because a person chose to be asked: the review level a pull request's author picked in Settings, and an approval a project's own settings put before a stage or a protected path. Edgar never asks about its own pull request: what is open before merge is named in its body. */
 export interface Consented {
-  readonly consented: 'review-level' | 'stage-approval' | 'held-draft';
+  readonly consented: 'review-level' | 'stage-approval';
 }
 
 /**

@@ -34,7 +34,7 @@ function revetDue(
 }
 
 /**
- * The gate of the verifier's second look: an ending a part of the change told the run since it last listened is taken here, once, with how every part stands now, and a part declined holds the change as partHeld says; the second look is then due as `revetDue` says, by the same guards as any other hold, so a change held by its parts goes to ready, which keeps it a draft with its question, with no session.
+ * The gate of the verifier's second look: an ending a part of the change told the run since it last listened is taken here, once, with how every part stands now, and a part declined holds the change as partHeld says; the second look is then due as `revetDue` says, by the same guards as any other hold, so a change held by its parts goes to ready with no session, where its pull request is marked ready and names what is open before merge.
  * @param ports The ports.
  * @param context The step's context, whose transaction takes the endings.
  * @param state The drafted state after CI decided.
