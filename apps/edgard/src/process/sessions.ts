@@ -504,6 +504,7 @@ async function hostOf(
     cli: settings.cli,
     effects: hostEffects,
     variables: environments.known,
+    resume: environments.resume,
   };
 }
 

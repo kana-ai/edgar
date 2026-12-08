@@ -127,6 +127,7 @@ function hostWith(
       cli: ['/usr/local/bin/edgar'],
       effects,
       variables: () => ({}),
+      resume: () => Promise.resolve(ok({})),
       ...caches,
     },
     { name: 'claude-code', environment: { RUNTIME_HOME: '/var/tmp', EDGAR_AUTOMATED: 'no' } },
@@ -325,6 +326,7 @@ describe('runtimeHost spawn', () => {
         cli: ['edgar'],
         effects: hostEffects,
         variables: () => ({}),
+        resume: () => Promise.resolve(ok({})),
       },
       { name: 'claude-sdk' },
     );

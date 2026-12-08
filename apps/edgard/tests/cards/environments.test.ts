@@ -204,6 +204,40 @@ describe('runEnvironments', () => {
     expect(await environments.fresh({ ...request, project: 'api' })).toEqual(ok({}));
   });
 
+  test('gives back the lease of a run that waits long, and acquires again before its next session, once', async () => {
+    const log: string[] = [];
+    const later = { API_URL: 'http://127.0.0.1:3002' };
+    const environments = runEnvironments(
+      new Map([['web', providerOf(log, [stackUrl, later])]]),
+      quiet,
+    );
+    const request = { project: 'web', runId: run, checkout: slot.path, signal };
+    await environments.acquire(request);
+    await environments.idle(run);
+    expect(environments.known(run)).toEqual({});
+    expect(await environments.resume(request)).toEqual(ok(later));
+    expect(await environments.resume(request)).toEqual(ok(later));
+    const asked = `acquire web ${run} ${slot.path}`;
+    expect(log).toEqual([asked, `release ${run}`, asked]);
+  });
+
+  test('a run that never gave its lease back resumes with what it holds, and one released for good or acquired fresh since acquires nothing more', async () => {
+    const log: string[] = [];
+    const environments = runEnvironments(new Map([['web', providerOf(log, [stackUrl])]]), quiet);
+    const request = { project: 'web', runId: run, checkout: slot.path, signal };
+    expect(await environments.resume(request)).toEqual(ok({}));
+    await environments.acquire(request);
+    expect(await environments.resume(request)).toEqual(ok(stackUrl));
+    await environments.idle(run);
+    await environments.release(run);
+    expect(await environments.resume(request)).toEqual(ok({}));
+    await environments.idle(other);
+    await environments.fresh({ ...request, runId: other });
+    expect(await environments.resume({ ...request, runId: other })).toEqual(ok(stackUrl));
+    const asked = `acquire web ${run} ${slot.path}`;
+    expect(log).toEqual([asked, `release ${run}`, `acquire web ${other} ${slot.path}`]);
+  });
+
   test("gives back a run's environment before its slot is removed", async () => {
     const log: string[] = [];
     const environments = runEnvironments(new Map([['web', providerOf(log, [stackUrl])]]), quiet);
