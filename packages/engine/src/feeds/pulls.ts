@@ -38,7 +38,7 @@ import { attemptsOf, writerUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
 
-/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once; and with `parts`, that its run is one member of a change across repositories, so the watch also reads the endings the other members kept on it. With `asked`, its run already decided whether a draft owes a question, so a draft gets no word of its own; a watch kept before it said so hears its draft once per head, so its run decides. With `remindAt`, the time its run reminds a person of the question its draft asked, once. */
+/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once; and with `parts`, that its run is one member of a change across repositories, so the watch also reads the endings the other members kept on it. With `asked`, its run already decided whether a draft owes a question, so a draft gets no word of its own; a watch kept before it said so hears its draft once per head, so its run decides. With `remindAt`, the time its run reminds a person of the question its draft asked, once. With `until`, when the wait ends, kept as its run waits again after a word, so a wake never restarts it. */
 export const PullWatch = z.strictObject({
   mount: z.string().min(1).max(63),
   repository: z.custom<RepositoryName>(
@@ -49,6 +49,7 @@ export const PullWatch = z.strictObject({
   parts: z.literal(true).exactOptional(),
   asked: z.literal(true).exactOptional(),
   remindAt: z.iso.datetime({ offset: true }).exactOptional(),
+  until: z.iso.datetime({ offset: true }).exactOptional(),
 });
 
 /** What of a watch decides the word on an open pull request. */

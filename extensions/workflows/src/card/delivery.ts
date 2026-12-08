@@ -27,6 +27,7 @@ import { partEnded } from './parts';
 import {
   behind,
   cycled,
+  endOf,
   ended,
   heldHeard,
   merged,
@@ -501,6 +502,7 @@ function heldSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       signal: pullSignal,
       timeoutSeconds: mergeWaitSeconds,
       outlivesDeadline: true,
+      endsBy: endOf,
       input: PullWatch,
       output: z.union([cardAnswers.held, PullWord]),
     }),
@@ -589,6 +591,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       signal: pullSignal,
       timeoutSeconds: mergeWaitSeconds,
       outlivesDeadline: true,
+      endsBy: endOf,
       input: PullWatch,
       output: PullWord,
     }),

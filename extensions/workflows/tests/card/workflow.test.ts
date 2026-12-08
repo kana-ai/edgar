@@ -436,13 +436,17 @@ describe('cardToPr', () => {
       timeoutSeconds: mergeWaitSeconds,
     });
     expect(mergeWaitSeconds).toBe(14 * 24 * 3600);
-    expect(PullWatch.parse(state.stored.get('merge'))).toEqual({
+    const until = new Date(state.now.getTime() + mergeWaitSeconds * 1000).toISOString();
+    const watch = PullWatch.parse(state.stored.get('merge'));
+    expect(watch).toEqual({
       mount: 'github',
       repository: 'octo/example',
       number: 7,
       announce: false,
       asked: true,
+      until,
     });
+    expect(merge?.kind === 'wait' ? merge.endsBy?.(watch) : undefined).toEqual(new Date(until));
   });
 
   test('a project that names its releases waits for the merged fix to run, then tells the card it is live', async () => {
@@ -2349,6 +2353,34 @@ describe('a check only a person can run', () => {
     expect(driven.waiting).toBe('held');
     expect(heldQuestions(state)).toHaveLength(2);
     expect(state.stored.get('held')).not.toHaveProperty('remindAt');
+  });
+
+  test('waking to remind, and going back to the merge wait without asking, keep the end the merge wait was first given, so a held draft waits at most the merge wait in all', async () => {
+    const state = await heldDraft();
+    const first = PullWatch.parse(state.stored.get('held'));
+    const end = Date.parse(first.until ?? '');
+    expect(end - Date.parse(first.remindAt ?? '')).toBeLessThan(mergeWaitSeconds * 1000);
+    expect(end - state.now.getTime()).toBeLessThanOrEqual(mergeWaitSeconds * 1000);
+    state.answers.push({ number: 7, state: 'remind', url: 'u', head: later, draft: true });
+    expect((await drive(flow(state), state, first, 'held')).waiting).toBe('held');
+    const held = flow(state).steps.find((step) => step.name === 'held');
+    const reminded = PullWatch.parse(state.stored.get('held'));
+    expect(reminded.until).toBe(first.until);
+    expect(held?.kind === 'wait' ? held.endsBy?.(reminded) : undefined).toEqual(new Date(end));
+    state.answers.push({ ...heldPush(later), number: 8 });
+    await drive(flow(state), state, reminded, 'held');
+    expect(PullWatch.parse(state.stored.get('merge')).until).toBe(first.until);
+  });
+
+  test('a draft woken at the merge wait that owes no question goes back to it with the end it was first given', async () => {
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    const until = '2026-01-10T03:04:05.000Z';
+    plain.pulls.push({ number: 7, state: 'draft', url: 'u', head: made });
+    const watch = { mount: 'github', repository: 'octo/example', number: 7, until };
+    const back = await drive(flow(plain), plain, watch, 'merge');
+    expect(back.reached.slice(0, 3)).toEqual(['merge', 'merged', 'merge']);
+    expect(PullWatch.parse(plain.stored.get('merge')).until).toBe(until);
   });
 
   test('a push word the held draft does not take sends it back to the merge wait with its one reminder still due', async () => {

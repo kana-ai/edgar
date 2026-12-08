@@ -146,6 +146,8 @@ export interface WaitStep<I, O> extends StepBase<I, O> {
   readonly outlivesDeadline?: boolean;
   /** A person wait with a limit that closes when the limit passes unanswered: the step ends with no answer, so the step after it gets null and goes on, in place of failing the run. A wait with no limit, and any other wait, is unchanged. */
   readonly closes?: boolean;
+  /** The latest the wait may end, read from its input, so a run that enters the wait again, as after a word that changes nothing, keeps the end it was first given: the wait ends at the earlier of this and its own limit. A wait whose input names none, or with no limit, is unchanged. */
+  endsBy?(input: I): Date | undefined;
   /** A person wait a deploy closes: when a release adopts a run that waits in it, the wait ends at once with no answer, as a wait that closes at its limit does, so the step after it gets null and decides by itself; a run that comes to it afterwards waits as usual until the next release that adopts it. */
   readonly closesOnAdoption?: boolean;
 }
