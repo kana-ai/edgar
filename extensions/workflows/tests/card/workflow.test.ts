@@ -6015,7 +6015,7 @@ describe('no question after implementation', () => {
     const closing = flow(world()).steps.flatMap((step) =>
       step.kind === 'wait' && step.closesOnAdoption === true ? [step.name] : [],
     );
-    expect(closing).toEqual(['blocked', 'park', 'hold']);
+    expect(closing).toEqual(['plan-ask', 'blocked', 'park', 'hold']);
   });
 
   test('a run that waited at park before this release takes its one more round without a person', async () => {

@@ -251,7 +251,7 @@ async function unproved(
   return ok(await declined(ports, context, state, why, 'person'));
 }
 
-/** The most times one run takes an option of its planner's questions itself before the planner must plan without asking. */
+/** The most times one run sends its planner's questions back, for every reason together (a move without a proof, a value to type, an option Edgar took itself), before the planner must plan without asking once more. */
 const ownDecisionLimit = 3;
 
 /**
@@ -265,7 +265,7 @@ function wisest(asked: PlanAsk): PlanAsk['options'][number] | undefined {
 }
 
 /**
- * Settles a team card's planner question without asking anyone: an option that would move the card to a project it can go to sends the planner back once for a move with a proof, and is then weighed as any other option, never carried out as a move; an option that needs a person to type a value goes back to the planner once to look it up or plan without it; the wisest option Edgar can carry out itself is taken and kept as its own decision, up to `ownDecisionLimit` times a run; past that, or when every option needs a person, the planner plans once more without asking, and a question after that ends the run with what only a person can do.
+ * Settles a team card's planner question without asking anyone: an option that would move the card to a project it can go to sends the planner back once for a move with a proof, and is then weighed as any other option, never carried out as a move; an option that needs a person to type a value goes back to the planner once to look it up or plan without it; the wisest option Edgar can carry out itself is taken and kept as its own decision; these send-backs together stop at `ownDecisionLimit` a run, and past that, or when every option needs a person, the planner plans once more without asking, and a question after that ends the run with what only a person can do.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The triaged state, with the projects the card can go to now.
@@ -278,25 +278,37 @@ async function considered(
   state: z.infer<typeof Triaged>,
   asked: PlanAsk,
 ): Promise<Result<Relocated, CallFailure>> {
+  const decisions = state.decisions ?? [];
+  const spent = sentBack(state);
   const moving = asked.options.find(
     (option) => moveNamed(`${option.id} ${option.label}`, state.movable) !== undefined,
   );
-  if (moving !== undefined && state.moveRefused === undefined) {
+  if (moving !== undefined && state.moveRefused === undefined && spent < ownDecisionLimit) {
     const why = `Your question offers "${plain(moving.label)}", which would move the card. A card goes to another project only by a move with a proof.`;
     return ok(new Jump('plan', { ...state, moveRefused: why }));
   }
   const typed = asked.options.some((option) => option.needs === 'input');
-  if (typed && state.typedValueRefused === undefined)
+  if (typed && state.typedValueRefused === undefined && spent < ownDecisionLimit)
     return ok(new Jump('plan', { ...state, typedValueRefused: true as const }));
-  const decisions = state.decisions ?? [];
   const pick = wisest(asked);
-  if (pick !== undefined && decisions.length < ownDecisionLimit) {
+  if (pick !== undefined && spent < ownDecisionLimit) {
     const decision = { question: asked.ask, answer: pick.label, by: 'edgar' } as const;
     return ok(new Jump('plan', { ...state, decisions: [...decisions, decision] }));
   }
   if (state.askLimitReached === undefined)
     return ok(new Jump('plan', { ...state, askLimitReached: true as const }));
   return ok(await declined(ports, context, state, handOff(asked), 'person'));
+}
+
+/**
+ * How many times this run already sent its planner's questions back: each refusal of a move or a typed value, and each option Edgar took itself.
+ * @param state The triaged state.
+ * @returns The count.
+ */
+function sentBack(state: z.infer<typeof Triaged>): number {
+  const own = (state.decisions ?? []).filter((entry) => entry.by === 'edgar').length;
+  const refused = [state.moveRefused, state.typedValueRefused].filter((flag) => flag !== undefined);
+  return own + refused.length;
 }
 
 /**
@@ -446,20 +458,24 @@ const noValue =
   'The person picked this option but gave no value. Do not ask for it again: look it up, or plan without it.';
 
 /**
- * Reads a person's answer to the planner's question: an option that moves the card to a project it can go to moves it there; otherwise the option's label and their words become a decision the planner plans again with, noting when an option that needed a typed value came with none; an id the question did not offer stands as it is.
+ * Reads a person's answer to the planner's question a run asked before Edgar stopped asking: no answer, when a deploy closed the wait, sends the planner back to plan without asking, its last chance before the run ends with what only a person can do; an option that moves the card to a project it can go to moves it there; otherwise the option's label and their words become a decision the planner plans again with, noting when an option that needed a typed value came with none; an id the question did not offer stands as it is.
  * @param ports The ports.
  * @param context The step's context, whose transaction the card's move joins.
- * @param answer The person's answer.
+ * @param answer The person's answer, or null when a deploy closed the wait.
  * @returns The jump back to the planner, the jump that ends the run, or the failure.
  */
 export async function consulted(
   ports: CardPorts,
   context: LocalContext,
-  answer: z.infer<typeof DecideAnswer>,
+  answer: z.infer<typeof DecideAnswer> | null,
 ): Promise<Result<Relocated, CallFailure>> {
   const stored = await carried(ports, context, 'plan-ask', Deciding);
   if (!stored.ok) return stored;
   const { question, decisions = [], ...state } = stored.value;
+  if (answer === null) {
+    await moved(ports, context, state, 'working', 'edgar');
+    return ok(new Jump('plan', { ...state, decisions, askLimitReached: true as const }));
+  }
   const id = 'answer' in answer ? answer.answer : undefined;
   const option = question.options.find((entry) => entry.optionId === id);
   const label = option?.label ?? id;

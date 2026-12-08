@@ -222,6 +222,28 @@ describe("the planner's question is settled by Edgar, never asked", () => {
     expect(state.asked).toEqual([]);
   });
 
+  test('every way a planner question goes back to the planner counts toward one limit, so a planner that keeps asking stops after five plans, and nobody is asked', async () => {
+    const options = [
+      { id: 'acme-cli', label: 'Move it to acme-cli', needs: 'nothing' },
+      { id: 'pin-named', label: 'Pin the fixed release I name', needs: 'input' },
+      { id: 'remove-npm', label: 'Remove npm from the image', needs: 'nothing' },
+    ];
+    const every = JSON.stringify({ ask: 'Which should I do?', options, recommended: 'remove-npm' });
+    const state = movableWorld(every);
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.cancelled?.code).toBe('error_flow_declined');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(5);
+    expect(state.asked).toEqual([]);
+  });
+
+  test('the planner hears that a tool, a service or a database its checkout lacks is never a reason to ask', async () => {
+    const state = world();
+    await drive(flow(state), state, team);
+    const plan = state.prompts.find((prompt) => prompt.includes('Plan the change.'));
+    expect(plan).toContain('A tool, a service, a database or a credential your checkout lacks');
+  });
+
   test("a decline after Edgar's own decision ends declined, never as a person's decision", async () => {
     const state = asking('');
     state.effects.plan = [
@@ -238,6 +260,19 @@ describe("the planner's question is settled by Edgar, never asked", () => {
 });
 
 describe('a run that still waits at the planner question it asked before Edgar stopped asking', () => {
+  test('a deploy that closes the wait sends the planner back to plan without asking, and nobody is asked', async () => {
+    const state = world();
+    state.answers.push(null);
+    const driven = await drive(flow(state), state, waitingAt(storedOptions), 'plan-ask');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(driven.reached).toContain('verify');
+    expect(state.asked).toEqual([]);
+    expect(moves(state)).toContain('working:edgar');
+    const replanned = state.prompts.find((prompt) => prompt.includes('Plan the change.'));
+    expect(replanned).toContain('Nobody is asked in this run');
+  });
+
   test("a person's answer goes back to the planner with it, and the run builds the plan", async () => {
     const state = world();
     state.answers.push({

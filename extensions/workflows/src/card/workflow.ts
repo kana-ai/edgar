@@ -214,14 +214,14 @@ function namedWaitSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
  */
 function decisionSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   return [
-    personWait('plan-ask', 1, Deciding, cardAnswers['plan-ask']),
+    closingWait('plan-ask', 1, Deciding, cardAnswers['plan-ask']),
     defineLocalStep({
       name: 'plan-answered',
       stage: 1,
       kind: 'local',
       show: true,
       jumps: ['plan', 'ended'],
-      input: cardAnswers['plan-ask'],
+      input: cardAnswers['plan-ask'].nullable(),
       output: z.union([Triaged, Moved, Halt]),
       run: (context, answer) => consulted(ports, context, answer),
     }),
