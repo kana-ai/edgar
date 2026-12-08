@@ -414,7 +414,7 @@ export async function tellEnded(
   const text = stoppedText(ending, stopped);
   const url = page(run);
   await tellCard(open, run, url === undefined ? text : `${text}\n\n[${linkName(stopped)}](${url})`);
-  await moveStopped(open, run);
+  await moveCards(open, run, stoppedMove);
 }
 
 /** The part of a run's input that names its cards: its trust, its own card, and the other findings its batch carries. */
@@ -427,13 +427,17 @@ const RunCards = z.object({
 /** A stopped run's move: its card waits, with the member who asked for the run, else nobody. */
 const stoppedMove = JSON.stringify({ stage: 'waiting', assignee: 'requester-or-nobody' });
 
+/** A quietly cancelled run's move: its card goes back to the stage that says Edgar handles it, with the same assignee. */
+const quietMove = 'working';
+
 /**
- * Moves the cards of a team run the engine ended as a step's stop moves them, through the same owed move: to waiting, with the member who asked for the run, else nobody. Only a card the run left working or in review moves, so a run that never took its card leaves it alone, as it leaves a card a step already handed on, such as to a person for a question; an outside author's card, or a run with no card, never moves, and a card its item named, a person's own card, never moves back to waiting or changes hands, as the owed move refuses.
+ * Moves the cards of a team run the engine ended or a member cancelled, through the same owed move a step's stop takes: to waiting, with the member who asked for the run, else nobody, or back to working for a quiet cancel. Only a card the run left working or in review moves, so a run that never took its card leaves it alone, as it leaves a card a step already handed on, such as to a person for a question; an outside author's card, or a run with no card, never moves, and a card its item named, a person's own card, never moves back to waiting or changes hands, as the owed move refuses.
  * @param open The transaction that ends the run.
  * @param run The run.
+ * @param desired The move: the stage, or a JSON object of the stage and who the card goes to.
  * @returns Once the moves are owed or skipped.
  */
-async function moveStopped(open: DatabaseTransaction, run: RunId): Promise<void> {
+async function moveCards(open: DatabaseTransaction, run: RunId, desired: string): Promise<void> {
   const row = await open
     .selectFrom('runs')
     .select('input')
@@ -452,11 +456,11 @@ async function moveStopped(open: DatabaseTransaction, run: RunId): Promise<void>
   if (stage !== 'working' && stage !== 'review') return;
   const riders = (cards.data.riders ?? []).map((rider) => rider.upstreamId);
   for (const target of [cards.data.item.upstreamId, ...riders])
-    await oweCardMove(open, run, target, stoppedMove);
+    await oweCardMove(open, run, target, desired);
 }
 
 /**
- * Tells the run that planned a change across repositories of a cancelled part, as `cancelledPart` says, and a cancelled run's question thread, once, that it is no longer needed when the card was closed where it came from, and nobody else: the reporting table tells a cancelled run nowhere, so a member's cancel, a step's decline and a quiet cancel say nothing, and a run with no question thread, such as one that only announced its pull request, is told nothing; a second pass tells nothing until a person sends the run back.
+ * Moves the cards of a run a member cancelled, back to working for a quiet cancel and to waiting for any other, as `moveCards` says, then tells the run that planned a change across repositories of a cancelled part, as `cancelledPart` says, and a cancelled run's question thread, once, that it is no longer needed when the card was closed where it came from, and nobody else: the reporting table tells a cancelled run nowhere, so a member's cancel, a step's decline and a quiet cancel say nothing, and a run with no question thread, such as one that only announced its pull request, is told nothing; a second pass tells nothing until a person sends the run back.
  * @param open The transaction that cancels the run.
  * @param run The run.
  * @returns Once the update is queued or skipped.
@@ -464,7 +468,8 @@ async function moveStopped(open: DatabaseTransaction, run: RunId): Promise<void>
 export async function tellCancelled(open: DatabaseTransaction, run: RunId): Promise<void> {
   await cancelledPart(open, run);
   const why = await cancelledOf(open, run);
-  if (why.quiet || !why.closed) return;
+  if (why.by === 'member') await moveCards(open, run, why.quiet ? quietMove : stoppedMove);
+  if (why.quiet || why.by !== 'feeder') return;
   const dedupeKey = await stopKey(open, run, 'ended');
   await followThread(open, run, dedupeKey, { kind: 'ended', outcome: 'cancelled' });
 }

@@ -396,6 +396,8 @@ statuses = { working = "In Progress", review = "In Review", waiting = "Waiting",
 | `testing` | The pull request is merged.                                                                                                                                    |
 | `done`    | The merged fix runs where the project deploys, or, with no [`[releases]`](#releases), right after the move to `testing`, since nothing would move the card on. |
 
+A run that ends before its change is merged never leaves its card in `working` or `review`. When EDGAR stops a run, or a person cancels it, the card moves to `waiting`, with the member who asked for the run, or with nobody. A quiet stop moves the card back to `working`, with no comment. A card closed or taken where it came from, or one a step already handed to a person, stays where it is.
+
 While a run works a card, on any tracker, EDGAR keeps two of its own labels on the card, as earlier versions did, and never touches the card's other labels:
 
 - **Who the card waits on:** `edgar:working` while an agent or a long check runs, `edgar:needs-human` while the run waits on a person or after it failed, `edgar:waiting` while it waits on a time limit such as the pull request pace, and none while it waits on the pull request's merge or after it finished.
