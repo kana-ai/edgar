@@ -769,7 +769,7 @@ export function claimsOf(logger: Logger): CardPorts['claims'] {
         AND r.status NOT IN ('succeeded', 'failed', 'cancelled') AND ${notReplay('r')}
         AND EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id
           AND (s.output->'claimed' = 'true'::jsonb OR jsonb_typeof(s.output->'branch') = 'string'))
-        AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id AND s.name = 'merge'
+        AND NOT EXISTS (SELECT 1 FROM steps s WHERE s.run_id = r.id AND s.name IN ('merge', 'held')
           AND s.status = 'succeeded' AND s.output->>'state' = 'merged')
       ORDER BY r.created_at, r.id LIMIT ${claimsLimit}`.execute(context.transaction);
     return claimed.rows.map((row) => {

@@ -85,6 +85,14 @@ describe('wordOf', () => {
     });
   });
 
+  test('wakes a held draft at once, before its reminder is due, once it is no longer a draft, so its run goes back to the merge wait', () => {
+    const remindAt = '2026-01-11T00:00:00.000Z';
+    expect(wordOf(open, { ...asked, announce: false, remindAt }, now)).toEqual({
+      dedupeKey: `7:remind:${remindAt}`,
+      payload: { number: 7, state: 'remind', url: open.url, head: 'a'.repeat(40), draft: false },
+    });
+  });
+
   test('a conflict wins over a person marking ready, so the catch-up decides first', () => {
     expect(
       wordOf({ ...open, mergeable: 'conflicting' }, { ...asked, announce: true }, now)?.dedupeKey,

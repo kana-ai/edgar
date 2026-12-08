@@ -30,8 +30,8 @@ interface Placed {
   at: number;
 }
 
-/** The name of the card.to-pr wait that hears the forge's word on the pull request. */
-const mergeStep = 'merge';
+/** The names of the card.to-pr waits that hear the forge's word on the pull request: the merge wait, and a held draft's question. */
+const mergeSteps = ['merge', 'held'];
 
 /** What the merge wait stores when the pull request merged; only these fields are read. */
 const MergeOutput = z.object({
@@ -220,7 +220,7 @@ function noteOf(
 }
 
 /**
- * Reads a project's card.to-pr runs whose pull request merged, each with its plan; the merge time is when the merge wait heard it.
+ * Reads a project's card.to-pr runs whose pull request merged, each with its plan; the merge time is when the merge wait, or a held draft's question, heard it.
  * @param database The typed database.
  * @param project The project's id.
  * @returns The merged cards, or the database failure.
@@ -236,7 +236,7 @@ async function mergedCards(
       .select(['s.run_id', 's.output', 's.finished_at', 'r.title', 'r.input', 'r.settings'])
       .where('r.project_id', '=', project)
       .where('r.workflow', '=', cardWorkflow)
-      .where('s.name', '=', mergeStep)
+      .where('s.name', 'in', mergeSteps)
       .where('s.status', '=', 'succeeded')
       .where(sql<boolean>`s.output->>'state' = 'merged'`)
       .execute(),

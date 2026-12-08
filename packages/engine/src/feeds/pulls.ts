@@ -170,7 +170,7 @@ export function wordOf(pull: PullRequest, watch: WordWatch, now: Date): Word | u
 }
 
 /**
- * The word on an open pull request beyond a conflict and a ready one: once the watch's reminder is due, one reminder, saying whether it is still a draft; else, for a draft whose watch has not asked about it, one word per head.
+ * The word on an open pull request beyond a conflict and a ready one: once the watch's reminder is due, or at once when a watch that reminds sees it no longer a draft, one reminder, saying whether it is still a draft; else, for a draft whose watch has not asked about it, one word per head.
  * @param pull The open pull request.
  * @param watch What the watch says.
  * @param now The time of the pass.
@@ -179,7 +179,7 @@ export function wordOf(pull: PullRequest, watch: WordWatch, now: Date): Word | u
 function heldWord(pull: PullRequest, watch: WordWatch, now: Date): Word | undefined {
   const { number, url, headSha: head } = pull;
   const { remindAt } = watch;
-  if (remindAt !== undefined && Date.parse(remindAt) <= now.getTime())
+  if (remindAt !== undefined && (!pull.draft || Date.parse(remindAt) <= now.getTime()))
     return {
       dedupeKey: `${number}:remind:${remindAt}`,
       payload: { number, state: 'remind', url, head, draft: pull.draft },

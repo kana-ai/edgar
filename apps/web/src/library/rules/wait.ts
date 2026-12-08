@@ -36,7 +36,7 @@ export function headerStatusOf(
 }
 
 /**
- * Says what a finished wait heard and when, as its step's name: the merge wait says the pull request merged or closed, the deploy wait until when it watched.
+ * Says what a finished wait heard and when, as its step's name: the merge wait, or a held draft's question, which hears the pull request as the merge wait does, says the pull request merged or closed, the deploy wait until when it watched.
  * @param name The step's name.
  * @param outcome What the run came to.
  * @param at The clock the wait ended at.
@@ -44,7 +44,7 @@ export function headerStatusOf(
  */
 function heardOf(name: string, outcome: OutputOf<'runsGet'>['outcome'], at: string) {
   if (name === 'deploy') return `Watched the deploy until ${at}`;
-  if (name !== 'merge') return undefined;
+  if (name !== 'merge' && name !== 'held') return undefined;
   if (outcome === 'merged') return `Merged at ${at}`;
   return outcome === 'closed' ? `Closed unmerged at ${at}` : undefined;
 }

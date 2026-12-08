@@ -185,11 +185,24 @@ const filedRun = await mergedCard(
   { item: query, settings: { source: 'logs', filed: filedCard } },
 );
 
+const delta = await seedProject(database, 'delta');
+const heldMerged = await mergedCard(delta, 'Held, then merged', '2026-03-01T09:00:00Z', {
+  commit: first,
+  deployedAt: '2026-03-01T10:00:00Z',
+});
+await database
+  .updateTable('steps')
+  .set({ name: 'held' })
+  .where('run_id', '=', heldMerged)
+  .where('name', '=', 'merge')
+  .execute();
+
 const viewer = await contextOf('viewer@example.com', {
   default_role: 'none',
   grants: [
     { email: 'viewer@example.com', role: 'viewer', project: 'alpha' },
     { email: 'viewer@example.com', role: 'viewer', project: 'gamma' },
+    { email: 'viewer@example.com', role: 'viewer', project: 'delta' },
   ],
 });
 const releases = createReleases({ database });
@@ -252,6 +265,14 @@ describe('releases', () => {
     expect(cards.get(filedRun)).toEqual(filedCard);
     expect(cards.get(unfiled)).toEqual({ key: null, url: null });
     expect(JSON.stringify(answer.value)).not.toContain(query.url);
+  });
+
+  test("lists a card whose merge a held draft's question heard, as one the merge wait heard", async () => {
+    const answer = await releases({ project: 'delta', limit: 10 }, viewer);
+    if (!answer.ok) throw new Error(`the releases were refused: ${answer.error.code}`);
+    expect(answer.value.releases.flatMap((release) => release.notes.map((note) => note.runId))).toEqual([
+      heldMerged,
+    ]);
   });
 
   test('pages through the releases, newest first', async () => {
