@@ -106,7 +106,7 @@ describe('model keys', () => {
   const loaded = (value: SettingsData) =>
     ({ state: 'loaded', result: { ok: true, value } }) as const;
 
-  test('offers a subscription only for a provider whose subscription is a token, not a login file', () => {
+  test('offers a subscription for a provider whose subscription is a token or a login file, and none before a provider is chosen', () => {
     const kinds = (subscription: 'token' | 'login') =>
       kindsFor({
         id: 'acme',
@@ -114,16 +114,16 @@ describe('model keys', () => {
         labels: { api_key: 'Acme API key', subscription: 'Acme plan' },
         subscription,
       }).map((kind) => [kind.value, kind.disabled === true, kind.description]);
-    expect([kinds('token'), kinds('login'), kindsFor(undefined).length]).toEqual([
+    expect([kinds('token'), kinds('login'), kindsFor(undefined)[1]?.disabled]).toEqual([
       [
         ['api_key', false, 'From the provider console'],
         ['subscription', false, 'Acme plan token'],
       ],
       [
         ['api_key', false, 'From the provider console'],
-        ['subscription', true, 'Acme plan token'],
+        ['subscription', false, 'Acme plan file'],
       ],
-      2,
+      true,
     ]);
   });
 

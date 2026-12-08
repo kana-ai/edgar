@@ -2,7 +2,7 @@ import { localScope, resolveScope, rolesOf } from '@edgar/access';
 import { anthropic } from '@edgar/extension-anthropic';
 import { openai } from '@edgar/extension-openai';
 import { AccessSection } from '@edgar/configuration';
-import { Credentials } from '@edgar/contracts';
+import { CredentialInput, Credentials, createClient } from '@edgar/contracts';
 import { memberId, ok } from '@edgar/core';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
@@ -244,6 +244,51 @@ describe('the credential routes', () => {
       { ok: true, value: { state: 'active', provider: 'openai', kind: 'subscription' } },
       { ok: true, value: { state: 'broken' } },
     ]);
+  });
+
+  test('add takes a ChatGPT login file sent the way Settings sends it, line breaks and all, and refuses a file that is not a login', async () => {
+    const part = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
+    const login = `${JSON.stringify(
+      {
+        auth_mode: 'chatgpt',
+        tokens: {
+          id_token: `${part({})}.${part({})}.sig`,
+          access_token: 'sentinel-settings-access',
+          refresh_token: 'sentinel-settings-refresh',
+          account_id: 'account-2',
+        },
+      },
+      null,
+      2,
+    )}\n`;
+    const routes = handlers(200);
+    const added: string[] = [];
+    const settings = createClient({
+      origin: 'https://edgar.test',
+      fetch: Object.assign(
+        async (_url: string | URL | Request, init?: RequestInit) => {
+          const sent = CredentialInput.safeParse(JSON.parse(await new Response(init?.body).text()));
+          const result = sent.success ? await routes.add(sent.data, grace) : undefined;
+          added.push(result === undefined ? 'unparsed' : result.ok ? 'ok' : result.error.code);
+          return Response.json(
+            { ok: false, error: { code: 'unavailable', message: 'Not here.' } },
+            { status: 503 },
+          );
+        },
+        { preconnect: fetch.preconnect },
+      ),
+    });
+    await settings.call('credentialsAdd', {
+      provider: 'openai',
+      kind: 'subscription',
+      value: login,
+    });
+    await settings.call('credentialsAdd', {
+      provider: 'openai',
+      kind: 'subscription',
+      value: '{\n  "auth_mode": "apikey",\n  "OPENAI_API_KEY": "sentinel-not-a-login"\n}\n',
+    });
+    expect([added, routes.calls]).toEqual([['ok', 'error_credential_login_invalid'], []]);
   });
 
   test('test records a refused credential as broken and a limited one until its reset', async () => {
