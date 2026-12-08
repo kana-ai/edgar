@@ -2351,6 +2351,15 @@ describe('a check only a person can run', () => {
     expect(state.stored.get('held')).not.toHaveProperty('remindAt');
   });
 
+  test('a push word the held draft does not take sends it back to the merge wait with its one reminder still due', async () => {
+    const state = await heldDraft();
+    const held = z.object({ remindAt: z.string() }).parse(state.stored.get('held'));
+    state.answers.push({ ...heldPush(later), number: 8 });
+    const driven = await drive(flow(state), state, state.stored.get('held'), 'held');
+    expect(driven.reached.slice(0, 3)).toEqual(['held', 'held-heard', 'merge']);
+    expect(state.stored.get('merge')).toMatchObject({ asked: true, remindAt: held.remindAt });
+  });
+
   test('a run that waited at the merge from before held drafts asked gets the one question on its next word, and a run with nothing held goes back to waiting', async () => {
     const state = await heldDraft();
     const {

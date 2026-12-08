@@ -1329,7 +1329,7 @@ export async function heldHeard(
 }
 
 /**
- * Tells the card the forge's word: merged, which moves the card on as `mergedChange` says once nothing else of the change is left to merge, and otherwise, for the run that planned a change across repositories, waits for the other members to merge, as `partsMerged` says; or closed without a merge, which tells the card, with the other pull requests of a change across repositories left as they are, as `partsLeftOf` says, and moves it to waiting, handed to the person who asked for the run, and hands the problem to the last step. A part tells the run that planned its change that it merged. A word that leaves the pull request open goes on as `reopened` says, a word on a draft as `heldOn` says, and another member of the change that told the run something as `partEndedOn` says.
+ * Tells the card the forge's word: merged, which moves the card on as `mergedChange` says once nothing else of the change is left to merge, and otherwise, for the run that planned a change across repositories, waits for the other members to merge, as `partsMerged` says; or closed without a merge, which tells the card, with the other pull requests of a change across repositories left as they are, as `partsLeftOf` says, and moves it to waiting, handed to the person who asked for the run, and hands the problem to the last step. A part tells the run that planned its change that it merged. A word that leaves the pull request open goes on as `reopened` says, a word on a draft as `heldOn` says, and another member of the change that told the run something as `partEndedOn` says; a push or such a word heard at a held draft's question that goes back to the merge wait keeps the question's reminder, as `reminding` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
@@ -1346,9 +1346,14 @@ export async function merged(
   if (!state.ok) return state;
   if (closed.state === 'draft' || closed.state === 'remind')
     return ok(await heldOn(ports, context, state.value, closed));
-  if (closed.state === 'part_ended')
-    return ok(await partEndedOn(ports, context, state.value, closed));
-  if (closed.state === 'pushed' || closed.state === 'conflicting' || closed.state === 'ready')
+  if (closed.state === 'part_ended' || closed.state === 'pushed') {
+    const next =
+      closed.state === 'part_ended'
+        ? await partEndedOn(ports, context, state.value, closed)
+        : await reopened(ports, context, state.value, closed);
+    return ok(from === 'held' ? await reminding(ports, context, next) : next);
+  }
+  if (closed.state === 'conflicting' || closed.state === 'ready')
     return ok(await reopened(ports, context, state.value, closed));
   if (closed.state !== 'merged') {
     const link = pullLink(state.value.project.repository, closed);
@@ -1369,6 +1374,29 @@ export async function merged(
   const members = await membersOf(ports, context, state.value);
   if (!mergedAll(members)) return ok(new Jump('parts-wait', { closed, polls: 0 }));
   return ok(await mergedChange(ports, context, state.value, closed, members));
+}
+
+/**
+ * Keeps a held draft's one reminder on a jump back to the merge wait, so the run still reminds the person of the question it asked.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param next Where the word takes the run.
+ * @returns The jump, with the question's reminder when it goes back to the merge wait.
+ */
+async function reminding(
+  ports: CardPorts,
+  context: LocalContext,
+  next:
+    | Jump<'catch-up-merge' | 'pushed-slot' | 'ready', DraftedState>
+    | Jump<'merge', z.infer<typeof PullWatch>>,
+): Promise<
+  | Jump<'catch-up-merge' | 'pushed-slot' | 'ready', DraftedState>
+  | Jump<'merge', z.infer<typeof PullWatch>>
+> {
+  if (next.goto !== 'merge') return next;
+  const held = await carried(ports, context, 'held', PullWatch);
+  const remindAt = held.ok ? held.value.remindAt : undefined;
+  return remindAt === undefined ? next : new Jump('merge', { ...next.output, remindAt });
 }
 
 /**
