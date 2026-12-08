@@ -17,60 +17,69 @@ import { runInUnit, type UnitContext } from './checks';
 import type { RunEnvironments } from './environments';
 import type { Toolchain } from './toolchains';
 
-/** Readies a new checkout of a project and resolves whether every setup step finished; the signal stops it, and a run's own checkout names its run, which records the tools it was readied with. */
+/** Readies a new checkout of a project, resolving nothing once every setup step finished and, for a run's own checkout, its slot environment was acquired, or why not; the signal stops it, and a run's own checkout names its run, which records the tools it was readied with. */
 export type Prepare = (
   slot: string,
   project: string,
   signal: AbortSignal,
   run?: RunId,
-) => Promise<boolean>;
+) => Promise<Result<void, Problem>>;
+
+/** How many lines of a failed setup step's output its problem quotes. */
+const quotedLines = 40;
 
 /** One setup step of a project, as its file lists it. */
 type SetupStep = Project['file']['setup'][number];
 
 /**
- * Builds the step that runs a project's setup steps on a new checkout, one after another, each in a session unit like a check, with the same launcher and registry tunnel and the project's cache folder, given as EDGAR_PROJECT_CACHE, writable; the checkout is read-only unless the step writes it, as `checkoutStep` says. Caching is each command's own job. A step that fails is logged with the end of its output and the next one still runs.
+ * Builds the step that runs a project's setup steps on a new checkout, one after another, each in a session unit like a check, with the same launcher and registry tunnel and the project's cache folder, given as EDGAR_PROJECT_CACHE, writable; the checkout is read-only unless the step writes it, as `checkoutStep` says. Caching is each command's own job. The first step that fails stops the setup, logged with the end of its output.
  * @param context What the units run with; without the folder of the project caches nothing runs.
  * @param projects The workspace's projects, which hold the setup steps.
  * @param git Reads the checkout around a step that writes it.
- * @returns The step, which resolves true when the project has no setup steps or all of them finished, and false when one failed, was skipped or was stopped.
+ * @returns The step, which resolves nothing when the project has no setup steps or all of them finished, `error_setup_no_cache_folder` when they cannot run, or the first failed step's problem, `error_setup_failed` for one that exited non-zero or was stopped.
  */
 export function setupOf(context: UnitContext, projects: readonly Project[], git: GitPort): Prepare {
   const { logger } = context;
   return async (slot, project, signal) => {
     const steps = projects.find((entry) => entry.file.project.name === project)?.file.setup ?? [];
-    if (steps.length === 0) return true;
-    if (context.projectCaches === undefined) {
-      logger.log('warn', 'project setup skipped', { project, reason: 'no cache folder is set' });
-      return false;
+    if (steps.length === 0) return ok(undefined);
+    const reason =
+      context.projectCaches === undefined
+        ? 'no cache folder is set'
+        : await madeFolder(join(context.projectCaches, project));
+    if (reason !== undefined) {
+      logger.log('warn', 'project setup skipped', { project, reason });
+      return err(problem(errors, 'error_setup_no_cache_folder', { project, reason }));
     }
-    const cache = join(context.projectCaches, project);
-    const made = await fromPromise(() => mkdir(cache, { recursive: true }), describeThrown);
-    if (!made.ok) {
-      logger.log('warn', 'project setup skipped', { project, reason: made.error });
-      return false;
-    }
-    let ready = true;
     for (const step of steps) {
-      if (signal.aborted) return false;
       const finished =
         step.writes === 'checkout'
           ? await checkoutStep(context, git, step, slot, project, signal)
           : await stepFinished(context, step, slot, project, signal);
-      ready = finished && ready;
+      if (!finished.ok) return finished;
     }
-    return ready;
+    return ok(undefined);
   };
 }
 
 /**
- * Runs one setup step in a session unit and logs how it ended.
+ * Makes a folder with its parents.
+ * @param path The folder.
+ * @returns Nothing once it exists, or why it could not be made.
+ */
+async function madeFolder(path: string): Promise<string | undefined> {
+  const made = await fromPromise(() => mkdir(path, { recursive: true }), describeThrown);
+  return made.ok ? undefined : made.error;
+}
+
+/**
+ * Runs one setup step in a session unit, none once the signal fired, and logs how it ended.
  * @param context What the unit runs with.
  * @param step The step.
  * @param slot The checkout.
  * @param project The project's name.
  * @param signal Stops the step.
- * @returns Whether the step exited 0.
+ * @returns Nothing when the step exited 0, `error_setup_failed` with its exit and the end of its output when it did not or was stopped, or why it could not start.
  */
 async function stepFinished(
   context: UnitContext,
@@ -78,8 +87,9 @@ async function stepFinished(
   slot: string,
   project: string,
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<Result<void, Problem>> {
   const { logger } = context;
+  if (signal.aborted) return err(setupFailed(step, 'stopped', ''));
   const command = {
     name: step.name,
     run: step.run,
@@ -90,24 +100,32 @@ async function stepFinished(
     cwd: step.cwd,
   };
   const exit = await runInUnit(context, command, signal);
-  if (exit.ok && exit.value.exitCode === 0) {
+  if (!exit.ok) return failed(context, step, project, exit.error);
+  if (exit.value.exitCode === 0) {
     logger.log('info', 'project setup finished', { project, step: step.name });
-    return true;
+    return ok(undefined);
   }
-  if (exit.ok)
-    logger.log('warn', 'project setup failed', {
-      project,
-      step: step.name,
-      code: exit.value.exitCode,
-      output: exit.value.output ?? '',
-    });
-  else
-    logger.log('warn', 'project setup failed', {
-      project,
-      step: step.name,
-      reason: exit.error.code,
-    });
-  return false;
+  const output = exit.value.output ?? '';
+  logger.log('warn', 'project setup failed', {
+    project,
+    step: step.name,
+    code: exit.value.exitCode,
+    output,
+  });
+  const code = exit.value.exitCode === null ? 'stopped' : String(exit.value.exitCode);
+  return err(setupFailed(step, code, output));
+}
+
+/**
+ * The problem of a setup step that exited non-zero or was stopped.
+ * @param step The step.
+ * @param code Its exit code, or `stopped`.
+ * @param output The redacted end of its output.
+ * @returns The problem, quoting the last lines of the output.
+ */
+function setupFailed(step: SetupStep, code: string, output: string): Problem {
+  const quoted = output.split('\n').slice(-quotedLines).join('\n');
+  return problem(errors, 'error_setup_failed', { step: step.name, code, output: quoted || 'none' });
 }
 
 /**
@@ -119,7 +137,7 @@ async function stepFinished(
  * @param slot The checkout.
  * @param project The project's name.
  * @param signal Stops the step.
- * @returns Whether the step exited 0 and left the tracked files as they were.
+ * @returns Nothing when the step exited 0 and left the tracked files as they were, or why not.
  */
 async function checkoutStep(
   context: UnitContext,
@@ -128,7 +146,7 @@ async function checkoutStep(
   slot: string,
   project: string,
   signal: AbortSignal,
-): Promise<boolean> {
+): Promise<Result<void, Problem>> {
   const before = await tracked(git, slot);
   if (!before.ok) return failed(context, step, project, before.error);
   const finished = await stepFinished(context, step, slot, project, signal);
@@ -154,16 +172,21 @@ async function checkoutStep(
  * @param step The step.
  * @param project The project's name.
  * @param found Why it failed.
- * @returns False, the step's result.
+ * @returns The failure, the step's result.
  */
-function failed(context: UnitContext, step: SetupStep, project: string, found: Problem): false {
+function failed(
+  context: UnitContext,
+  step: SetupStep,
+  project: string,
+  found: Problem,
+): Result<never, Problem> {
   context.logger.log('warn', 'project setup failed', {
     project,
     step: step.name,
     reason: found.code,
     message: found.message,
   });
-  return false;
+  return err(found);
 }
 
 /**
@@ -224,11 +247,11 @@ export function excludeLine(path: string): string {
 }
 
 /**
- * Readies a new checkout: its toolchains first, since setup steps build with them, then its project's setup steps, then, for a run's own checkout, the run's slot environment, which the run's checks get again when this one failed.
+ * Readies a new checkout: its toolchains first, since setup steps build with them, which never fail the checkout, then its project's setup steps, then, for a run's own checkout, the run's slot environment.
  * @param toolchains Readies the checkout's toolchains.
  * @param setup Runs the project's setup steps.
  * @param environments The runs' slot environments, none on a worker that gives none.
- * @returns The step, which resolves true when the setup steps finished and the run's environment, if any, was acquired.
+ * @returns The step, which resolves nothing when the setup steps finished and the run's environment, if any, was acquired, else the setup's problem or the acquire's, unchanged, such as `error_slot_environment_busy`.
  */
 export function prepareOf(
   toolchains: Toolchain,
@@ -238,8 +261,8 @@ export function prepareOf(
   return async (slot, project, signal, run) => {
     await toolchains(slot, project, run);
     const ready = await setup(slot, project, signal);
-    if (run === undefined || environments === undefined) return ready;
+    if (!ready.ok || run === undefined || environments === undefined) return ready;
     const acquired = await environments.acquire({ project, runId: run, checkout: slot, signal });
-    return ready && acquired.ok;
+    return acquired.ok ? ok(undefined) : acquired;
   };
 }
