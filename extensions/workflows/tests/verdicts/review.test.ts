@@ -159,7 +159,7 @@ describe('nextRound', () => {
     const history = [fresh(1, { diffLines: 40 }), fresh(2, { diffLines: 61 })];
     expect(nextRound(history, reviewLimits, plan)).toEqual({
       continue: false,
-      stop: { kind: 'growth', lines: 61, files: 0 },
+      stop: { kind: 'growth', lines: 61, files: 0, rounds: 2 },
     });
     expect(nextRound([fresh(1), fresh(2, { diffLines: 60 })], reviewLimits, plan)).toEqual({
       continue: true,
@@ -170,7 +170,7 @@ describe('nextRound', () => {
     const changedPaths = ['src/a.ts', 'src/b.ts', 'src/c.ts', 'src/a.test.ts'];
     expect(nextRound([round(1, { changedPaths })], reviewLimits, plan)).toEqual({
       continue: false,
-      stop: { kind: 'growth', lines: 40, files: 3 },
+      stop: { kind: 'growth', lines: 40, files: 3, rounds: 1 },
     });
     expect(
       nextRound([round(1, { changedPaths: changedPaths.slice(1) })], reviewLimits, plan),
@@ -311,14 +311,19 @@ describe('parkReason', () => {
       'The review found the same problems again after my fix, and one review finding is still open: Submits twice.',
     ],
     [
-      { kind: 'growth', lines: 90, files: 3 } as const,
+      { kind: 'growth', lines: 90, files: 3, rounds: 2 } as const,
       [finding, finding],
       'My fixes grew the change to 90 lines and 3 files outside the plan, and 2 review findings are still open: Submits twice.',
     ],
     [
-      { kind: 'growth', lines: 61, files: 0 } as const,
+      { kind: 'growth', lines: 61, files: 0, rounds: 3 } as const,
       [finding],
       'My fixes grew the change to 61 lines, and one review finding is still open: Submits twice.',
+    ],
+    [
+      { kind: 'growth', lines: 40, files: 3, rounds: 1 } as const,
+      [finding],
+      'My change touches 3 files outside the plan, and one review finding is still open: Submits twice.',
     ],
     [
       { kind: 'no_progress', fingerprint: 'a'.repeat(40) } as const,

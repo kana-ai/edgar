@@ -208,7 +208,7 @@ function stalled(
 }
 
 /**
- * Adds the files the change touched beyond the plan to the plan's paths, so later rounds, the verifier and the pull request see the change as it is; a file outside the plan is never a stop, and a protected path still waits for a person before the branch.
+ * Adds the files the change touched beyond the plan to the plan's paths, so later rounds, the verifier and the pull request see the change as it is; up to `review_extra_files` new files outside the plan in one round are added this way, more is a growth stop that nextRound finds first, and a protected path still waits for a person before the branch.
  * @param state The reviewed state.
  * @returns The state, with the wider plan when the last round touched files beyond it.
  */

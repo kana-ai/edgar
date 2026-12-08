@@ -230,7 +230,12 @@ export type LoopStop =
   | { readonly kind: 'clean' }
   | { readonly kind: 'passes'; readonly rounds: number }
   | { readonly kind: 'unreviewed'; readonly reason: string }
-  | { readonly kind: 'growth'; readonly lines: number; readonly files: number }
+  | {
+      readonly kind: 'growth';
+      readonly lines: number;
+      readonly files: number;
+      readonly rounds: number;
+    }
   | { readonly kind: 'no_progress'; readonly fingerprint: string }
   | { readonly kind: 'repeated' };
 
@@ -262,7 +267,7 @@ export function isTestFile(path: string): boolean {
 }
 
 /**
- * Finds a growth stop: more diff lines than the ratio allows over round 1, or too many files beyond the plan.
+ * Finds a growth stop: more diff lines than the ratio allows over round 1, or too many files beyond the plan; on round 1 only the files can stop it, measured against the plan as the planner wrote it.
  * @param history The rounds so far, never empty.
  * @param limits The loop's limits.
  * @param plan The plan's expected paths.
@@ -279,7 +284,7 @@ function growth(
   );
   const tooLong = lines > limits.maxGrowthRatio * (history[0]?.diffLines ?? 0);
   if (!tooLong && extra.length <= limits.maxExtraFiles) return undefined;
-  return { kind: 'growth', lines, files: extra.length };
+  return { kind: 'growth', lines, files: extra.length, rounds: history.length };
 }
 
 /**
@@ -418,6 +423,7 @@ function describeStop(stop: Exclude<ParkedStop, { readonly kind: 'unreviewed' }>
   switch (stop.kind) {
     case 'growth': {
       const files = stop.files === 1 ? '1 file' : `${stop.files} files`;
+      if (stop.rounds === 1) return `My change touches ${files} outside the plan`;
       const outside = stop.files === 0 ? '' : ` and ${files} outside the plan`;
       return `My fixes grew the change to ${stop.lines} lines${outside}`;
     }
