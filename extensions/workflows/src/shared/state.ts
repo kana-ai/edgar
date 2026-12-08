@@ -286,6 +286,7 @@ const asked = z.array(
     'approve-bounce',
     'approve-vet',
     'apply',
+    'held',
   ]),
 );
 
@@ -805,9 +806,11 @@ const CatchUp = z
   })
   .default(noCatchUp);
 
-/** What a person asked in a comment that Edgar's workflow does itself, for the run that opened the pull request to act on once its gates pass: mark it ready or back to a draft, ask for a review, run the checks again, move the card. */
+/** What a person asked in a comment that Edgar's workflow does itself, for the run that opened the pull request to act on once its gates pass: mark it ready or back to a draft, ask for a review, run the checks again, move the card; and what a person answered the question a held draft asks: `checked`, that they ran what holds it, so a mark ready lifts what review left open too, or `close`, to close the pull request. */
 export const Asks = z.strictObject({
   mark: z.enum(['draft', 'ready']).exactOptional(),
+  checked: z.literal(true).exactOptional(),
+  close: z.literal(true).exactOptional(),
   review: z.literal(true).exactOptional(),
   checks: z.literal(true).exactOptional(),
   stage: cardStage.exclude(['review']).exactOptional(),
@@ -889,6 +892,14 @@ export const ParkAnswer = z.union([picked(ParkOption), instructed(ParkOption.enu
 /** What a person answers a change that waits before the branch: open the pull request, or stop, with an optional note; it has no choice to go on, so an instruction alone is refused. */
 export const HoldAnswer = picked(HoldOption);
 
+/** The options of the question a held draft asks: a person ran what holds it, so mark it ready, or close it. */
+export const HeldOption = z.enum(['mark_ready', 'close_pull']);
+
+/** What a person answers a held draft's question: one of its options, with an optional note, who answered and the thread a reply came in; any other reply revises the pull request instead. */
+export const HeldAnswer = picked(HeldOption).extend({
+  thread: z.string().min(1).max(300).exactOptional(),
+});
+
 /** The options of a parked CI repair or catch-up, and of a parked implementer a run waiting at the upgrade still holds. */
 export const RetryOption = z.enum(['one_more_round', 'stop']);
 
@@ -961,6 +972,15 @@ export const PullReadied = z.strictObject({
 export const PullPartEnded = z.strictObject({
   number: z.int(),
   state: z.literal('part_ended'),
+  url: z.string(),
+  head: commitId,
+  draft: z.boolean().exactOptional(),
+});
+
+/** What the merge wait ends with when its pull request is a draft its run has not asked about yet, as a watch kept before held drafts asked, once per head, or when the reminder of a held draft's question is due, saying whether it is still a draft: its number, link and the head the forge read. */
+export const PullHeld = z.strictObject({
+  number: z.int(),
+  state: z.enum(['draft', 'remind']),
   url: z.string(),
   head: commitId,
   draft: z.boolean().exactOptional(),

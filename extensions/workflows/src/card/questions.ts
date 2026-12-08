@@ -10,7 +10,7 @@ import {
   type NoticeItem,
 } from '../shared/messages';
 import type { AskedQuestion, CardPorts, QuestionOption } from '../shared/ports';
-import { ApproveOption, AskOption, ParkOption, Slotted } from '../shared/state';
+import { ApproveOption, AskOption, HeldOption, ParkOption, Slotted } from '../shared/state';
 import { moved, speaks } from './tracker';
 
 /** How each answer a person may give reads, keyed by the value its wait parses. */
@@ -21,8 +21,13 @@ export const answerLabels = {
   work: 'Work on it',
   go: 'Go on',
   stop: 'Stop',
+  mark_ready: 'Checked, mark it ready',
+  close_pull: 'Close the pull request',
 } satisfies Record<
-  z.infer<typeof ParkOption> | z.infer<typeof AskOption> | z.infer<typeof ApproveOption>,
+  | z.infer<typeof ParkOption>
+  | z.infer<typeof AskOption>
+  | z.infer<typeof ApproveOption>
+  | z.infer<typeof HeldOption>,
   string
 >;
 
@@ -66,9 +71,9 @@ export interface Decided {
   readonly decision: { readonly optionId: string; readonly because: string };
 }
 
-/** The only questions that still go to a person, each because a person chose to be asked: the review level a pull request's author picked in Settings, and an approval a project's own settings put before a stage. */
+/** The only questions that still go to a person, each because a person chose to be asked, or because only a person can act: the review level a pull request's author picked in Settings, an approval a project's own settings put before a stage, and a held draft, which waits on checks only a person can run. */
 export interface Consented {
-  readonly consented: 'review-level' | 'stage-approval';
+  readonly consented: 'review-level' | 'stage-approval' | 'held-draft';
 }
 
 /**

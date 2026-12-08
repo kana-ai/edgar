@@ -625,6 +625,52 @@ describe('comments', () => {
     expect(revise?.settings).toMatchObject(filed);
   });
 
+  test("on a held draft's question, asked while its run still watches the pull request, a reply naming an answer answers it, and any other reply revises the pull request", async () => {
+    const project = await oneFeed();
+    const parent = await readyRun(project);
+    const question = await seedStep(database(), {
+      run_id: parent,
+      name: 'held',
+      kind: 'wait',
+      status: 'waiting',
+      seq: 1,
+    });
+    const options = [
+      { optionId: 'mark_ready', label: 'Checked, mark it ready' },
+      { optionId: 'close_pull', label: 'Close the pull request' },
+    ];
+    await database()
+      .insertInto('questions')
+      .values({
+        run_id: parent,
+        wait_step: 'held',
+        prompt: 'Did a person run the checks?',
+        options: JSON.stringify(options),
+      })
+      .execute();
+    await database()
+      .updateTable('runs')
+      .set({ waiting_on: 'person' })
+      .where('id', '=', parent)
+      .execute();
+    expect(await poll(project, [comment('c41')])).toBe(1);
+    expect((await startedFor(project)).runs.map((run) => run.trigger_key)).toEqual(['revise:c41']);
+    await revisionsDone(project);
+    await poll(project, [comment('c42', { body: untrusted('Checked, mark it ready') })]);
+    const signals = await database()
+      .selectFrom('signals')
+      .select(['name', 'dedupe_key', 'payload'])
+      .where('run_id', '=', parent)
+      .execute();
+    expect(signals).toEqual([
+      {
+        name: 'pull.closed',
+        dedupe_key: `question:${question}`,
+        payload: { answer: 'mark_ready', by: 'author-team' },
+      },
+    ]);
+  });
+
   test("starts one revise run per team member's comment on a ready run's pull request, in the flows' input shape", async () => {
     const project = await oneFeed();
     const parent = await readyRun(project);

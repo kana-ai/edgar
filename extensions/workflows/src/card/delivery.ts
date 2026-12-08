@@ -28,6 +28,7 @@ import {
   behind,
   cycled,
   ended,
+  heldHeard,
   merged,
   opened,
   partsMerged,
@@ -68,6 +69,7 @@ import {
   Planned,
   PullClosed,
   PullConflict,
+  PullHeld,
   PullPushed,
   PullPartEnded,
   PullReadied,
@@ -462,6 +464,59 @@ function handedSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
   ];
 }
 
+/** The forge's word, or a push handed over, that ends the merge wait. */
+const PullWord = z.union([
+  PullClosed,
+  PullConflict,
+  PullPushed,
+  PullReadied,
+  PullPartEnded,
+  PullHeld,
+]);
+
+/** Every jump a word on the pull request can take the run to. */
+const wordJumps = [
+  'ended',
+  'catch-up-merge',
+  'pushed-slot',
+  'merge',
+  'ready',
+  'deploy',
+  'parts-wait',
+  'held',
+] as const;
+
+/**
+ * The one question a held draft asks, which waits on a person and still hears every word on its pull request, as the merge wait does, for as long, and what ends it.
+ * @param ports The ports.
+ * @returns The steps.
+ */
+function heldSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
+  return [
+    defineWaitStep({
+      name: 'held',
+      stage: 8,
+      kind: 'wait',
+      on: 'person',
+      signal: pullSignal,
+      timeoutSeconds: mergeWaitSeconds,
+      outlivesDeadline: true,
+      input: PullWatch,
+      output: z.union([cardAnswers.held, PullWord]),
+    }),
+    defineLocalStep({
+      name: 'held-heard',
+      stage: 8,
+      kind: 'local',
+      show: true,
+      jumps: wordJumps,
+      input: z.union([cardAnswers.held, PullWord]),
+      output: z.union([DeployWatch, PullClosed, Halt, Drafted, PullWatch, PartsMerging]),
+      run: (context, word) => heldHeard(ports, context, word),
+    }),
+  ];
+}
+
 /**
  * The evidence again when a push changed what it shows, and the end of the run once a stopped CI repair's evidence is in the body.
  * @param ports The ports.
@@ -521,7 +576,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       stage: 8,
       kind: 'local',
       show: true,
-      jumps: ['ended'],
+      jumps: ['ended', 'held'],
       input: Drafted,
       output: z.union([PullWatch, Halt]),
       run: (context, state) => watched(ports, context, state),
@@ -535,7 +590,7 @@ export function mergeSteps(ports: CardPorts): readonly Step<unknown, unknown>[] 
       timeoutSeconds: mergeWaitSeconds,
       outlivesDeadline: true,
       input: PullWatch,
-      output: z.union([PullClosed, PullConflict, PullPushed, PullReadied, PullPartEnded]),
+      output: PullWord,
     }),
   ];
 }
@@ -580,11 +635,12 @@ export function endSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       stage: 8,
       kind: 'local',
       show: true,
-      jumps: ['ended', 'catch-up-merge', 'pushed-slot', 'merge', 'ready', 'deploy', 'parts-wait'],
-      input: z.union([PullClosed, PullConflict, PullPushed, PullReadied, PullPartEnded]),
+      jumps: wordJumps,
+      input: PullWord,
       output: z.union([DeployWatch, PullClosed, Halt, Drafted, PullWatch, PartsMerging]),
       run: (context, closed) => merged(ports, context, closed),
     }),
+    ...heldSteps(ports),
     ...partsSteps(ports),
     defineWaitStep({
       name: 'deploy',

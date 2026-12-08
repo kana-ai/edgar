@@ -1,7 +1,7 @@
 import { quietMinutes, waitMinutes, type WorkspaceFile } from '@edgar/configuration';
 import { memberId, notifyChannels, ok, runId, type Result } from '@edgar/core';
 import { read, transaction, type Database, type DatabaseFailure } from '@edgar/database';
-import { enqueuePersonal, personalSubscriber } from '@edgar/engine';
+import { enqueuePersonal, personalSubscriber, pullSignal } from '@edgar/engine';
 
 /** When reminders go out: the minutes a run waits before the first and between the ones after it, and the quiet hours, as minutes after midnight in the zone, when no reminder goes out. */
 export interface ReminderPlan {
@@ -73,7 +73,7 @@ export function dueReminder(since: Date, now: Date, plan: ReminderPlan): number 
 }
 
 /**
- * Lists the runs that wait on the person who started them, each once with the wait step it waits in and when that wait first began.
+ * Lists the runs that wait on the person who started them, each once with the wait step it waits in and when that wait first began; a run whose held draft asks while it watches its pull request is left out, since that run sends its own one reminder in the question's thread.
  * shortcut: only the person who started a run is reminded, since a run does not record who else may answer; remind them too once it does.
  * @param database The worker's database.
  * @returns The runs, or the database failure.
@@ -93,6 +93,7 @@ function waitingRuns(database: Database): Promise<Result<readonly WaitingRun[], 
       .select((eb) => eb.fn.min('step_events.at').as('since'))
       .where('runs.status', '=', 'waiting')
       .where('runs.waiting_on', '=', 'person')
+      .where('runs.wait_signal', 'is distinct from', pullSignal)
       .where('runs.requested_by', 'is not', null)
       .where('steps.status', '=', 'waiting')
       .where('step_events.type', '=', 'run_waiting')

@@ -3,7 +3,7 @@ import type { DatabaseTransaction } from '@edgar/database';
 import { sql } from 'kysely';
 import { z } from 'zod';
 import { budgetSignal } from '../steps/budget';
-import { sendSignal } from '../store/signals';
+import { pullSignal, sendSignal } from '../store/signals';
 import { filedCard, startedBy } from './family';
 import { fedBy } from './moves';
 import type { CommentFeed, CommentOptions } from './intake';
@@ -121,13 +121,13 @@ export async function askingRun(
 }
 
 /**
- * Answers a run's open question with a team member's comment: a signal on its wait signal under the same dedupe key the web app's answer uses, so the first answer from anywhere wins and a later one changes nothing. A question with answers takes the reply as the web app sends an answer, `{answer, text}`, `{answer}` or `{text}`, with `by`, the comment author's id, so a wait can tell who answered, and `thread`, the id of the comment a reply in a thread answers, so a wait can tell which thread it came from, and the waiting step refuses one it cannot read, which frees the key for the next reply; a question with none takes the comment.
+ * Answers a run's open question with a team member's comment: a signal on its wait signal under the same dedupe key the web app's answer uses, so the first answer from anywhere wins and a later one changes nothing. A question asked while its run still watches its pull request, as about a held draft, takes only a reply that names one of its answers; any other reply is left to revise the pull request. A question with answers takes the reply as the web app sends an answer, `{answer, text}`, `{answer}` or `{text}`, with `by`, the comment author's id, so a wait can tell who answered, and `thread`, the id of the comment a reply in a thread answers, so a wait can tell which thread it came from, and the waiting step refuses one it cannot read, which frees the key for the next reply; a question with none takes the comment.
  * @param open The page's transaction.
  * @param feed The comment's feed.
  * @param asking The waiting run.
  * @param comment The comment.
  * @param options The release.
- * @returns The run, signalled, or undefined for a reply that only quotes.
+ * @returns The run, signalled, or undefined for a reply that only quotes or that a question about a pull request leaves to its revision.
  */
 export async function answerQuestion(
   open: DatabaseTransaction,
@@ -140,6 +140,7 @@ export async function answerQuestion(
   const answer =
     asking.options.length === 0 ? undefined : replyAnswer(comment.body, asking.options);
   if (asking.options.length > 0 && answer === undefined) return undefined;
+  if (asking.signal === pullSignal && answer?.answer === undefined) return undefined;
   const sent = await sendSignal(open, {
     runId: id,
     name: asking.signal,

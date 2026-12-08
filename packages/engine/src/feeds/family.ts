@@ -4,6 +4,7 @@ import { sql, type RawBuilder } from 'kysely';
 import { runMoves } from '../machine/run';
 import { cancelRun, type Canceller } from '../store/cancel';
 import { notReplay } from '../store/replay';
+import { pullSignal } from '../store/signals';
 import { sameText } from './text';
 import { machineWritten } from './trust';
 import { fedBy } from './moves';
@@ -246,7 +247,7 @@ function handedAfter(item: Version, finished: Date | null): boolean {
 const supersededReason = 'Superseded by a new request.';
 
 /**
- * Whether a version that names a request waits for its card's newest run, retries counted, to end: it is open and that run still moves, so the version is not stored and the feeder offers it again on a later poll. A run that waits on a person for an older request ends cancelled instead, in this transaction, since its question is about what the new request replaced, so the version is stored and starts the next run; a version that names no request never waits and ends nothing.
+ * Whether a version that names a request waits for its card's newest run, retries counted, to end: it is open and that run still moves, so the version is not stored and the feeder offers it again on a later poll. A run that waits on a person for an older request ends cancelled instead, in this transaction, since its question is about what the new request replaced, so the version is stored and starts the next run, unless it still watches the pull request it opened, as one whose held draft asks, which waits as the merge wait does; a version that names no request never waits and ends nothing.
  * @param open The page's transaction.
  * @param feed The card's mount, the project whose runs count, or undefined on a mount several projects share, and the feed's name and release, which cancel a superseded run.
  * @param item The version.
@@ -270,11 +271,12 @@ export async function waits(
   if (firstOf(runs, newest).request === item.request) return true;
   const locked = await open
     .selectFrom('runs')
-    .select(['status', 'waiting_on'])
+    .select(['status', 'waiting_on', 'wait_signal'])
     .where('id', '=', newest.id)
     .forUpdate()
     .executeTakeFirstOrThrow();
   if (locked.status !== 'waiting' || locked.waiting_on !== 'person') return true;
+  if (locked.wait_signal === pullSignal) return true;
   const by: Canceller = { kind: 'feeder', id: feed.name };
   const run = runId.parse(newest.id);
   const ended = await cancelRun(open, run, by, feed.release, { reason: supersededReason });

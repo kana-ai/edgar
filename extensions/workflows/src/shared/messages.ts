@@ -909,6 +909,39 @@ export function approvalQuestion(ran: string): Asking {
   };
 }
 
+/**
+ * The question a held draft asks, or its one reminder: its link, that it is a draft and not ready for review, each thing that holds it, and the answers; any other reply revises it.
+ * @param link The pull request's link.
+ * @param holds Each check a person must run and each finding review left open.
+ * @param reminder Whether this is the reminder.
+ * @returns The question, and the comment that words it on the card.
+ */
+export function heldQuestion(
+  link: string,
+  holds: readonly string[],
+  reminder: boolean,
+): Asking & { readonly comment: string } {
+  const opening = reminder
+    ? `A reminder: my pull request ${link} is still a draft, not ready for review.`
+    : `My pull request ${link} is a draft, not ready for review.`;
+  const list = holds.map((hold) => `- ${hold}`).join('\n');
+  const prompt = `${opening} It waits on what my session cannot check:\n${list}\nOnce a person checked these, should I mark it ready, or close it?`;
+  const comment = [
+    prompt,
+    '',
+    'Reply with one of these answers as the first line of your comment:',
+    '- Checked, mark it ready',
+    '- Close the pull request',
+    '',
+    'Any other reply here or on the pull request is an instruction, and I revise the pull request with it.',
+  ].join('\n');
+  const brief = briefOf(
+    'Should I mark it ready, or close it?',
+    `My pull request ${link} is a draft`,
+  );
+  return { prompt, brief, comment };
+}
+
 /** What the reviser said it did with a comment, as the thread reply lists it. */
 export interface RevisedSaid {
   readonly done: readonly { readonly change: string }[];

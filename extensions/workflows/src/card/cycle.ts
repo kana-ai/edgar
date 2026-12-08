@@ -66,6 +66,8 @@ import {
   withOutcomes,
 } from './parts';
 import { partHeld } from './vetting';
+import { askHeld, heldWatch, owesQuestion } from './held';
+import { heard } from './questions';
 import { everyRound } from '../verdicts/review';
 import {
   Drafted,
@@ -78,8 +80,10 @@ import {
   type Handed,
   type Moved,
   PartsMerging,
+  type HeldAnswer,
   type PullClosed,
   type PullConflict,
+  type PullHeld,
   type PullPartEnded,
   type PullPushed,
   type PullReadied,
@@ -666,7 +670,7 @@ async function reviewNoted(
 type Marked = NonNullable<DraftedState['marked']>;
 
 /**
- * What Edgar decides for a pull request: a draft when CI stopped it or the verifier held it, ready otherwise.
+ * What Edgar decides for a pull request: a draft when CI stopped it or the verifier held it, ready otherwise; a person's ask to mark a held change ready readies it, unless a push nobody judged holds it, or review left findings open that the person did not say they checked, as the answer to a held draft's question says.
  * @param state The drafted state.
  * @returns The decision.
  */
@@ -675,8 +679,8 @@ function decisionOf(state: DraftedState): Marked {
   const asks = askedOn(state);
   if (state.ci.stopped !== null || asks?.mark === 'draft') return 'draft';
   if (vetting.verdict !== 'hold') return 'ready';
-  const proofOnly = (vetting.leftOpen ?? []).length === 0 && vetting.unjudged !== true;
-  return asks?.mark === 'ready' && proofOnly ? 'ready' : 'draft';
+  const proofOnly = (vetting.leftOpen ?? []).length === 0 || asks?.checked === true;
+  return asks?.mark === 'ready' && proofOnly && vetting.unjudged !== true ? 'ready' : 'draft';
 }
 
 /**
@@ -714,6 +718,7 @@ export async function readied(
   const pull = await forge.value.pull(state.project.repository, state.pull.number, signal);
   if (!pull.ok) return pull;
   if (pull.value.state !== 'open') return ok(watchOf(state));
+  if (askedOn(state)?.close === true) return closedAsked(forge.value, state, signal);
   const { overrode: _overrode, ...fresh } = state;
   const judged = pull.value.headSha === state.head ? fresh : heldUnjudged(fresh);
   const members = await changeMembersOf(ports, context, judged);
@@ -734,6 +739,22 @@ export async function readied(
   const asked = await reviewAsked(forge.value, context, judged, marked.value, signal);
   if (!asked.ok) return asked;
   return ok({ ...judged, marked: marked.value, markedAt: pull.value.headSha, ...overrode });
+}
+
+/**
+ * Closes the pull request a person asked to close, in answer to its held draft's question, and goes back to the merge wait, which hears the close and ends the run as for any pull request closed without a merge; a forge that cannot close one leaves it open, and the wait goes on.
+ * @param forge The forge.
+ * @param state The drafted state.
+ * @param signal Stops the call.
+ * @returns The merge wait's watch, or the failure of the close.
+ */
+async function closedAsked(
+  forge: Forge,
+  state: DraftedState,
+  signal: AbortSignal,
+): Promise<Result<z.infer<typeof PullWatch>, CallFailure>> {
+  const closed = await forge.close?.(state.project.repository, state.pull.number, signal);
+  return closed === undefined || closed.ok ? ok(watchOf(state)) : closed;
 }
 
 /**
@@ -881,7 +902,7 @@ async function markedAs(
 }
 
 /**
- * What the merge wait watches: the forge mount, repository and pull request, and whether nobody was told of it yet, so the wait also hears a person mark it ready.
+ * What the merge wait watches: the forge mount, repository and pull request, whether nobody was told of it yet, so the wait also hears a person mark it ready, and that the run decided whether its draft owes a question, so the watch sends no word for the draft.
  * @param state The ready state.
  * @returns The watch, the input the engine's pull watcher reads.
  */
@@ -892,6 +913,7 @@ function watchOf(state: DraftedState): z.infer<typeof PullWatch> {
     number: state.pull.number,
     announce: state.unannounced === true,
     ...(siblingsOf(state).length === 0 ? {} : { parts: true as const }),
+    asked: true,
   };
 }
 
@@ -1093,7 +1115,7 @@ function touchedNotices(state: DraftedState): readonly string[] {
 }
 
 /**
- * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a draft no check ran on or the verifier held tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, and nothing else; the card hears in one line when the decision on a new head changed a draft or ready a person had set; a ready one is announced as `Announcement.decided` says, once; then the merge wait gets its watch, so a person reviews and merges it, comments still revise it, and a person marking ready a draft nobody was told of announces it.
+ * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a draft no check ran on or the verifier held tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, and nothing else; the card hears in one line when the decision on a new head changed a draft or ready a person had set; a ready one is announced as `Announcement.decided` says, once; then the merge wait gets its watch, so a person reviews and merges it, comments still revise it, and a person marking ready a draft nobody was told of announces it. A draft held for checks only a person can run or for what review left open asks its one question, as `askHeld` says, and waits at the merge with it.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -1103,7 +1125,14 @@ export async function watched(
   ports: CardPorts,
   context: LocalContext,
   state: DraftedState,
-): Promise<Result<z.infer<typeof PullWatch> | Jump<'ended', z.infer<typeof Halt>>, CallFailure>> {
+): Promise<
+  Result<
+    | z.infer<typeof PullWatch>
+    | Jump<'ended', z.infer<typeof Halt>>
+    | Jump<'held', z.infer<typeof PullWatch>>,
+    CallFailure
+  >
+> {
   const link = pullLink(state.project.repository, state.pull);
   const { stopped } = state.ci;
   if (stopped !== null && stopped.reason !== 'unverified' && state.handed === undefined) {
@@ -1118,7 +1147,7 @@ export async function watched(
   const event = state.handed === undefined ? 'draft' : (`draft-${state.handed}` as const);
   if (stopped !== null)
     await comment(ports, context, state, event, ciStoppedText(link, stopped, ranOf(state).text));
-  else if (vetting.verdict === 'hold')
+  else if (vetting.verdict === 'hold' && askedOn(state)?.checked !== true)
     await comment(
       ports,
       context,
@@ -1138,7 +1167,9 @@ export async function watched(
   const told = await announce(ports, context, kept, kept.marked ?? decisionOf(kept));
   const stage = askedOn(told)?.stage;
   if (stage !== undefined) await moved(ports, context, told, stage);
-  return ok(watchOf(told));
+  if (!owesQuestion(told, told.marked ?? decisionOf(told))) return ok(watchOf(told));
+  await askHeld(ports, context, told, false);
+  return ok(new Jump('held', heldWatch(ports, watchOf(told))));
 }
 
 /**
@@ -1152,18 +1183,20 @@ function heldHow(state: DraftedState): 'opened' | 'kept' | 'ready' {
 }
 
 /**
- * Reads the state the merge wait rests on: the watch step's, marked announced once the pull request was announced since, as the wait's watch tells when it no longer asks to hear a person mark it ready, so no later decision announces it again; a watch kept before it said so settles it as `adopted` does.
+ * Reads the state the merge wait, or a held draft's question, rests on: the watch step's, marked announced once the pull request was announced since, as the wait's watch tells when it no longer asks to hear a person mark it ready, so no later decision announces it again; a watch kept before it said so settles it as `adopted` does.
  * @param ports The ports.
  * @param context The step's context.
+ * @param from The wait the run rested in: the merge wait, or a held draft's question.
  * @returns The state, or the failure.
  */
 async function resting(
   ports: CardPorts,
   context: LocalContext,
+  from: 'merge' | 'held',
 ): Promise<Result<DraftedState, CallFailure>> {
   const state = await carried(ports, context, 'watch', Drafted);
   if (!state.ok) return state;
-  const watch = await carried(ports, context, 'merge', PullWatch);
+  const watch = await carried(ports, context, from, PullWatch);
   if (!watch.ok) return watch;
   const { announce: listens } = watch.value;
   if (listens === false) return ok({ ...state.value, unannounced: false });
@@ -1206,34 +1239,89 @@ async function reopened(
   }
 }
 
+/** The forge's word, or a push handed over, that ends the merge wait or a held draft's question. */
+type PullWord =
+  | z.infer<typeof PullClosed>
+  | z.infer<typeof PullConflict>
+  | z.infer<typeof PullPushed>
+  | z.infer<typeof PullReadied>
+  | z.infer<typeof PullPartEnded>
+  | z.infer<typeof PullHeld>;
+
+/** Where a word on the pull request takes the run. */
+type Merged =
+  | Jump<'deploy', z.infer<typeof DeployWatch>>
+  | Jump<'parts-wait', z.infer<typeof PartsMerging>>
+  | Jump<'ended', z.infer<typeof PullClosed> | z.infer<typeof Halt>>
+  | Jump<'catch-up-merge' | 'pushed-slot' | 'ready', DraftedState>
+  | Jump<'merge' | 'held', z.infer<typeof PullWatch>>;
+
 /**
- * Tells the card the forge's word: merged, which moves the card on as `mergedChange` says once nothing else of the change is left to merge, and otherwise, for the run that planned a change across repositories, waits for the other members to merge, as `partsMerged` says; or closed without a merge, which tells the card, with the other pull requests of a change across repositories left as they are, as `partsLeftOf` says, and moves it to waiting, handed to the person who asked for the run, and hands the problem to the last step. A part tells the run that planned its change that it merged. A word that leaves the pull request open goes on as `reopened` says, and another member of the change that told the run something as `partEndedOn` says.
+ * Follows a word on a draft: the reminder of a held draft's question reminds once, in its thread, and waits with the question again, with no reminder left, unless the pull request is no longer a draft, which goes back to the merge wait; a draft a watch from before held drafts asked about asks its one question now when it owes one, as `owesQuestion` says, and otherwise goes back to the merge wait, with a watch that sends no such word again.
+ * @param ports The ports.
+ * @param context The step's context, whose transaction the question joins.
+ * @param state The state the wait rests on.
+ * @param word The word.
+ * @returns The jump to the question's wait or the merge wait.
+ */
+async function heldOn(
+  ports: CardPorts,
+  context: LocalContext,
+  state: DraftedState,
+  word: z.infer<typeof PullHeld>,
+): Promise<Jump<'merge' | 'held', z.infer<typeof PullWatch>>> {
+  const watch = watchOf(state);
+  if (word.state === 'remind') {
+    if (word.draft !== true) return new Jump('merge', watch);
+    await askHeld(ports, context, state, true);
+    return new Jump('held', watch);
+  }
+  if (!owesQuestion(state, 'draft')) return new Jump('merge', watch);
+  await askHeld(ports, context, state, false);
+  return new Jump('held', heldWatch(ports, watch));
+}
+
+/**
+ * Follows what ends a held draft's question: checked, mark it ready, asks the ready step to mark it ready, which lifts what holds it on this head, then announces it as `Announcement.decided` says and waits for the merge; close it asks the ready step to close it, and the merge wait hears the close; a person's note beside either is kept as an instruction. A word on the pull request goes on as `merged` says.
+ * @param ports The ports.
+ * @param context The step's context, whose writes join its transaction.
+ * @param word The answer or the word.
+ * @returns The jump, or the failure.
+ */
+export async function heldHeard(
+  ports: CardPorts,
+  context: LocalContext,
+  word: z.infer<typeof HeldAnswer> | PullWord,
+): Promise<Result<Merged, CallFailure>> {
+  if (!('answer' in word)) return merged(ports, context, word, 'held');
+  const state = await resting(ports, context, 'held');
+  if (!state.ok) return state;
+  const asks =
+    word.answer === 'mark_ready'
+      ? { mark: 'ready' as const, checked: true as const }
+      : { close: true as const };
+  const asked = { ...heard(state.value, word.text), asks: { ...asks, head: state.value.head } };
+  return ok(new Jump('ready', asked));
+}
+
+/**
+ * Tells the card the forge's word: merged, which moves the card on as `mergedChange` says once nothing else of the change is left to merge, and otherwise, for the run that planned a change across repositories, waits for the other members to merge, as `partsMerged` says; or closed without a merge, which tells the card, with the other pull requests of a change across repositories left as they are, as `partsLeftOf` says, and moves it to waiting, handed to the person who asked for the run, and hands the problem to the last step. A part tells the run that planned its change that it merged. A word that leaves the pull request open goes on as `reopened` says, a word on a draft as `heldOn` says, and another member of the change that told the run something as `partEndedOn` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param closed What the merge wait received.
+ * @param from The wait the run rested in: the merge wait, or a held draft's question.
  * @returns The jump to the deploy wait, to the wait for the other members, to the last step with the merge or the halt, to the catch-up, to the handed-over push or back to the wait, or the failure.
  */
 export async function merged(
   ports: CardPorts,
   context: LocalContext,
-  closed:
-    | z.infer<typeof PullClosed>
-    | z.infer<typeof PullConflict>
-    | z.infer<typeof PullPushed>
-    | z.infer<typeof PullReadied>
-    | z.infer<typeof PullPartEnded>,
-): Promise<
-  Result<
-    | Jump<'deploy', z.infer<typeof DeployWatch>>
-    | Jump<'parts-wait', z.infer<typeof PartsMerging>>
-    | Jump<'ended', z.infer<typeof PullClosed> | z.infer<typeof Halt>>
-    | Jump<'catch-up-merge' | 'pushed-slot' | 'ready', DraftedState>
-    | Jump<'merge', z.infer<typeof PullWatch>>,
-    CallFailure
-  >
-> {
-  const state = await resting(ports, context);
+  closed: PullWord,
+  from: 'merge' | 'held' = 'merge',
+): Promise<Result<Merged, CallFailure>> {
+  const state = await resting(ports, context, from);
   if (!state.ok) return state;
+  if (closed.state === 'draft' || closed.state === 'remind')
+    return ok(await heldOn(ports, context, state.value, closed));
   if (closed.state === 'part_ended')
     return ok(await partEndedOn(ports, context, state.value, closed));
   if (closed.state === 'pushed' || closed.state === 'conflicting' || closed.state === 'ready')
@@ -1311,7 +1399,8 @@ export async function partsMerged(
 > {
   const waited = await carried(ports, context, 'parts-wait', PartsMerging);
   if (!waited.ok) return waited;
-  const state = await resting(ports, context);
+  const merge = await resting(ports, context, 'merge');
+  const state = merge.ok ? merge : await resting(ports, context, 'held');
   if (!state.ok) return state;
   const members = await membersOf(ports, context, state.value);
   if (mergedAll(members))

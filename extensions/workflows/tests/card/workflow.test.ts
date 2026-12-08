@@ -193,6 +193,8 @@ const loopOnly = new Set([
   'revetted',
   'pushed-slot',
   'pushed-next',
+  'held',
+  'held-heard',
   'parts-wait',
   'parts-merged',
 ]);
@@ -426,6 +428,7 @@ describe('cardToPr', () => {
       repository: 'octo/example',
       number: 7,
       announce: false,
+      asked: true,
     });
   });
 
@@ -2209,6 +2212,106 @@ describe('a check only a person can run', () => {
       'These checks only a person can run stay for a person; build no work around them:\n- No live run against a real database server (src/store.ts)',
     );
     heldForPerson(state);
+  });
+
+  /**
+   * Drives a run whose review upheld the live run as a check only a person can run to the question its held draft asks.
+   * @returns The world, waiting at that question.
+   */
+  async function heldDraft(): Promise<World> {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    state.replies.bounce = personUpheld;
+    const driven = await drive(flow(state), state, team);
+    expect(driven.waiting).toBe('held');
+    return state;
+  }
+
+  /**
+   * The questions a run asked at its held draft.
+   * @param state The world.
+   * @returns The questions.
+   */
+  function heldQuestions(state: World) {
+    return state.asked.filter((question) => question.waitStep === 'held');
+  }
+
+  test('a held draft asks one question on the card that names its pull request and each check, offers to mark it ready or close it, hands the card to the requester, and waits at the merge with it', async () => {
+    const state = await heldDraft();
+    const asked = heldQuestions(state);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.options.map((option) => option.optionId)).toEqual([
+      'mark_ready',
+      'close_pull',
+    ]);
+    expect(asked[0]?.prompt).toContain('https://example.com/octo/example/pull/7');
+    expect(asked[0]?.prompt).toContain('No live run against a real database server (src/store.ts)');
+    expect(state.toSource.filter((slot) => slot.includes(':held:'))).toHaveLength(1);
+    expect(moves(state).at(-1)).toBe('waiting:requester');
+    expect(state.stored.get('held')).toMatchObject({ number: 7, asked: true });
+    expect(state.log).not.toContain('forge:ready');
+  });
+
+  test('checked, mark it ready marks the held draft ready, announces it once, and goes back to the merge wait', async () => {
+    const state = await heldDraft();
+    state.answers.push({ answer: 'mark_ready' });
+    const driven = await drive(flow(state), state, state.stored.get('held'), 'held');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:ready');
+    expect(moves(state)).toContain('review');
+    expect(driven.reached).toContain('merge');
+  });
+
+  test('close it closes the held pull request, and the run ends as for any pull request closed without a merge', async () => {
+    const state = await heldDraft();
+    state.answers.push({ answer: 'close_pull' });
+    state.pulls.push({
+      number: 7,
+      state: 'closed',
+      url: 'https://example.com/octo/example/pull/7',
+    });
+    const driven = await drive(flow(state), state, state.stored.get('held'), 'held');
+    expect(driven.failure?.code).toBe('error_pull_closed');
+    expect(state.log).toContain('forge:close');
+    expect(state.log).not.toContain('forge:ready');
+    expect(moves(state).at(-1)).toBe('waiting:requester');
+  });
+
+  test('one reminder goes out after the wait in the same question thread, then nothing more', async () => {
+    const state = await heldDraft();
+    const first = state.stored.get('held');
+    expect(z.object({ remindAt: z.string() }).safeParse(first).success).toBe(true);
+    state.answers.push({ number: 7, state: 'remind', url: 'u', head: made, draft: true });
+    const driven = await drive(flow(state), state, first, 'held');
+    expect(driven.waiting).toBe('held');
+    expect(heldQuestions(state)).toHaveLength(2);
+    expect(state.stored.get('held')).not.toHaveProperty('remindAt');
+  });
+
+  test('a run that waited at the merge from before held drafts asked gets the one question on its next word, and a run with nothing held goes back to waiting', async () => {
+    const state = await heldDraft();
+    const {
+      asked: _asked,
+      remindAt: _remindAt,
+      ...older
+    } = z.record(z.string(), z.unknown()).parse(state.stored.get('held'));
+    state.asked.length = 0;
+    state.pulls.push({ number: 7, state: 'draft', url: 'u', head: made });
+    const driven = await drive(flow(state), state, older, 'merge');
+    expect(driven.waiting).toBe('held');
+    expect(heldQuestions(state)).toHaveLength(1);
+    const plain = world();
+    await drive(flow(plain), plain, team);
+    plain.pulls.push({ number: 7, state: 'draft', url: 'u', head: made });
+    plain.asked.length = 0;
+    const back = await drive(
+      flow(plain),
+      plain,
+      { mount: 'github', repository: 'octo/example', number: 7 },
+      'merge',
+    );
+    expect(heldQuestions(plain)).toHaveLength(0);
+    expect(back.reached.filter((step) => step === 'merge')).toHaveLength(2);
   });
 
   /** A bouncer that ran the check against a real server itself, red then green. */

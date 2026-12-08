@@ -66,6 +66,7 @@ describe('person answers', () => {
       'approve-review': 'go',
       'approve-bounce': 'go',
       'approve-vet': 'go',
+      held: 'mark_ready',
     };
     expect(Object.keys(options).sort()).toEqual(Object.keys(cardAnswers).sort());
     const taken = Object.entries(cardAnswers).flatMap(([wait, schema]) => {

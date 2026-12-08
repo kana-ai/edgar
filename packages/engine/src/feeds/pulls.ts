@@ -38,7 +38,7 @@ import { attemptsOf, writerUnderWay } from './revisions';
 
 const repositoryPattern = /^[A-Za-z0-9][A-Za-z0-9-]{0,38}\/(?!\.\.?$)[A-Za-z0-9_.-]{1,100}$/;
 
-/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once; and with `parts`, that its run is one member of a change across repositories, so the watch also reads the endings the other members kept on it. */
+/** The input of a step that waits on `pull.closed`: which forge mount, repository and pull request to watch, and with `announce`, whether nobody was told of the pull request yet, so the wait also ends once a person marks it ready for review; a watch kept before it said so listens too, so its run decides once; and with `parts`, that its run is one member of a change across repositories, so the watch also reads the endings the other members kept on it. With `asked`, its run already decided whether a draft owes a question, so a draft gets no word of its own; a watch kept before it said so hears its draft once per head, so its run decides. With `remindAt`, the time its run reminds a person of the question its draft asked, once. */
 export const PullWatch = z.strictObject({
   mount: z.string().min(1).max(63),
   repository: z.custom<RepositoryName>(
@@ -47,7 +47,15 @@ export const PullWatch = z.strictObject({
   number: z.int().min(1),
   announce: z.boolean().exactOptional(),
   parts: z.literal(true).exactOptional(),
+  asked: z.literal(true).exactOptional(),
+  remindAt: z.iso.datetime({ offset: true }).exactOptional(),
 });
+
+/** What of a watch decides the word on an open pull request. */
+type WordWatch = Pick<z.output<typeof PullWatch>, 'announce' | 'asked' | 'remindAt'>;
+
+/** A signal's dedupe key and payload. */
+type Word = { readonly dedupeKey: string; readonly payload: JsonValue };
 
 /** What one watch pass did: pull requests read, runs signalled on a merge, a close or a conflict, and the runs whose read or send failed, with why. */
 export interface PullTally {
@@ -131,28 +139,25 @@ export function waitingRuns(database: Database, signal: string, bounds: ClaimBou
 }
 
 /**
- * What the forge's word on a watched pull request tells its run: merged or closed ends the wait; an open one that conflicts with its base wakes it to catch up, once per head; an open one ready for review wakes it once, unless its watch says it was announced, so its run announces it if nobody was told; any other open one, as one whose mergeable state is unknown while the forge works it out, waits for the next pass.
+ * What the forge's word on a watched pull request tells its run: merged or closed ends the wait; an open one that conflicts with its base wakes it to catch up, once per head; an open one ready for review wakes it once, unless its watch says it was announced, so its run announces it if nobody was told; a draft whose watch has not asked about it wakes it once per head, so its run decides whether it owes a question; a reminder its watch set wakes it once when due, as `heldWord` says; any other open one, as one whose mergeable state is unknown while the forge works it out, waits for the next pass.
  * @param pull The pull request as the forge reports it.
- * @param announce Whether nobody was told of the pull request yet, as its watch says; a watch that does not say listens.
+ * @param watch What the watch says: whether nobody was told of the pull request yet, a watch that does not say listening, whether its run asked about its draft, and when it reminds.
+ * @param now The time of the pass.
  * @returns The signal's dedupe key and payload, or undefined while the run keeps waiting.
  */
-export function wordOf(
-  pull: PullRequest,
-  announce?: boolean,
-): { readonly dedupeKey: string; readonly payload: JsonValue } | undefined {
+export function wordOf(pull: PullRequest, watch: WordWatch, now: Date): Word | undefined {
   const { number, state, url } = pull;
   if (state === 'open' && pull.mergeable === 'conflicting')
     return {
       dedupeKey: `${number}:conflicting:${pull.headSha}`,
       payload: { number, state: 'conflicting', url, head: pull.headSha },
     };
-  if (state === 'open')
-    return announce !== false && !pull.draft
-      ? {
-          dedupeKey: `${number}:ready`,
-          payload: { number, state: 'ready', url, head: pull.headSha },
-        }
-      : undefined;
+  if (state === 'open' && !pull.draft && watch.announce !== false)
+    return {
+      dedupeKey: `${number}:ready`,
+      payload: { number, state: 'ready', url, head: pull.headSha },
+    };
+  if (state === 'open') return heldWord(pull, watch, now);
   return {
     dedupeKey: `${number}:${state}`,
     payload: {
@@ -162,6 +167,25 @@ export function wordOf(
       ...(pull.mergeCommit === undefined ? {} : { mergeCommit: pull.mergeCommit }),
     },
   };
+}
+
+/**
+ * The word on an open pull request beyond a conflict and a ready one: once the watch's reminder is due, one reminder, saying whether it is still a draft; else, for a draft whose watch has not asked about it, one word per head.
+ * @param pull The open pull request.
+ * @param watch What the watch says.
+ * @param now The time of the pass.
+ * @returns The word, or undefined while the run keeps waiting.
+ */
+function heldWord(pull: PullRequest, watch: WordWatch, now: Date): Word | undefined {
+  const { number, url, headSha: head } = pull;
+  const { remindAt } = watch;
+  if (remindAt !== undefined && Date.parse(remindAt) <= now.getTime())
+    return {
+      dedupeKey: `${number}:remind:${remindAt}`,
+      payload: { number, state: 'remind', url, head, draft: pull.draft },
+    };
+  if (!pull.draft || watch.asked === true) return undefined;
+  return { dedupeKey: `${number}:draft:${head}`, payload: { number, state: 'draft', url, head } };
 }
 
 /**
@@ -332,7 +356,7 @@ async function taken(
 }
 
 /**
- * Reads one watched pull request and signals its run once the forge says it was merged, closed, conflicts with its base, or, for one nobody was told of yet, is ready for review, or, for one still open whose watch names parts, once another member of its run's change kept an ending no step took yet; a watch with no parts reads no ending.
+ * Reads one watched pull request and signals its run once the forge says it was merged, closed, conflicts with its base, or, for one nobody was told of yet, is ready for review, or is a draft its run has not asked about, or once the run's reminder is due, as `wordOf` says, or, for one still open whose watch names parts, once another member of its run's change kept an ending no step took yet; a watch with no parts reads no ending.
  * @param database The typed database.
  * @param row The waiting run and its step input.
  * @param options The forges, release and stop signal.
@@ -349,7 +373,7 @@ async function watchOne(
   if (forge === undefined) return faultOf('forge_unmounted');
   const pull = await forge.pull(watch.data.repository, watch.data.number, options.signal);
   if (!pull.ok) return faultOf('pull', pull.error);
-  const own = wordOf(pull.value, watch.data.announce);
+  const own = wordOf(pull.value, watch.data, new Date());
   const told =
     own === undefined && watch.data.parts === true
       ? await partWord(database, row, pull.value)
