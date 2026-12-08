@@ -3,6 +3,7 @@ import { jsonb, type Database } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { checkBaseFailures } from '../../src/checks/base';
+import { checkUnproved } from '../../src/checks/proof';
 
 const fresh = await freshDatabase();
 
@@ -43,6 +44,7 @@ async function seedVerify(
   project: string,
   daysAgo: number,
   checks: Record<string, string | number | boolean>[],
+  verdict = 'passed',
 ): Promise<void> {
   const at = new Date(Date.now() - daysAgo * day);
   const run = await fresh.database
@@ -75,7 +77,7 @@ async function seedVerify(
       status: 'succeeded',
       started_at: at,
       finished_at: at,
-      output: jsonb({ verify: { verdict: 'passed', checks } }),
+      output: jsonb({ verify: { verdict, checks } }),
     })
     .execute();
 }
@@ -109,5 +111,19 @@ describe('checkBaseFailures on a real database', () => {
     expect(checks[1]?.detail).toStartWith('Project api: the check unit fails on the base commit');
     expect(checks[1]?.detail).toEndWith('with no lines kept.');
     expect(checks.map((check) => check.detail).join('\n')).not.toMatch(/types|lint|build/);
+  });
+});
+
+describe('checkUnproved on a real database', () => {
+  test('warns about a project more than half of whose verified runs proved nothing, and only that one', async () => {
+    const jobs = await seedProject(fresh.database, 'jobs');
+    await seedVerify(jobs, 1, [], 'no_checks');
+    await seedVerify(jobs, 2, [], 'no_checks');
+    await seedVerify(jobs, 3, [{ name: 'unit', verdict: 'passed', exitCode: 0 }], 'unproved');
+    await seedVerify(jobs, 4, [{ name: 'unit', verdict: 'passed', exitCode: 0 }]);
+    await seedVerify(api, 5, [], 'no_checks');
+    const checks = await checkUnproved(workspace, { EDGAR_DATABASE_URL: fresh.url });
+    expect(checks).toMatchObject([{ status: 'warn', code: 'error_project_mostly_unproved' }]);
+    expect(checks[0]?.detail).toStartWith('Project jobs: 3 of its last 4 runs');
   });
 });
