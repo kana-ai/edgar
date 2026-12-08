@@ -1,0 +1,3 @@
+### Fixed
+
+- EDGAR marks a pull request ready for review when the verifier held it only for proof that no check can give, such as a check only a person can run or an end-to-end journey that only a full test deployment runs. Before, such a pull request stayed a draft even with every CI check green, since nothing in CI could ever lift the hold. Now its body says what a reviewer must check, and lists what no check proved and the checks a person must run. A pull request held for what review left open, for a push nobody judged, or for another part of a change across repositories that was declined still stays a draft.

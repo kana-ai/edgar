@@ -56,11 +56,18 @@ describe('vanta', () => {
     expect(vanta.definition.hosts).toEqual(['api.vanta.com', 'api.github.com']);
   });
 
+  test('takes plain host names as the websites a live check may reach', () => {
+    expect(vanta.definition.options.parse({ websites: ['example.com'] })).toMatchObject({
+      websites: ['example.com'],
+    });
+  });
+
   test('defaults to no routing map, no internal repository and no write to Vanta', () => {
     expect(vanta.definition.options.parse({})).toEqual({
       assets: {},
       internalRepositories: [],
       upstream: false,
+      websites: [],
     });
   });
 
@@ -68,6 +75,8 @@ describe('vanta', () => {
     ['an internal repository that is not owner/name', { internalRepositories: ['tools'] }],
     ['an empty project name', { assets: { 'acme/web': '' } }],
     ['an unknown option', { closeFixed: true }],
+    ['a website with a scheme', { websites: ['https://example.com'] }],
+    ['a website that is an IP address', { websites: ['203.0.113.10'] }],
     ['an upstream that is not true or false', { upstream: 'yes' }],
     [
       'internal pull requests without upstream',

@@ -15,6 +15,7 @@ import { z } from 'zod';
 import type { GithubReader } from '../client/github';
 import { badAnswer, type Call } from '../client/mapping';
 import type { Session } from '../client/token';
+import type { SiteChecker } from '../site/check';
 import { changedAt, stateOf, Test } from './item';
 import { itemsOf, readItem } from './items';
 import { raisedCharacters, raisedLimit, type Changed } from './raised';
@@ -26,7 +27,7 @@ interface InternalPulls {
   readonly reason: string;
 }
 
-/** What the Vanta feeder is built from: its session, the clock and, when the mount sets them, how resources route, which repositories are internal, whether a person's word closes findings in Vanta, which tests deactivate internal merges, the GitHub reader that finds them and the mount's log. */
+/** What the Vanta feeder is built from: its session, the clock and, when the mount sets them, how resources route, which repositories are internal, whether a person's word closes findings in Vanta, which tests deactivate internal merges, the GitHub reader that finds them, the checker of failing websites and the mount's log. */
 export interface VantaFeedContext {
   readonly session: Session;
   readonly now: () => number;
@@ -35,6 +36,7 @@ export interface VantaFeedContext {
   readonly upstream?: boolean;
   readonly internalPulls?: InternalPulls;
   readonly github?: GithubReader;
+  readonly site?: SiteChecker;
   readonly log?: Logger;
 }
 

@@ -87,6 +87,7 @@ import {
   type PullPartEnded,
   type PullPushed,
   type PullReadied,
+  proofOnly,
   type Vetted,
 } from '../shared/state';
 
@@ -670,7 +671,7 @@ async function reviewNoted(
 type Marked = NonNullable<DraftedState['marked']>;
 
 /**
- * What Edgar decides for a pull request: a draft when CI stopped it or the verifier held it, ready otherwise; a person's ask to mark a held change ready readies it, unless a push nobody judged holds it, or review left findings open that the person did not say they checked, as the answer to a held draft's question says.
+ * What Edgar decides for a pull request: a draft when CI stopped it or a person asked for one; ready when the verifier shipped it or held it only for proof no check here can give, as `proofOnly` says, since a reviewer reads what is untested in the body; a draft for what the review left open or a push nobody judged, and for another part declined, until a person asks to mark it ready; a person's ask readies one review left findings open on only when the person said they checked them, as the answer to a held draft's question says, and never one a push nobody judged holds.
  * @param state The drafted state.
  * @returns The decision.
  */
@@ -678,9 +679,10 @@ function decisionOf(state: DraftedState): Marked {
   const { vetting } = state;
   const asks = askedOn(state);
   if (state.ci.stopped !== null || asks?.mark === 'draft') return 'draft';
-  if (vetting.verdict !== 'hold') return 'ready';
-  const proofOnly = (vetting.leftOpen ?? []).length === 0 || asks?.checked === true;
-  return asks?.mark === 'ready' && proofOnly && vetting.unjudged !== true ? 'ready' : 'draft';
+  if (vetting.verdict !== 'hold' || proofOnly(vetting)) return 'ready';
+  const open =
+    ((vetting.leftOpen ?? []).length > 0 && asks?.checked !== true) || vetting.unjudged === true;
+  return asks?.mark === 'ready' && !open ? 'ready' : 'draft';
 }
 
 /**
@@ -693,7 +695,7 @@ function askedOn(state: DraftedState): DraftedState['asks'] {
 }
 
 /**
- * Writes CI's outcome into the body, then marks the pull request as Edgar decides, as `heldForChange` holds it for a change across repositories, whose pull requests all turn ready together, as `releasedMembers` says: ready once CI decided so, unless the verifier held the change, also after it judged the change again with CI's result; a draft for a held change or one CI stopped, as a later push can find it ready. A pull request merged or closed meanwhile goes straight back to the merge wait, which hears it. A branch head that moved past the head CI and the verifier decided on, as a push nobody handed over yet makes, is held as unjudged, so the pull request stays a draft until the merge wait decides on that head. A draft or ready a person set holds only on the head Edgar last decided on; on every new head Edgar decides afresh, and keeps the choice it overrode for the card. A forge that cannot turn one back into a draft leaves it as it is; a cycle that never decided ends the run.
+ * Writes CI's outcome into the body, then marks the pull request as Edgar decides, as `heldForChange` holds it for a change across repositories, whose pull requests all turn ready together, as `releasedMembers` says: ready once CI decided so, also for a hold that asks only for proof, as `decisionOf` says; a draft for a change held for more than proof, also after the verifier judged it again with CI's result, or one CI stopped, as a later push can find it ready. A pull request merged or closed meanwhile goes straight back to the merge wait, which hears it. A branch head that moved past the head CI and the verifier decided on, as a push nobody handed over yet makes, is held as unjudged, so the pull request stays a draft until the merge wait decides on that head. A draft or ready a person set holds only on the head Edgar last decided on; on every new head Edgar decides afresh, and keeps the choice it overrode for the card. A forge that cannot turn one back into a draft leaves it as it is; a cycle that never decided ends the run.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state after the CI cycles.
@@ -1115,7 +1117,7 @@ function touchedNotices(state: DraftedState): readonly string[] {
 }
 
 /**
- * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a draft no check ran on or the verifier held tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, and nothing else; the card hears in one line when the decision on a new head changed a draft or ready a person had set; a ready one is announced as `Announcement.decided` says, once; then the merge wait gets its watch, so a person reviews and merges it, comments still revise it, and a person marking ready a draft nobody was told of announces it. A draft held for checks only a person can run or for what review left open asks its one question, as `askHeld` says, and waits at the merge with it.
+ * After the ready step: a pull request CI stopped tells the card why and ends the run, unless no check ran on it, neither Edgar's nor a CI's; a draft no check ran on, or one the verifier held for more than proof, as `decisionOf` says, tells the card in one line why it stays a draft, once for the change and once for each push a revision handed over, and nothing else; the card hears in one line when the decision on a new head changed a draft or ready a person had set; a ready one is announced as `Announcement.decided` says, once; then the merge wait gets its watch, so a person reviews and merges it, comments still revise it, and a person marking ready a draft nobody was told of announces it. A draft review left findings open on asks its one question, as `askHeld` says, and waits at the merge with it.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment or notice joins.
  * @param state The drafted state after the ready step.
@@ -1147,7 +1149,7 @@ export async function watched(
   const event = state.handed === undefined ? 'draft' : (`draft-${state.handed}` as const);
   if (stopped !== null)
     await comment(ports, context, state, event, ciStoppedText(link, stopped, ranOf(state).text));
-  else if (vetting.verdict === 'hold' && askedOn(state)?.checked !== true)
+  else if (vetting.verdict === 'hold' && decisionOf(state) === 'draft')
     await comment(
       ports,
       context,

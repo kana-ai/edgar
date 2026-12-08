@@ -93,7 +93,7 @@ function liftedLines(
 }
 
 /**
- * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request stays a draft that says why; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request. A replay ends before any branch, as `cleared` decides.
+ * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request says why, as a draft unless the hold asks only for proof, as `proofOnly` says; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request. A replay ends before any branch, as `cleared` decides.
  * shortcut: `push_branch` and `open_pr` share this one wait before the branch, so nothing reaches the forge unapproved; split them once a project needs the branch pushed before a person approves the pull request.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
@@ -122,7 +122,7 @@ export async function vetted(
 }
 
 /**
- * Decides what a vetted change needs before the branch, the one gate every way to the branch passes, with the verifier on or off: a change whose review upheld checks only a person can run is held, as personHeld says, and so is one another part of whose change was declined, as partHeld says; a replay ends here with the change, its findings and the verdict in its state, and nothing reaches the forge; otherwise it goes on to the evidence when it touches no protected path and the project asks no approval, also when the verifier held it, since its pull request then stays a draft for the person who merges it; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
+ * Decides what a vetted change needs before the branch, the one gate every way to the branch passes, with the verifier on or off: a change whose review upheld checks only a person can run is held, as personHeld says, and so is one another part of whose change was declined, as partHeld says; a replay ends here with the change, its findings and the verdict in its state, and nothing reaches the forge; otherwise it goes on to the evidence when it touches no protected path and the project asks no approval, also when the verifier held it, since its pull request then says what the person who merges it must check; otherwise it owes one plain question with the answer Edgar recommends and parks on a person.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param next The vetted state.
@@ -392,7 +392,7 @@ function personQuestion(checks: readonly string[], asked: string | undefined): s
 }
 
 /**
- * Holds a verdict on a change whose review upheld checks only a person can run, also before a plan went back, but those its kept lifts cover: the pull request stays a draft that lists each of them, its question asks the hold's own question first and then names them, a hold from elsewhere keeps its reason, the risk is at least medium, and a check rated a blocker, or not rated, recommends stop; a change with none keeps its verdict, and so does a verdict that already lists them, so applying it twice gives the same verdict.
+ * Holds a verdict on a change whose review upheld checks only a person can run, also before a plan went back, but those its kept lifts cover, for proof only, so the pull request is still marked ready: its body lists each of them, its question asks the hold's own question first and then names them, a hold from elsewhere keeps its reason, the risk is at least medium, and a check rated a blocker, or not rated, recommends stop; a change with none keeps its verdict, and so does a verdict that already lists them, so applying it twice gives the same verdict.
  * @param vetting The verdict.
  * @param state The review rounds and the checks carried across a plan sent back.
  * @returns The verdict, held when any person check is upheld.
