@@ -597,6 +597,7 @@ function fixSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       { input: Reviewed, output: Reviewed },
       (state) => state.slot.path,
       (context, state, signal) => restored(ports, context, state, signal),
+      checksSeconds,
     ),
   ];
 }

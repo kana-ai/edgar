@@ -1688,7 +1688,7 @@ describe('who may push', () => {
     ]);
   });
 
-  test('the steps that ready a checkout or run project checks get hours, the evidence step minutes for a stack and a browser, and every other remote step a short call', () => {
+  test('the steps that ready a checkout, put one back or run project checks get hours, the evidence step minutes for a stack and a browser, and every other remote step a short call', () => {
     const remote = flow(world()).steps.flatMap((step) =>
       step.kind === 'remote' && step.delivery === 'idempotent' && step.runSeconds !== undefined
         ? [[step.name, step.runSeconds]]
@@ -1698,6 +1698,7 @@ describe('who may push', () => {
       ['slot', checksSeconds],
       ['base', checksSeconds],
       ['verify', checksSeconds],
+      ['restore', checksSeconds],
       ['collect', evidenceSeconds],
       ['evidence', evidenceSeconds],
       ['ci-verify', checksSeconds],
