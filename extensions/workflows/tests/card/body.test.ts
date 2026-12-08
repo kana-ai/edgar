@@ -711,6 +711,23 @@ describe('the deeper body', () => {
     expect(unverified.body).toContain(
       'This repository has no CI and Edgar ran no checks, so nothing tested this change. The pull request stays a draft.',
     );
+    const unproved = pullText({
+      ...input,
+      ci: { kind: 'stopped', reason: 'unproved', checks: [] },
+    });
+    expect(unproved.body).toContain(
+      "Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too. The pull request stays a draft.",
+    );
+  });
+
+  test('CI that fails only where the base commit fails too leaves readiness to my own checks, and names those checks', () => {
+    const { body } = pullText({
+      ...input,
+      ci: { kind: 'ready', basis: 'edgar_verify', flaky: [], baseFailing: ['build'], checks: [] },
+    });
+    expect(body).toContain(
+      "The repository's CI proves nothing about this change: each check that failed fails on the base commit too. Readiness rests on Edgar's own checks listed above.\n- `build` fails on the base commit too.",
+    );
   });
 });
 

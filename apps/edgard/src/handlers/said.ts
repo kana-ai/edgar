@@ -65,7 +65,10 @@ const Ran = z.array(z.object({ name: z.string(), verdict: z.string() }));
 const Checks = z.union([
   z.object({ refusal: Failure, verify: z.object({ checks: Ran }).optional() }),
   z.object({
-    verify: z.object({ verdict: z.enum(['passed', 'no_checks', 'failed']), checks: Ran }),
+    verify: z.object({
+      verdict: z.enum(['passed', 'no_checks', 'unproved', 'failed']),
+      checks: Ran,
+    }),
     project: z.object({ checks: z.array(z.unknown()) }).optional(),
   }),
   z.object({ failures: z.array(Failure).min(1) }),
@@ -240,8 +243,11 @@ function checksSaid(output: unknown): Summary | undefined {
         ? "None of the project's checks covers the paths this change touches."
         : 'This project lists no checks.',
     ]);
+  const ran = `Ran ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}.`;
   return said(
-    [`Ran ${checks.length} ${checks.length === 1 ? 'check' : 'checks'}.`],
+    verdict === 'unproved'
+      ? [ran, 'None proves the change: each fails on the base commit too or is advisory.']
+      : [ran],
     itemsOf(checks),
   );
 }
@@ -339,6 +345,7 @@ function verifyNote(step: Step): Note | undefined {
       ? { text: 'Checks failed', tone: 'bad' }
       : { text: 'Skipped', tone: 'muted' };
   if (parsed.data.verify.verdict === 'failed') return { text: 'Checks failed', tone: 'bad' };
+  if (parsed.data.verify.verdict === 'unproved') return { text: 'Nothing proved', tone: 'bad' };
   if (parsed.data.verify.verdict !== 'no_checks') return undefined;
   return nothingDue(parsed.data.project)
     ? { text: 'No check due', tone: 'muted' }

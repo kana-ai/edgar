@@ -273,6 +273,13 @@ describe('noteOf', () => {
     expect(noteOf(local('verify', notDue))).toEqual({ text: 'No check due', tone: 'muted' });
     const passed = { verify: { verdict: 'passed', checks: [] } };
     expect(noteOf(local('verify', passed))).toBeUndefined();
+    const lint = { name: 'lint', verdict: 'failed', exitCode: 1 };
+    const unproved = { verify: { verdict: 'unproved', checks: [lint] } };
+    expect(noteOf(local('verify', unproved))).toEqual({ text: 'Nothing proved', tone: 'bad' });
+    expect(summaryOf(local('verify', unproved))?.lines).toEqual([
+      'Ran 1 check.',
+      'None proves the change: each fails on the base commit too or is advisory.',
+    ]);
     const ended = {
       refusal: { code: 'error_check_command_missing', message: 'The check unit could not start.' },
       verify: { verdict: 'unavailable', checks: [{ name: 'unit', verdict: 'unavailable' }] },

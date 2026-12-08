@@ -323,9 +323,9 @@ describe('againstBase by the lines that fail', () => {
     return againstBase(ran, suites, fakePort({ suites: red(base) }).runCheck, new Set(), signal);
   }
 
-  test('the same failing suite with other pass counts already fails on the base, so the run goes on and quotes its lines', async () => {
+  test('the same failing suite with other pass counts already fails on the base, so the run goes on unproved and quotes its lines', async () => {
     const marked = await judgedOn([...summary(13), ...missing], [...summary(12), ...missing]);
-    expect(marked.verdict).toBe('passed');
+    expect(marked.verdict).toBe('unproved');
     expect(marked.checks[0]).toMatchObject({
       failsOnBase: true,
       baseLines:
@@ -384,7 +384,7 @@ describe('againstBase by the lines that fail', () => {
       ],
     );
     expect(marked.checks[0]?.failsOnBase).toBe(true);
-    expect(marked.verdict).toBe('passed');
+    expect(marked.verdict).toBe('unproved');
   });
 
   test('an output with no line that says an error or a failure must match the base whole', async () => {
@@ -405,5 +405,64 @@ describe('againstBase by the lines that fail', () => {
     });
     expect(marked.checks[0]?.failsOnBase).toBeUndefined();
     expect(brokenEnvironment(marked.checks)?.code).toBe('error_checks_environment');
+  });
+});
+
+describe('what proves a change', () => {
+  const signal = new AbortController().signal;
+  const red = (output: string) => ok({ exitCode: 1, timedOut: false, output });
+
+  /**
+   * Runs the checks on the change, then each failed one on the base commit.
+   * @param project The project's checks.
+   * @param change The answers on the change.
+   * @param base The answers on the base commit.
+   * @returns The outcome after the base run.
+   */
+  async function judged(
+    project: readonly ProjectCheck[],
+    change: Readonly<Record<string, Result<CheckExit, Problem>>>,
+    base: Readonly<Record<string, Result<CheckExit, Problem>>>,
+  ) {
+    const ran = await runChecks(project, fakePort(change).runCheck, signal);
+    return againstBase(ran, project, fakePort(base).runCheck, new Set(), signal);
+  }
+
+  test('one check failing on the base proves nothing', async () => {
+    const only = checks.slice(1);
+    const outcome = await judged(only, { test: red('fail a') }, { test: red('fail a') });
+    expect(outcome.checks[0]?.failsOnBase).toBe(true);
+    expect(outcome.verdict).toBe('unproved');
+  });
+
+  test('only advisory checks prove nothing', async () => {
+    const advisory = checks.map((check) => ({ ...check, required: false }));
+    const port = fakePort({ lint: red('x'), test: red('y') });
+    expect((await runChecks(advisory, port.runCheck, signal)).verdict).toBe('unproved');
+  });
+
+  test('an advisory failure beside a passed required check is passed', async () => {
+    const mixed: readonly ProjectCheck[] = [
+      { name: 'lint', run: 'bun run lint', required: false },
+      { name: 'test', run: 'bun test' },
+    ];
+    const port = fakePort({ lint: red('x') });
+    expect((await runChecks(mixed, port.runCheck, signal)).verdict).toBe('passed');
+  });
+
+  test('a real failure beside a base failure is failed', async () => {
+    const outcome = await judged(checks, { lint: red('l'), test: red('t') }, { lint: red('l') });
+    expect(outcome.verdict).toBe('failed');
+  });
+
+  test('a base failure beside a passed required check is passed', async () => {
+    const outcome = await judged(checks, { lint: red('l') }, { lint: red('l') });
+    expect(outcome.checks[0]?.failsOnBase).toBe(true);
+    expect(outcome.verdict).toBe('passed');
+  });
+
+  test('no check to run stays no_checks after the base run', async () => {
+    const outcome = await judged([], {}, {});
+    expect(outcome.verdict).toBe('no_checks');
   });
 });

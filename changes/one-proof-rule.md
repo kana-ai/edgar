@@ -1,0 +1,3 @@
+### Changed
+
+- A pull request is marked ready only when a check proved the change: one that ran on it, passed, is required, and does not fail on the base commit too. EDGAR's checks and the repository's CI follow this one rule. Before, a change whose only failing checks also failed on the base commit, or were advisory, counted as passed, and a repository's CI whose every failure also failed on the base commit marked the pull request ready. Now such a change stays a draft and says that no check proved it; when only the CI proves nothing, readiness rests on EDGAR's own checks. The run page shows "Nothing proved" on the verify step.

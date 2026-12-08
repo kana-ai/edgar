@@ -25,7 +25,7 @@ export type CiState =
     })
   | {
       readonly kind: 'stopped';
-      readonly reason: 'real_failures' | 'unverified' | 'timed_out';
+      readonly reason: 'real_failures' | 'unverified' | 'unproved' | 'timed_out';
       readonly checks: readonly string[];
     };
 
@@ -82,6 +82,9 @@ const noCiNoChecks =
 
 const unran =
   "No tests ran in CI: every check on the head commit skipped. Readiness rests on Edgar's own checks listed above.";
+
+const baseOnly =
+  "The repository's CI proves nothing about this change: each check that failed fails on the base commit too. Readiness rests on Edgar's own checks listed above.";
 
 const fault = 'The fault was reproduced before the change, and is gone after it.';
 
@@ -147,6 +150,11 @@ function ciLines(ci: CiState, checked: boolean): string[] {
         "Edgar marks this pull request ready for review only after the repository's CI passes.",
       ];
     case 'ready':
+      if (ci.basis === 'edgar_verify' && ci.baseFailing.length > 0)
+        return [
+          baseOnly,
+          ...ci.baseFailing.map((name) => `- ${code(name)} fails on the base commit too.`),
+        ];
       if (ci.basis === 'edgar_verify') return [(ci.checks ?? []).length > 0 ? unran : none];
       return [
         "The repository's CI passed on the head commit.",
@@ -185,13 +193,18 @@ function skippedOf(ci: Extract<CiState, { readonly kind: 'ready' }>): string[] {
  * @param checks The checks it names, as code spans joined by commas, or empty.
  * @returns The line.
  */
-function stoppedLine(reason: 'real_failures' | 'unverified' | 'timed_out', checks: string): string {
+function stoppedLine(
+  reason: 'real_failures' | 'unverified' | 'unproved' | 'timed_out',
+  checks: string,
+): string {
   const named = checks === '' ? '' : `: ${checks}`;
   switch (reason) {
     case 'real_failures':
       return `The repository's CI failed on the head commit${named}. ${draftStays}`;
     case 'unverified':
       return `This repository has no CI and Edgar ran no checks, so nothing tested this change. ${draftStays}`;
+    case 'unproved':
+      return `Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too. ${draftStays}`;
     case 'timed_out':
       return `The repository's CI did not finish in the time this workspace allows${named === '' ? '' : `${named} still ran`}. ${draftStays}`;
     default:

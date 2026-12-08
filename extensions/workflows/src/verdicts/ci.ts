@@ -1,4 +1,5 @@
 import type { CheckRun, CheckVerdict } from '@edgar/core';
+import { proves, type ProofCheck } from './verify';
 
 /** How a head check reads: passed, flaky (passed after a rerun), pending, skipped (finished without running, so it proves nothing), already failing on the base, to retry, or real. */
 export type CheckClass =
@@ -28,7 +29,7 @@ export interface CiInput {
   /** Whether the repository runs CI at all. */
   readonly ci: 'expected' | 'none';
   /** The verdict of Edgar's own verify. */
-  readonly verify: CheckVerdict | 'no_checks';
+  readonly verify: CheckVerdict | 'no_checks' | 'unproved';
 }
 
 /** Ready for review, on the forge's CI or, in a repository with no CI, on Edgar's verify. */
@@ -46,7 +47,7 @@ export type CiAction =
   | ReadyAction
   | {
       readonly kind: 'stop';
-      readonly reason: 'real_failures' | 'unverified';
+      readonly reason: 'real_failures' | 'unverified' | 'unproved';
       readonly failures: readonly CheckRun[];
     };
 
@@ -90,21 +91,32 @@ function checksOf(classes: readonly ClassifiedCheck[], kind: CheckClass): CheckR
 }
 
 /**
- * Picks the action from classified checks: a real failure stops, then reruns, then waiting, then ready.
+ * Picks the action from classified checks: a real failure stops, then reruns, then waiting; then forge checks that prove nothing, as `proves` says, such as every one failing on the base commit too, leave the decision to Edgar's verify, ready only when it passed; Edgar's own checks that ran and proved nothing stop the change as unproved even beside a passed CI; otherwise it is ready.
  * @param classes The classified head checks, never empty.
+ * @param verify Edgar's verify verdict.
  * @returns The action.
  */
-function actionOf(classes: readonly ClassifiedCheck[]): CiAction {
+function actionOf(classes: readonly ClassifiedCheck[], verify: CiInput['verify']): CiAction {
   const real = checksOf(classes, 'real');
   if (real.length > 0) return { kind: 'stop', reason: 'real_failures', failures: real };
   const retry = checksOf(classes, 'retry');
   if (retry.length > 0) return { kind: 'rerun', checks: retry.map((check) => check.id) };
   if (checksOf(classes, 'pending').length > 0) return { kind: 'wait' };
+  const baseFailing = checksOf(classes, 'base_failing').map((check) => check.name);
+  const forge = classes.map(({ kind }): ProofCheck => ({
+    verdict: kind === 'passed' || kind === 'flaky' ? 'passed' : 'failed',
+  }));
+  const unproved = { kind: 'stop', reason: 'unproved', failures: [] } satisfies CiAction;
+  if (!proves(forge))
+    return verify === 'passed'
+      ? { kind: 'ready', basis: 'edgar_verify', flaky: [], baseFailing }
+      : unproved;
+  if (verify === 'unproved') return unproved;
   return {
     kind: 'ready',
     basis: 'forge',
     flaky: checksOf(classes, 'flaky').map((check) => check.name),
-    baseFailing: checksOf(classes, 'base_failing').map((check) => check.name),
+    baseFailing,
   };
 }
 
@@ -123,7 +135,7 @@ export function decideCi(input: CiInput): {
       classes,
       action: input.ci === 'none' ? withoutCi(input.verify) : { kind: 'wait' },
     };
-  return { classes, action: actionOf(classes) };
+  return { classes, action: actionOf(classes, input.verify) };
 }
 
 /**

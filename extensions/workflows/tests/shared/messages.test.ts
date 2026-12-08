@@ -19,6 +19,7 @@ import {
   refusedText,
   reviewDoneSummary,
   revisedText,
+  unprovedText,
   withEvidence,
 } from '../../src/shared/messages';
 import { RunInput } from '../../src/shared/state';
@@ -349,6 +350,17 @@ describe('revisedText', () => {
     noticed: [],
   };
 
+  test('a pushed revision my checks proved nothing about says so', () => {
+    const head = revisedText(said, {
+      kind: 'pushed',
+      link: 'the link',
+      held: { upheld: [], untested: [], stopped: false },
+      standing: 'draft',
+      unproved: true,
+    }).split('\n')[0];
+    expect(head).toContain(unprovedText);
+  });
+
   test('lists the changes as done once pushed, with what the verifier held for a person', () => {
     expect(
       revisedText(said, {
@@ -442,6 +454,14 @@ describe('heldText', () => {
 });
 
 describe('ciStoppedText', () => {
+  test('says a draft no check proved is not ready for review', () => {
+    expect(
+      ciStoppedText('the link', { reason: 'unproved', checks: [] }, 'My checks ran lint.'),
+    ).toBe(
+      'I left my pull request the link as a draft: my checks proved nothing about it, since each one that ran fails on the base commit too or is advisory, or none ran while its CI fails only where the base commit fails too. My checks ran lint. It is a draft, not ready for review.',
+    );
+  });
+
   test('says plainly that a draft CI could not vouch for is not ready for review', () => {
     const unverified = { reason: 'unverified', checks: [] } as const;
     const timedOut = { reason: 'timed_out', checks: ['build'] } as const;
