@@ -43,4 +43,14 @@ describe('planOf', () => {
       expect([...plan.fix, ...plan.ask]).not.toContain('F2');
     },
   );
+
+  test('fixes a finding whose path is written another way than the changed file it names', () => {
+    const dotted = findings.map((finding) => ({ ...finding, path: `./${finding.path}` }));
+    const changed = new Set(['src//form.ts', 'src/button.ts', '.github/workflows/ci.yml']);
+    expect(planOf(dotted, 'just_fix_it', { ...rails, changed })).toEqual({
+      fix: ['F1', 'F2'],
+      ask: ['F3'],
+      outside: [],
+    });
+  });
 });

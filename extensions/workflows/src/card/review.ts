@@ -227,7 +227,7 @@ function scopeOf(
  * @param path The path.
  * @returns The path written one way.
  */
-function segments(path: string): string {
+export function segments(path: string): string {
   return path
     .split('/')
     .filter((part) => part !== '' && part !== '.')

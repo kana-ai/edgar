@@ -16,6 +16,7 @@ import { errors } from '../error';
 import { bounded } from '../card/checks';
 import { evidenceLines } from '../card/body';
 import { forgeOf } from '../card/push';
+import { segments } from '../card/review';
 import { collectSeconds } from '../card/catalog';
 import { collected, unread } from '../card/collect';
 import { carried } from '../shared/reply';
@@ -565,8 +566,10 @@ export async function summarized(
   );
   const open = new Set(all.filter((finding) => !fixed.has(finding.id)).map((each) => each.id));
   const asking = stopped === undefined && askIds(review).length > 0;
-  const changed = changedOf(state);
-  const outside = all.filter((finding) => !changed.has(finding.path)).map((each) => each.id);
+  const changed = new Set([...changedOf(state)].map(segments));
+  const outside = all
+    .filter((finding) => !changed.has(segments(finding.path)))
+    .map((each) => each.id);
   const lines = [
     ...(stopped === undefined ? [] : [stopped]),
     ...foundText(all, outside, state),

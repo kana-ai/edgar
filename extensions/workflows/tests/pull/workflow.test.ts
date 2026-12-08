@@ -908,6 +908,19 @@ describe('pullReview', () => {
     expect(review?.body).toContain('- The cache never expires (src/legacy.ts)');
   });
 
+  test('a finding whose path is written another way than a changed file is fixed on its branch, never reported as outside it', async () => {
+    const state = world();
+    reviewing(state, [{ ...onHunk, path: './src/button.ts', severity: 'blocker' }]);
+    state.tree = { ...state.tree, changed: ['src/button.ts'], recorded: ['src/button.ts'] };
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(fixPrompts(state).at(-1) ?? '').toContain('src/button.ts');
+    const [review] = state.reviews;
+    expect(review?.body).toContain(`Double submit on Enter. Fixed in ${made.slice(0, 7)}.`);
+    expect(review?.body).not.toContain('calls but does not change');
+  });
+
   test('a finding in a file past the first 200 the pull request changes is fixed on its branch, never reported as outside it', async () => {
     const state = world();
     const many = Array.from({ length: 200 }, (_, index) => `src/filler/${index}.ts`);
