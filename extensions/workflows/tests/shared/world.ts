@@ -322,6 +322,7 @@ export function world(): World {
       private: false,
       configuration: { checks: ['unit'] },
       analyze: false,
+      allowInstalls: false,
       neighbours: [],
       stages: {},
       knobs: {

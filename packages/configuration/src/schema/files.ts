@@ -672,6 +672,7 @@ export const ProjectFile = z
         .max(50, 'protect at most 50 globs; cover a folder with one glob such as certs/**')
         .default([]),
       analyze: z.boolean().default(false),
+      allow_installs: z.boolean('set allow_installs to true or false').default(false),
       bug_labels: z
         .array(z.string().min(1).max(50))
         .min(1, 'list at least one bug label, or leave bug_labels out for "bug"')

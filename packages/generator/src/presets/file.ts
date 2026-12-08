@@ -154,6 +154,7 @@ const PresetFile = z
             name: ProjectName,
             protected: ProjectFile.shape.project.shape.protected,
             analyze: ProjectFile.shape.project.shape.analyze,
+            allow_installs: ProjectFile.shape.project.shape.allow_installs,
             bug_labels: ProjectFile.shape.project.shape.bug_labels.unwrap().optional(),
             repositories: z.array(z.url({ protocol: /^https$/, error: 'use an https URL' })).min(1),
             branch: ProjectFile.shape.repositories.element.shape.branch,
@@ -282,6 +283,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       name,
       protected: globs,
       analyze,
+      allow_installs,
       bug_labels,
       repositories,
       branch,
@@ -302,6 +304,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       name,
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(analyze ? { analyze } : {}),
+      ...(allow_installs ? { allow_installs } : {}),
       ...(bug_labels === undefined ? {} : { bug_labels }),
       repositories: repositories.map((url) => ({
         url,
@@ -361,7 +364,13 @@ export function parsePresetFile(file: string, text: string): Result<Preset, Prob
     { routing },
     parsed.value.projects.map(({ name, feeders, routing: aliases }) => ({
       file: {
-        project: { name, analyze: false, protected: [], bug_labels: ['bug'] },
+        project: {
+          name,
+          analyze: false,
+          allow_installs: false,
+          protected: [],
+          bug_labels: ['bug'],
+        },
         feeders,
         routing: aliases,
       },

@@ -237,6 +237,7 @@ function projectToml(project: PresetProject): string {
     `name = ${toml(project.name)}`,
     ...(project.protected === undefined ? [] : [`protected = ${valueOf(project.protected)}`]),
     ...(project.analyze === true ? ['analyze = true'] : []),
+    ...(project.allow_installs === true ? ['allow_installs = true'] : []),
     ...(project.bug_labels === undefined ? [] : [`bug_labels = ${valueOf(project.bug_labels)}`]),
     ...repositories,
     ...feeders,

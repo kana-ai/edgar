@@ -214,7 +214,11 @@ export async function startSession(
 ): Promise<Result<OpenedSession, ProviderError>> {
   const { request, definition, runtime } = prepared;
   const { proxy } = dependencies;
-  const policy = policyOf(prepared.tools, { root: prepared.slot, globs: prepared.protected });
+  const policy = policyOf(
+    prepared.tools,
+    { root: prepared.slot, globs: prepared.protected },
+    prepared.allowInstalls,
+  );
   const tokens: string[] = [];
   const guard = await guardFor(dependencies, prepared, policy, tokens);
   if (!guard.ok) return guard;
