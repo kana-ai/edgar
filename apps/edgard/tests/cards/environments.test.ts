@@ -299,7 +299,7 @@ describe('a run with a slot environment', () => {
       setupOf(context, [web], unusedGit),
       environments,
     );
-    expect(await prepare(slot.path, 'web', signal, run)).toBe(true);
+    expect(await prepare(slot.path, 'web', signal, run)).toEqual(ok(undefined));
     const check = checksOf(context)(slot);
     expect(await check({ name: 'unit', run: 'bun test' }, signal)).toMatchObject({ ok: true });
     expect(await check({ name: 'live', run: 'bun run live' }, signal)).toMatchObject({ ok: true });
@@ -373,10 +373,10 @@ describe('a run with a slot environment', () => {
     const environments = runEnvironments(new Map([['web', providerOf(log, [stackUrl])]]), quiet);
     const prepare = prepareOf(
       async () => undefined,
-      async () => true,
+      async () => ok(undefined),
       environments,
     );
-    expect(await prepare(slot.path, 'web', signal)).toBe(true);
+    expect(await prepare(slot.path, 'web', signal)).toEqual(ok(undefined));
     expect(log).toEqual([]);
   });
 });

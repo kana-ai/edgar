@@ -143,6 +143,7 @@ const PresetFile = z
     reminders: WorkspaceFile.shape.reminders,
     routing: WorkspaceFile.shape.routing,
     checks: WorkspaceFile.shape.checks,
+    sandbox: WorkspaceFile.shape.sandbox.unwrap().optional(),
     agents: z.strictObject({ skills: z.array(skillName).max(32) }).optional(),
     workflows: WorkspaceFile.shape.workflows.unwrap().optional(),
     modes: WorkspaceFile.shape.modes.unwrap().optional(),
@@ -339,6 +340,30 @@ function accessOf(file: PresetFile): Preset['access'] {
 }
 
 /**
+ * Checks the routing of a parsed preset across its projects, as a hand-written workspace is checked.
+ * @param preset The parsed preset file.
+ * @returns Every routing problem.
+ */
+function presetRouting(preset: PresetFile): ReturnType<typeof routingProblems> {
+  return routingProblems(
+    { routing: preset.routing },
+    preset.projects.map(({ name, feeders, routing: aliases }) => ({
+      file: {
+        project: {
+          name,
+          analyze: false,
+          allow_installs: false,
+          protected: [],
+          bug_labels: ['bug'],
+        },
+        feeders,
+        routing: aliases,
+      },
+    })),
+  );
+}
+
+/**
  * Parses a preset file: a workspace name, the extensions to mount with their options, the extra mounts with their ids and variable maps, the projects with their repositories and aliases, and the access rules, workers, run limits, reminders, routing, checks, skills, workflow knobs and run mode tools of the root edgar.toml; routing is checked across the projects as a hand-written workspace is.
  * @param file The file's path, for messages.
  * @param text The file's TOML text.
@@ -355,27 +380,13 @@ export function parsePresetFile(file: string, text: string): Result<Preset, Prob
     reminders,
     routing,
     checks,
+    sandbox,
     workflows,
     modes,
     options,
   } = parsed.value;
   const projects = projectsOf(parsed.value.projects);
-  const routed = routingProblems(
-    { routing },
-    parsed.value.projects.map(({ name, feeders, routing: aliases }) => ({
-      file: {
-        project: {
-          name,
-          analyze: false,
-          allow_installs: false,
-          protected: [],
-          bug_labels: ['bug'],
-        },
-        feeders,
-        routing: aliases,
-      },
-    })),
-  );
+  const routed = presetRouting(parsed.value);
   if (routed.length > 0) return err(routed);
   const access = accessOf(parsed.value);
   return ok({
@@ -387,6 +398,7 @@ export function parsePresetFile(file: string, text: string): Result<Preset, Prob
     ...(reminders === undefined ? {} : { reminders }),
     ...(routing === undefined ? {} : { routing }),
     ...(checks === undefined ? {} : { checks }),
+    ...(sandbox === undefined ? {} : { sandbox }),
     ...(workflows === undefined ? {} : { workflows }),
     ...(modes === undefined ? {} : { modes }),
     projects,

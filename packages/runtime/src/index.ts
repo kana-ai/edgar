@@ -150,13 +150,7 @@ export {
   type ProxySession,
   type Spend,
 } from './proxy/server';
-export {
-  registryHosts,
-  registryTunnel,
-  startTunnel,
-  type Dial,
-  type TunnelOptions,
-} from './proxy/tunnel';
+export { registryTunnelOf, startTunnel, type Dial, type TunnelOptions } from './proxy/tunnel';
 export { addUsage, emptyUsage, usageMeter } from './proxy/usage';
 export {
   defineProvider,

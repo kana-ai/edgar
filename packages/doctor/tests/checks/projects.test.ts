@@ -11,7 +11,7 @@ import { checkForges, checkProjects, checkSettings } from '../../src/checks/proj
  */
 function projectWith(
   name: string,
-  checks: readonly { name: string; run: string }[],
+  checks: readonly { name: string; run: string; paths?: string[] }[],
   ci = true,
 ): Project {
   const file = ProjectFile.parse({
@@ -109,5 +109,23 @@ describe('checkSettings', () => {
     expect(checkSettings(workspaceWith([tested]), [])).toEqual([]);
     expect(checkSettings(set, undefined)).toEqual([]);
     expect(checkSettings(undefined, [])).toEqual([]);
+  });
+
+  test('warns for a project whose every check sets paths, so a change elsewhere is never proved', () => {
+    const bound = projectWith('svc', [
+      { name: 'schema', run: 'schema-check', paths: ['schema/**'] },
+      { name: 'web', run: 'web-check', paths: ['web/**'] },
+    ]);
+    const lines = checkProjects(workspaceWith([tested, bound]));
+    expect(lines).toMatchObject([{ status: 'warn', code: 'error_project_checks_path_bound' }]);
+    expect(lines[0]?.detail).toContain('svc');
+  });
+
+  test('a project with one check that runs on every change beside path-bound ones passes', () => {
+    const mixed = projectWith('svc', [
+      { name: 'schema', run: 'schema-check', paths: ['schema/**'] },
+      { name: 'unit-tests', run: 'bun test' },
+    ]);
+    expect(checkProjects(workspaceWith([mixed]))).toMatchObject([{ status: 'pass' }]);
   });
 });

@@ -114,6 +114,7 @@ function rootToml(preset: Preset): string {
     ...(preset.reminders === undefined ? [] : sectionOf('reminders', preset.reminders)),
     ...(preset.routing === undefined ? [] : sectionOf('routing', preset.routing)),
     ...(preset.checks === undefined ? [] : sectionOf('checks', preset.checks)),
+    ...(preset.sandbox === undefined ? [] : sectionOf('sandbox', preset.sandbox)),
     ...(preset.skills === undefined || preset.skills.length === 0
       ? []
       : sectionOf('agents', { skills: preset.skills })),

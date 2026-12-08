@@ -74,6 +74,12 @@ export const errors = {
       'Project #{project} has repositories but no [[checks]], so its pull requests open with no test run first.',
     fix: 'Add a [[checks]] entry with a name and a run command to projects/#{project}/edgar.toml.',
   },
+  error_project_checks_path_bound: {
+    kind: 'invalid',
+    description:
+      'Every [[checks]] entry of project #{project} sets paths, so a change outside those paths runs no check and is never proved.',
+    fix: 'Add a [[checks]] entry with no paths to projects/#{project}/edgar.toml, such as the build, lint and tests a developer runs on every change.',
+  },
   error_project_unverifiable: {
     kind: 'invalid',
     description:
