@@ -236,34 +236,49 @@ function parseSettings(content: string): Result<WorkspaceFile, Problem> {
 /** Turns edgar.toml as it is now into the text to write, or refuses the change. */
 type SettingsEdit = (saved: SavedFile) => Promise<Result<string, Problem>>;
 
+/** Keeps a change of edgar.toml in the audit log before the file moves, given the text before and after. */
+type KeepChange = (before: string, after: string) => Promise<Result<void, Problem>>;
+
 /**
- * Writes an edit while holding the lock: the read, the edit, the schema check and the move into place, so a second writer between them is refused.
+ * Writes an edit while holding the lock: the read, the edit, the schema check, the audit entries and the move into place, so a second writer between them is refused and no change lands that the audit log did not keep.
+ * shortcut: the entries stay when the move then fails, so the log can name a change that did not land; record the outcome once the audit log can mark an entry.
  * @param root The workspace root.
  * @param edit The edit.
- * @returns The text the edit replaced, or why the edit is refused.
+ * @param keep Keeps the change in the audit log.
+ * @returns Nothing, or why the edit is refused.
  */
-async function saveLocked(root: string, edit: SettingsEdit): Promise<Result<string, Problem>> {
+async function saveLocked(
+  root: string,
+  edit: SettingsEdit,
+  keep: KeepChange,
+): Promise<Result<void, Problem>> {
   const saved = await readSaved(root);
   if (!saved.ok) return saved;
   const content = await edit(saved.value);
   if (!content.ok) return content;
   const parsed = parseSettings(content.value);
   if (!parsed.ok) return parsed;
-  const written = await writeSettings(root, content.value);
-  return written.ok ? ok(saved.value.content) : written;
+  const kept = await keep(saved.value.content, content.value);
+  if (!kept.ok) return kept;
+  return writeSettings(root, content.value);
 }
 
 /**
  * Edits edgar.toml as the one writer of the file does: holding a lock file beside it from the read to the move, and removing the lock after, whatever the outcome.
  * @param root The workspace root.
  * @param edit The edit.
- * @returns The text the edit replaced, or why the edit is refused.
+ * @param keep Keeps the change in the audit log before the move.
+ * @returns Nothing, or why the edit is refused.
  */
-async function editSettings(root: string, edit: SettingsEdit): Promise<Result<string, Problem>> {
+async function editSettings(
+  root: string,
+  edit: SettingsEdit,
+  keep: KeepChange,
+): Promise<Result<void, Problem>> {
   const lock = join(root, lockName);
   const held = await takeLock(lock);
   if (!held.ok) return held;
-  const written = await saveLocked(root, edit);
+  const written = await saveLocked(root, edit, keep);
   await fromPromise(() => rm(lock, { force: true }), describeThrown);
   return written;
 }
@@ -413,21 +428,12 @@ export function createSettingsPreview(
   };
 }
 
-/** The check a saved change ends with when the audit log did not keep it. */
-const unlogged = {
-  name: 'audit',
-  status: 'warn',
-  detail: 'edgar.toml is written, but the audit log did not keep this change.',
-  fix: 'Check that edgard reaches its database.',
-} as const;
-
 /**
  * Keeps one `setting.changed` entry in the audit log per setting a change of edgar.toml changed: its dotted key as the target, and its value before and after.
- * shortcut: written after the file write, outside a transaction, so a crash between the two loses the entry; move into one step if the write ever goes through the database.
  * @param keepAudit The keeper.
  * @param scope Who made the change; the server's own command line is no member.
  * @param before The text the change replaced.
- * @param after The text written.
+ * @param after The text to write.
  * @returns Nothing, or why the entries were not kept.
  */
 async function keepChanges(
@@ -448,7 +454,7 @@ async function keepChanges(
 }
 
 /**
- * Builds the handler that writes a change to edgar.toml through `editSettings` when it parses and names the file's current hash, keeps each changed setting in the audit log, then runs the doctor. edgard reads edgar.toml when it starts, so the report ends with a warning that a restart applies the change; a change the audit log did not keep adds a warning before it, since the file is written either way.
+ * Builds the handler that writes a change to edgar.toml through `editSettings` when it parses and names the file's current hash, after the audit log kept each changed setting, then runs the doctor. A change the audit log cannot keep is refused and the file stays as it was. edgard reads edgar.toml when it starts, so the report ends with a warning that a restart applies the change.
  * @param dependencies The workspace root, the doctor and the audit keeper.
  * @returns The handler.
  */
@@ -456,22 +462,19 @@ export function createSettingsChange(
   dependencies: Pick<SettingsDependencies, 'root' | 'runDoctor'> & AuditKeeping,
 ): Handler<'settingsChange'> {
   return async (input, context) => {
-    const written = await editSettings(dependencies.root, async (saved) => {
-      const base = checkBase(saved, input);
-      return base.ok ? ok(input.content) : base;
-    });
-    if (!written.ok) return written;
-    const kept = await keepChanges(
-      dependencies.keepAudit,
-      context.scope,
-      written.value,
-      input.content,
+    const written = await editSettings(
+      dependencies.root,
+      async (saved) => {
+        const base = checkBase(saved, input);
+        return base.ok ? ok(input.content) : base;
+      },
+      (before, after) => keepChanges(dependencies.keepAudit, context.scope, before, after),
     );
+    if (!written.ok) return written;
     const report = reportOf(await dependencies.runDoctor());
-    const warnings = kept.ok ? [restart] : [unlogged, restart];
     return ok({
       outcome: 'applied',
-      report: { ok: report.ok, checks: [...report.checks.slice(0, 498), ...warnings] },
+      report: { ok: report.ok, checks: [...report.checks.slice(0, 499), restart] },
     });
   };
 }
