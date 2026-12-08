@@ -29,6 +29,7 @@ import { z } from 'zod';
 import { errors } from '../error';
 import { pullTitle } from '../card/body';
 import {
+  noneRanWhy,
   prose,
   pullLink,
   reviewDone,
@@ -461,11 +462,11 @@ async function checked(
 }
 
 /**
- * Whether the checks let the edits be pushed: all passed, or the project lists none.
+ * Whether the checks let the edits be pushed: all passed, or none ran, which is no failure; edits pushed with none run are never worded or handed over as checked, as `outcomeOf` and `handed` say.
  * @param state The revised state.
  * @returns True when the push may go ahead.
  */
-function passed(state: z.infer<typeof Revised>): boolean {
+function pushable(state: z.infer<typeof Revised>): boolean {
   if (state.refusal !== undefined) return false;
   return state.verify?.verdict === 'passed' || state.verify?.verdict === 'no_checks';
 }
@@ -500,7 +501,7 @@ async function committed(
   state: z.infer<typeof Revised>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Revised>, CallFailure>> {
-  if (!passed(state)) return ok(state);
+  if (!pushable(state)) return ok(state);
   const message =
     notDoneOf(state).length === 0
       ? 'Apply the changes asked for in review'
@@ -1063,7 +1064,7 @@ function heldFor(vetting: z.infer<typeof Vetting> | undefined): HeldFor {
 }
 
 /**
- * What happened to the edits: pushed, with why it is held for a person; a question the reviser still had; nothing to push; failing checks, with those that fail on the base commit too and advisory ones kept apart; or another refusal, such as a protected path or a broken check environment.
+ * What happened to the edits: pushed, with why it is held for a person and why no check of Edgar's ran on it when none did; a question the reviser still had; nothing to push; failing checks, with those that fail on the base commit too and advisory ones kept apart; or another refusal, such as a protected path or a broken check environment.
  * @param state The revised state.
  * @returns The outcome.
  */
@@ -1075,6 +1076,7 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
       link,
       held: heldFor(state.vetting),
       standing: standingOf(state.draft),
+      ...(state.verify?.verdict === 'no_checks' ? { noneRan: noneRanWhy(state.project) } : {}),
     };
   }
   if (state.asked !== undefined) return { kind: 'asked', question: state.asked };
@@ -1085,7 +1087,7 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
   const { refusal } = state;
   if (refusal !== undefined && (refusal.code !== 'error_verify_failed' || failing.length === 0))
     return { kind: 'refused', reason: refusal.message };
-  if (state.verify === null || passed(state)) return { kind: 'unchanged' };
+  if (state.verify === null || pushable(state)) return { kind: 'unchanged' };
   const onBase = checks.filter((check) => check.verdict !== 'passed' && check.failsOnBase === true);
   return {
     kind: 'failed',

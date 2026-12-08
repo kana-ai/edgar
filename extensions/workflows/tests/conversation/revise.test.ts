@@ -1109,6 +1109,38 @@ describe('the words a revision says about its pull request', () => {
     );
   });
 
+  test('a revision none of the checks covers is pushed, says no check of mine ran, and hands over that none ran, so the run that opened the pull request never readies it on my checks', async () => {
+    const state = await revisable();
+    const uncovered = [{ name: 'unit', run: 'bun test', paths: ['docs/**'] }];
+    state.project = { ...state.project, checks: uncovered };
+    expect((await drive(flow(state), state, comment)).failure).toBeUndefined();
+    expect(state.log).toContain('forge:commit');
+    const first = replyOf(state).split('\n')[0] ?? '';
+    expect(first).toContain(
+      "No check of mine ran on these edits: none of the project's checks covers the paths it changes.",
+    );
+    expect(first).not.toContain('passed');
+    const pushed = PullPushed.parse(state.handed[0]?.pushed);
+    expect(pushed.verify).toEqual({ verdict: 'no_checks', checks: [] });
+    const parent = world();
+    parent.project = { ...parent.project, ci: 'none' };
+    parent.checks = [[]];
+    parent.pulls = [pushed];
+    parent.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, pushed.head);
+      },
+    ];
+    const built = cardToPr(ports(parent));
+    if (!built.ok) throw new Error(built.error.code);
+    expect((await drive(built.value, parent, card)).failure).toBeUndefined();
+    const marks = parent.log.filter(
+      (entry) => entry === 'forge:ready' || entry === 'forge:toDraft',
+    );
+    expect(marks.at(-1)).toBe('forge:toDraft');
+    expect(parent.edits.at(-1)?.body).toContain('No check of mine ran on the latest push');
+  });
+
   test('on a pull request that is ready now, as the forge has it, the reply says it is decided again once the checks pass, and may become a draft', async () => {
     const state = await revisable();
     state.open = {

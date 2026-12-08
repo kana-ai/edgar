@@ -236,6 +236,17 @@ export interface RanFacts {
 }
 
 /**
+ * Says why none of Edgar's own checks ran on a change its checks did run for: the project lists none, or none of them covers the paths it changes.
+ * @param project The project, for its checks.
+ * @returns The reason.
+ */
+export function noneRanWhy(project: { readonly checks: readonly unknown[] }): string {
+  return project.checks.length === 0
+    ? 'the project lists none'
+    : "none of the project's checks covers the paths it changes";
+}
+
+/**
  * Says in one sentence what Edgar's own checks ran on a change, the one sentence the card comment, the pull request's body, the questions to a person and the verifier all read: each check that ran with its verdict, each that could not run apart, or why none ran, then the test written for the fault when it failed on the base commit.
  * @param facts What ran.
  * @returns The sentence, and whether any check ran on the change.
@@ -260,9 +271,7 @@ export function ranOf(facts: RanFacts): {
       ? 'the head was pushed with no check of mine run on it'
       : couldNot !== ''
         ? couldNot
-        : facts.project.checks.length === 0
-          ? 'the project lists none'
-          : "none of the project's checks covers the paths it changes";
+        : noneRanWhy(facts.project);
   const what = facts.handed === undefined ? 'this change' : 'the latest push';
   const checks =
     ran.length === 0
@@ -1004,13 +1013,14 @@ function leftLine(point: LeftPoint): string {
   }
 }
 
-/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check and how the pull request stands after the push; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
+/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check, how the pull request stands after the push, and why none of Edgar's own checks ran on the edits when none did; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
   | {
       readonly kind: 'pushed';
       readonly link: string;
       readonly held: HeldFor;
       readonly standing: PullStanding;
+      readonly noneRan?: string;
     }
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'asked'; readonly question: string }
@@ -1081,7 +1091,7 @@ const standingText = {
 } as const satisfies Record<PullStanding, string>;
 
 /**
- * The first line of a revise run's reply: what happened to the edits, and, once pushed, that the pull request is decided again only once the checks pass on the pushed commit.
+ * The first line of a revise run's reply: what happened to the edits, and, once pushed, that no check of Edgar's ran on them when none did, and that the pull request is decided again only once the checks pass on the pushed commit.
  * @param outcome What happened to the edits.
  * @returns The line.
  */
@@ -1090,6 +1100,9 @@ function revisedHead(outcome: RevisedOutcome): string {
     case 'pushed':
       return [
         `I pushed the change to ${outcome.link}.`,
+        ...(outcome.noneRan === undefined
+          ? []
+          : [`No check of mine ran on these edits: ${outcome.noneRan}.`]),
         ...heldSentences(outcome.held),
         standingText[outcome.standing],
       ].join(' ');
