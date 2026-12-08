@@ -447,14 +447,14 @@ describe('pullText', () => {
       'A matter of taste, not a defect:',
       'The same as another finding:',
       'Dropped by a second reading, reason not recorded:',
-      'Real defects found outside this change, not fixed here:',
+      'Real defects this change did not cause, not fixed here:',
     ];
     const places = headings.map((heading) => body.indexOf(`\n${heading}\n`));
     expect(places).not.toContain(-1);
     expect(places).toEqual([...places].sort((one, other) => one - other));
     expect(body).not.toContain('Could not be reproduced:');
     expect(body).toContain(
-      'Real defects found outside this change, not fixed here:\n- `lib/guard.ts`: The guard reaches another address.',
+      'Real defects this change did not cause, not fixed here:\n- `lib/guard.ts`: The guard reaches another address.',
     );
     expect(body).toContain(
       '<summary>Code review - 1 round: 0 fixed, 4 dropped, 1 outside this change</summary>',

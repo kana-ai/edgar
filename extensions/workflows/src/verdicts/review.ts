@@ -213,7 +213,8 @@ export interface Settled {
  * @returns The findings to fix and those left for later.
  */
 export function settled(rounds: readonly RoundFacts[], index: number): Settled {
-  const upheld = rounds[index]?.upheld ?? [];
+  const left = leftBefore(rounds, index);
+  const upheld = (rounds[index]?.upheld ?? []).filter((finding) => !left.has(findingKey(finding)));
   const seen = new Set(rounds.slice(0, index).flatMap((round) => round.upheld.map(findingKey)));
   const own = new Set(rounds[0]?.changedPaths ?? []);
   const driving = upheld.some(drives);
@@ -225,16 +226,83 @@ export function settled(rounds: readonly RoundFacts[], index: number): Settled {
 }
 
 /**
- * Lists every finding a round left for later, once by path and summary, oldest first.
+ * Lists the findings a fixer left in each round, by the ids its reply named.
+ * @param round The round.
+ * @returns The findings it left.
+ */
+function leftIn(round: RoundFacts): Finding[] {
+  return round.upheld.filter((finding) => round.left?.includes(finding.id) === true);
+}
+
+/**
+ * Keys the findings a fixer left before a round, which no later round sends to the fixer again.
+ * @param rounds The rounds so far.
+ * @param index Which round, from 0.
+ * @returns Their keys.
+ */
+function leftBefore(rounds: readonly RoundFacts[], index: number): ReadonlySet<string> {
+  return new Set(rounds.slice(0, index).flatMap(leftIn).map(findingKey));
+}
+
+/**
+ * Lists the blockers and majors a fixer left because they did not fit the growth budget or needed a change to the approved design, once by path and summary, oldest first: they stay open, and the change is held for them.
+ * @param rounds The rounds so far.
+ * @returns The findings left open.
+ */
+export function leftOf(rounds: readonly RoundFacts[]): Finding[] {
+  const left = new Map<string, Finding>();
+  for (const finding of rounds.flatMap(leftIn).filter(drives))
+    if (!left.has(findingKey(finding))) left.set(findingKey(finding), finding);
+  return [...left.values()];
+}
+
+/**
+ * Lists what the review leaves open on the pull request: the findings the last round would send to the fixer and the blockers and majors a fixer left, once by path and summary, blockers first.
+ * @param rounds The rounds so far, at least one.
+ * @returns The open findings.
+ */
+export function openOf(rounds: readonly RoundFacts[]): Finding[] {
+  const sent = settled(rounds, rounds.length - 1).fix;
+  const keys = new Set(sent.map(findingKey));
+  const open = [...sent, ...leftOf(rounds).filter((finding) => !keys.has(findingKey(finding)))];
+  const rank = (finding: Finding): number => (finding.severity === 'blocker' ? 0 : 1);
+  return open.toSorted((left, right) => rank(left) - rank(right));
+}
+
+/**
+ * Measures what the change may still grow by before the loop stops for growth: lines over the ratio of round 1's, and files beyond the plan that are not tests.
+ * @param rounds The rounds so far.
+ * @param limits The loop's limits.
+ * @param planPaths The plan's expected paths.
+ * @returns The lines and files left, never below 0.
+ */
+export function budgetOf(
+  rounds: readonly RoundFacts[],
+  limits: Pick<ReviewLimits, 'maxGrowthRatio' | 'maxExtraFiles'>,
+  planPaths: readonly string[],
+): { readonly lines: number; readonly files: number } {
+  const plan = new Set(planPaths);
+  const last = rounds.at(-1);
+  const extra = (last?.changedPaths ?? []).filter((path) => !plan.has(path) && !isTestFile(path));
+  const lines =
+    Math.floor(limits.maxGrowthRatio * (rounds[0]?.diffLines ?? 0)) - (last?.diffLines ?? 0);
+  return { lines: Math.max(0, lines), files: Math.max(0, limits.maxExtraFiles - extra.length) };
+}
+
+/**
+ * Lists every finding a round left for later, and each minor one a fixer left, once by path and summary, oldest first.
  * @param rounds The rounds so far.
  * @returns The findings left for later.
  */
 export function laterOf(rounds: readonly RoundFacts[]): Finding[] {
   const later = new Map<string, Finding>();
+  const leftMinor = rounds.flatMap(leftIn).filter((finding) => !drives(finding));
   rounds.forEach((_round, index) => {
     for (const finding of settled(rounds, index).later)
       if (!later.has(findingKey(finding))) later.set(findingKey(finding), finding);
   });
+  for (const finding of leftMinor)
+    if (!later.has(findingKey(finding))) later.set(findingKey(finding), finding);
   return [...later.values()];
 }
 
@@ -248,7 +316,7 @@ export function blocking(finding: Finding): boolean {
 }
 
 /**
- * Lists the real defects the bouncer found in code the change neither touches nor calls, once by path and summary: those carried across a plan sent back, then each review round's, oldest first, which the run does not fix but never loses.
+ * Lists the real defects the bouncer found that the change did not cause, in code it neither touches nor calls or already on the base commit, once by path and summary: those carried across a plan sent back, then each review round's, oldest first, which the run does not fix but never loses.
  * @param state The run's review rounds and the defects it carried across a plan sent back.
  * @returns The findings.
  */
@@ -259,7 +327,7 @@ export function outsideFindings(state: {
   const seen = new Set<string>();
   const dropped = state.rounds
     .flatMap((round) => round.dropped)
-    .filter((entry) => entry.kind === 'unrelated')
+    .filter((entry) => entry.kind === 'unrelated' || entry.kind === 'preexisting')
     .map((entry) => entry.finding);
   return [...(state.outsideDefects ?? []), ...dropped]
     .filter((finding) => {
@@ -435,7 +503,7 @@ function shrinking(history: readonly RoundFacts[]): boolean {
 }
 
 /**
- * Decides the next review round from recorded facts only, counting only the findings that drive the loop: a round whose upheld findings are all minor or suggestions is clean, and those findings are left for later. Clean wins, then growth, a tree seen before and the same findings again, then the round limit, past which only findings that shrink every round keep the loop going. A round that upheld nothing, as one whose reviewer could not read the change or one that reviewed only a fix, sends no fixer, so the next round reviews the same tree: the tree, the findings and their count are compared only with the rounds that upheld some, while every round counts toward the limit, with the rounds of the plans before a replan, though never so many that a new plan gets no fix round. Takes the plan's paths beside the design's two arguments, since growth is measured against them.
+ * Decides the next review round from recorded facts only, counting only the findings that drive the loop: a round whose upheld findings are all minor or suggestions, or that a fixer left before, is clean, and those findings are left for later or held open. Clean wins, then growth, a tree seen before and the same findings again, then the round limit, past which only findings that shrink every round keep the loop going. A round that upheld nothing, as one whose reviewer could not read the change or one that reviewed only a fix, sends no fixer, so the next round reviews the same tree: the tree, the findings and their count are compared only with the rounds that upheld some, while every round counts toward the limit, with the rounds of the plans before a replan, though never so many that a new plan gets no fix round. Takes the plan's paths beside the design's two arguments, since growth is measured against them.
  * @param history The rounds so far, numbered from 1 in order; anything else is a bug and throws.
  * @param limits The loop's limits.
  * @param planPaths The plan's expected paths.
@@ -450,7 +518,13 @@ export function nextRound(
 ): NextRound {
   if (history.some((facts, index) => facts.round !== index + 1))
     throw new Error('review rounds must be numbered from 1 in order');
-  const driven = history.map((facts) => ({ ...facts, upheld: facts.upheld.filter(drives) }));
+  const driven = history.map((facts, index) => {
+    const left = leftBefore(history, index);
+    const upheld = facts.upheld.filter(
+      (finding) => drives(finding) && !left.has(findingKey(finding)),
+    );
+    return { ...facts, upheld };
+  });
   const last = driven.at(-1);
   if (last === undefined) return { continue: true };
   if (last.unreviewed !== null)

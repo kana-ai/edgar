@@ -520,6 +520,31 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(summary).toContain('Double submit on Enter');
   });
 
+  test('a major the fixer leaves for the budget stays open before merge even when the next round no longer upholds it', async () => {
+    const state = await revisable();
+    state.replies.review = majorFinding;
+    state.replies.bounce = upheldOnce;
+    state.replies.fix = JSON.stringify({
+      changed: 'Nothing: the fix needs a new queue.',
+      left: [{ id: 'f1', cause: 'budget', reason: 'A real fix needs a new submit queue.' }],
+    });
+    state.effects.fix = [
+      (next) => {
+        next.replies.bounce = JSON.stringify({
+          upheld: [],
+          dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
+          risk: 'low',
+          riskReason: 'Only a constant moved',
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    const pushed = PullPushed.parse(state.handed[0]?.pushed);
+    expect(pushed.vetting?.leftOpen?.map((entry) => entry.path)).toEqual(['src/button.ts']);
+  });
+
   test('a minor finding still upheld after the rounds the project allows is pushed held, never blocked, and reported as not done', async () => {
     const state = await revisable();
     state.limits = { ...state.limits, reviewPasses: 2 };

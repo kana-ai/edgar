@@ -1903,6 +1903,38 @@ describe('review loop', () => {
     expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
   });
 
+  test('a major the fixer leaves for the budget is never sent to it again, and the pull request opens ready with it open before merge', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({
+      upheld: [{ id: 'f1', evidence: 'Pressing Enter twice submits twice.', severity: 'major' }],
+      dropped: [],
+      ...rated,
+    });
+    state.replies.fix = JSON.stringify({
+      changed: 'Nothing: the fix needs a new queue.',
+      left: [{ id: 'f1', cause: 'budget', reason: 'A real fix needs a new submit queue.' }],
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.log).not.toContain('forge:toDraft');
+    expect(state.open?.draft).toBe(false);
+    expect(state.drafts[0]?.body).toContain('Double submit on Enter');
+  });
+
+  test('a fixer that leaves findings for any cause but the budget or the design is refused, and the run plans again rather than ending clean', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.replies.fix = JSON.stringify({
+      changed: 'Nothing.',
+      left: [{ id: 'f1', cause: 'hard', reason: 'It looks risky to touch.' }],
+    });
+    state.effects.fix = [fixTo('tree-2', clean)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan').length).toBeGreaterThan(1);
+  });
+
   test('blocking findings run the fixer, then verify and review again until clean, then the verifier', async () => {
     const state = world();
     state.tree = {
@@ -2660,7 +2692,7 @@ describe('the bouncer', () => {
     });
     const disproved = { id: 'f1', kind: 'disproved', reason: 'The guard stops it.' };
     const twin = { id: 'f2', kind: 'duplicate', reason: 'Same root cause.', of: 'f1' };
-    const own = [{ id: 'f1', path: 'src/form.ts', summary: 'The form resets early.' }];
+    const own = [{ id: 'f1', path: 'src/button.ts', summary: 'The form resets early.' }];
     state.replies.bounce = JSON.stringify({
       upheld: [],
       dropped: [disproved, twin],
@@ -2706,16 +2738,55 @@ describe('the bouncer', () => {
     );
     expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
     const opened = comments(state)[0]?.[1] ?? '';
-    expect(opened).toContain('real defect outside this change');
+    expect(opened).toContain('real defect this change did not cause');
     expect(opened).toContain('- Double submit on Enter (src/legacy/date.ts)');
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
       '<summary>Code review - 1 round: 0 fixed, 1 outside this change</summary>',
     );
     expect(body).toContain(
-      'Real defects found outside this change, not fixed here:\n- `src/legacy/date.ts`: Double submit on Enter.',
+      'Real defects this change did not cause, not fixed here:\n- `src/legacy/date.ts`: Double submit on Enter.',
     );
     expect(body).not.toContain('Dropped by a second reading');
+  });
+
+  test('a defect the base commit already has is dropped as preexisting in a file the change touches, never fixed, and named as not caused by the change', async () => {
+    const state = world();
+    const before = {
+      id: 'f1',
+      kind: 'preexisting',
+      reason: `\`bun test button\` fails the same way on ${base.slice(0, 7)}.`,
+    };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [before], ...rated });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.prompts.some((prompt) => prompt.startsWith('Fix each review finding'))).toBe(
+      false,
+    );
+    expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
+    expect(comments(state)[0]?.[1] ?? '').toContain('- Double submit on Enter (src/button.ts)');
+    expect(state.drafts[0]?.body ?? '').toContain(
+      'Real defects this change did not cause, not fixed here:\n- `src/button.ts`: Double submit on Enter.',
+    );
+  });
+
+  test('a preexisting drop that does not name the base commit goes back to the bouncer once, then the finding is upheld and fixed', async () => {
+    const state = world();
+    const before = { id: 'f1', kind: 'preexisting', reason: 'It was already broken.' };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [before], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(
+      state.prompts.filter((prompt) => prompt.includes('did not match the format')),
+    ).toHaveLength(1);
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain('src/button.ts: Double submit on Enter.');
   });
 
   test('a finding in a file the change touches is never dropped as unrelated: it goes back to the bouncer once, then is upheld and fixed', async () => {
@@ -2764,12 +2835,45 @@ describe('the bouncer', () => {
     state.replies.bounce = JSON.stringify({
       upheld: [],
       dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
-      own: [{ id: 'f1', path: 'src/form.ts', summary: 'The form resets before the submit ends.' }],
+      own: [
+        { id: 'f1', path: 'src/button.ts', summary: 'The form resets before the submit ends.' },
+      ],
       ...rated,
     });
     await drive(flow(state), state, team);
     const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
-    expect(fix).toContain('bouncer-f1 src/form.ts: The form resets before the submit ends.');
+    expect(fix).toContain('bouncer-f1 src/button.ts: The form resets before the submit ends.');
+  });
+
+  test('a problem the bouncer found itself in a file the change does not touch is named as outside the change, never fixed', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({
+      upheld: ['f1'],
+      dropped: [],
+      own: [
+        {
+          id: 'o1',
+          path: 'src/legacy/date.ts',
+          severity: 'major',
+          summary: 'The date is parsed in the wrong zone.',
+        },
+      ],
+      ...rated,
+    });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain('src/button.ts: Double submit on Enter.');
+    expect(fix).not.toContain('wrong zone');
+    expect(state.drafts[0]?.body ?? '').toContain(
+      'Real defects this change did not cause, not fixed here:\n- `src/legacy/date.ts`: The date is parsed in the wrong zone.',
+    );
   });
 
   test('the bouncer upholds by id or by id with its evidence, and the evidence reaches the fixer', async () => {
@@ -6195,7 +6299,7 @@ describe('every obstacle in the review loop leads on', () => {
     expect(opened).toContain('- The date is parsed in local time (src/legacy/date.ts)');
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
-      'Real defects found outside this change, not fixed here:\n- `src/legacy/date.ts`: The date is parsed in local time.',
+      'Real defects this change did not cause, not fixed here:\n- `src/legacy/date.ts`: The date is parsed in local time.',
     );
   });
 

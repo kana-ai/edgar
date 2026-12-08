@@ -46,9 +46,23 @@ import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { heard } from './questions';
 
-/** What the fixer answers: what it changed, with a line for the commit for each finding it fixed, which an answer from before those lines leaves out, and a list that does not fit reads as none, never failing the reply, or why it will not fix a finding. */
+/** A finding the fixer left unfixed, by its id, with the cause it gives and why; only `budget` and `design` are causes Edgar takes, and any other is a refusal. */
+const LeftEntry = z.strictObject({
+  id: z.string().min(1).max(100),
+  cause: z.string().max(100),
+  reason: prose(300),
+});
+
+/** The causes for which a fixer may leave a finding: it does not fit what the change may still grow by, or it needs a change to the approved design. */
+const leftCauses: ReadonlySet<string> = new Set(['budget', 'design']);
+
+/** What the fixer answers: what it changed, with a line for the commit for each finding it fixed, which an answer from before those lines leaves out, and a list that does not fit reads as none, never failing the reply, with the findings it left, which an answer from before them leaves out, or why it will not fix a finding. */
 export const FixAnswer = z.union([
-  z.strictObject({ changed: z.string(), fixes: z.array(FixLine).max(upheldLimit).catch([]) }),
+  z.strictObject({
+    changed: z.string(),
+    fixes: z.array(FixLine).max(upheldLimit).catch([]),
+    left: z.array(LeftEntry).max(upheldLimit).optional(),
+  }),
   z.strictObject({ refusal: prose(1000) }),
 ]);
 
@@ -282,7 +296,7 @@ async function stuck(
 }
 
 /**
- * Tells whether a loop that stopped short of clean still ships, since only a blocker blocks shipping: the run planned again as often as it may, and its last review read the change and upholds no blocker, so what is left goes to the verifier listed as open on a held draft instead of ending the run. A review round stops on the tree the checks ran on; a fixer's refusal ships only the tree the last round saved, as `restored` puts back.
+ * Tells whether a loop that stopped short of clean still ships, since only a blocker blocks shipping: the run planned again as often as it may, and its last review read the change and upholds no blocker, so what is left goes to the verifier, listed as open before merge on a pull request ready for review, instead of ending the run. A review round stops on the tree the checks ran on; a fixer's refusal ships only the tree the last round saved, as `restored` puts back.
  * @param state The reviewed state.
  * @returns Whether the change goes on to the evidence before the verifier.
  */
@@ -345,6 +359,13 @@ export function afterFix(
       kind: 'stuck',
       state,
       reason: `My fixer could not fix every finding: ${said.refusal}`,
+    };
+  const loose = (said.left ?? []).filter((entry) => !leftCauses.has(entry.cause));
+  if (loose.length > 0)
+    return {
+      kind: 'stuck',
+      state,
+      reason: `My fixer could not fix every finding: ${loose.map((entry) => `${entry.id}: ${entry.reason}`).join(' ')}`,
     };
   const { verify: _verify, rounds, ...proved } = state;
   return { kind: 'verify', state: { ...proved, rounds: withChanged(rounds, said) } };
@@ -492,13 +513,22 @@ export async function restored(
  */
 function withChanged(
   rounds: z.infer<typeof Reviewed>['rounds'],
-  said: { readonly changed: string; readonly fixes: readonly z.infer<typeof FixLine>[] },
+  said: {
+    readonly changed: string;
+    readonly fixes: readonly z.infer<typeof FixLine>[];
+    readonly left?: readonly z.infer<typeof LeftEntry>[] | undefined;
+  },
 ): z.infer<typeof Reviewed>['rounds'] {
   const changed = cutAtWord(said.changed.trim(), roundChangedLimit);
   const last = rounds.at(-1);
   if (last === undefined) return rounds;
   const fixes = said.fixes.length === 0 ? {} : { fixes: [...said.fixes] };
-  return [...rounds.slice(0, -1), { ...last, ...(changed === '' ? {} : { changed }), ...fixes }];
+  const ids = [...new Set((said.left ?? []).map((entry) => entry.id))].slice(0, 100);
+  const left = ids.length === 0 ? {} : { left: ids };
+  return [
+    ...rounds.slice(0, -1),
+    { ...last, ...(changed === '' ? {} : { changed }), ...fixes, ...left },
+  ];
 }
 
 /**

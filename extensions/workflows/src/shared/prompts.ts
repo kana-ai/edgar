@@ -19,6 +19,7 @@ import {
   rerunnable,
   reviewedTree,
   settled,
+  budgetOf,
   type Finding,
   type RoundFacts,
 } from '../verdicts/review';
@@ -495,7 +496,7 @@ function historyNote(rounds: readonly RoundFacts[]): string {
     `An upheld finding went to the fixer${evidence ? ", with the bouncer's evidence when it fits" : ''}.`,
     ...(dropped
       ? [
-          'A dropped finding was disproved, could not be reproduced, was taste, repeated another finding, or was a real defect in code the change neither touches nor calls, with why: do not raise it again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.',
+          'A dropped finding was disproved, could not be reproduced, was taste, repeated another finding, or was a real defect the change did not cause, in code it neither touches nor calls or already on the base commit, with why: do not raise it again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.',
         ]
       : []),
     ...(waiting
@@ -954,7 +955,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
 }
 
 /**
- * Opens the review prompt: review the whole change, and when the project turns `full_first_review` on, list every finding in round 1, or after a fix review only what the fixer changed since the last round.
+ * Opens the review prompt: review the whole change, and when the project turns `full_first_review` on, list every finding in round 1, or after a fix review only what the fixer changed since the last round, judging each fix and reporting only blockers and majors there.
  * @param state The verified state with the diff.
  * @returns The opening paragraphs.
  */
@@ -962,6 +963,7 @@ function reviewOpening(state: z.infer<typeof Reviewable>): string[] {
   if (state.delta !== undefined)
     return [
       'Review only what changed since the last review round: the fixes for the findings it upheld and every line they changed. Those changes are below, and the checkout holds the rest. Report a finding only on lines these changes touch, or on code they break. Do not edit anything.',
+      'Judge whether each fix removed its finding without breaking the change. Report only blockers and majors on these lines: a minor finding there adds nothing, since it is left for later.',
     ];
   const whole =
     'Review the change against its base commit: its diff is below, and the checkout holds the rest. Do not edit anything.';
@@ -1074,7 +1076,7 @@ function upholdRule(person: boolean): string {
 
 /** The only kinds the bouncer may drop a finding with, each said in plain words, and what a drop without one does. */
 const dropRule =
-  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with the id of a finding you upheld or found yourself in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, never in a file the change touches, which is listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
+  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with the id of a finding you upheld or found yourself in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, never in a file the change touches, which is listed apart and not fixed here; "preexisting" when the base commit already has the defect the same way, also in a file the change touches, naming in the reason the base commit and the command you ran on it, which is listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
 
 /** How a reply marks a finding only a person can check, as card.to-pr's reviewer and the bouncer name it. */
 const personField = '"personCheck"?: true, "personNeeds"?: "access" | "environment"';
@@ -1336,15 +1338,28 @@ export function fixPrompt(state: z.infer<typeof Reviewed>): string {
   return [
     'Fix each review finding listed below in the checkout, most severe first. These are the only findings sent to you: any other the review raised is left for later, so do not fix it. Change only what the findings need; when a blocker or a major needs a file outside the plan, such as code the change calls or depends on, change it too, and Edgar adds it to the plan. A minor or a suggestion is fixed only in the files the change already touches: when one cannot be fixed there, leave it and say so in "changed". Refuse only when a blocker or a major cannot be fixed.',
     planned(state),
+    budgetText(state),
     whole(findings.join('\n'), 'the reviewer'),
     ...earlierChanges(state.rounds),
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     dependencyVersions,
     voice,
-    'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, or {"refusal": string} with the reason when a finding cannot or should not be fixed; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
+    'Reply with one JSON object: {"changed": string, "fixes": [{"id": string, "message": string}], "left": [{"id": string, "cause": "budget" | "design", "reason": string}]} saying what you changed, with each finding you fixed in "fixes" by its id and one line of at most 72 characters for the commit, and each finding you left in "left", or leave "left" out; or {"refusal": string} with the reason when a blocker or a major cannot or should not be fixed for any other cause; your edits stay, and a refusal sends the change back to the planner with your reason and the findings.',
     card(state),
   ].join('\n\n');
+}
+
+/**
+ * Tells the fixer what the change may still grow by before the loop stops for growth, and when it may leave a finding instead of refusing.
+ * @param state The reviewed state.
+ * @returns The paragraph.
+ */
+function budgetText(state: z.infer<typeof Reviewed>): string {
+  const { growthRatio, extraFiles } = state.project.knobs;
+  const limits = { maxGrowthRatio: growthRatio, maxExtraFiles: extraFiles };
+  const budget = budgetOf(state.rounds, limits, state.plan.paths);
+  return `Budget: the whole change may still grow by ${budget.lines} diff lines and ${budget.files} files beyond the plan, not counting tests, before the review loop stops for growth. Make the smallest fix that removes each finding. When a finding does not fit that budget, or needs a change to the approved design, leave it: name it in "left" with cause "budget" or "design" and why in one sentence, and fix the rest. Leaving a finding for any other cause, such as it being hard or risky, is a refusal. A blocker or a major you leave is named under Open before merge on the pull request, a blocker first.`;
 }
 
 /**
