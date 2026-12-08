@@ -429,15 +429,39 @@ describe('the claim before the branch', () => {
     expect(state.log).not.toContain('forge:branch');
   });
 
-  test('never ends a run that already claimed its branch', async () => {
+  /**
+   * Drives a run to its claim and returns the state it claimed with, as a run that parked after its claim comes back with it.
+   * @returns The claimed state.
+   */
+  async function claimedState() {
     const state = world();
-    const workflow = flow(state, minimatch);
-    await drive(workflow, state, team);
-    const claimed = Vetted.parse(state.stored.get('branch'));
+    await drive(flow(state, minimatch), state, team);
+    return Vetted.parse(state.stored.get('branch'));
+  }
+
+  test('a run that comes back to its claim after it claimed ends as covered by a run that claimed the same change meanwhile', async () => {
+    const claimed = await claimedState();
+    expect(claimed.claimed).toBe(true);
     const again = world();
     again.claims = [claimant(minimatch)];
     const driven = await drive(flow(again, minimatch), again, claimed, 'claim');
+    expect(driven.cancelled?.code).toBe('error_change_covered');
+    expect(again.log).not.toContain('forge:branch');
+  });
+
+  test('a run that comes back to its claim after it claimed waits for a run that claimed the same lines differently meanwhile, and pushes only once it is gone', async () => {
+    const claimed = await claimedState();
+    const again = world();
+    again.claims = [claimant(otherMinimatch)];
+    again.effects['overlap-wait'] = [
+      (now) => {
+        expect(now.log).not.toContain('forge:branch');
+        now.claims = [];
+      },
+    ];
+    const driven = await drive(flow(again, minimatch), again, claimed, 'claim');
     expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.slice(0, 2)).toEqual(['claim', 'overlap-wait']);
     expect(again.log).toContain('forge:branch');
   });
 
