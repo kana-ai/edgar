@@ -758,7 +758,10 @@ describe('every judge reads the whole review history', () => {
     expect(prompt).not.toContain('bounce:');
     expect(prompt).not.toContain('names that check or');
     expect(prompt).toContain(
-      "that check's command contains the path the person check is about, or the person check's summary names that command as a whole word, never its why or evidence",
+      "that check's command contains the path the person check is about, or the person check names that command whole, ending at a space, a quote or backtick, the end of the text, or sentence punctuation before a space or the end.",
+    );
+    expect(prompt).toContain(
+      'A check that needs an environment counts only by that path or by its summary naming the command, never by its why or evidence, which name the command that failed for want of that environment; any other check may also name the command in its why or evidence.',
     );
     expect(prompt).toContain("Never lift a check that needs a person's access");
     expect(prompt).toContain("never lift one by a bouncer's attempt");
