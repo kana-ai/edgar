@@ -195,13 +195,16 @@ interface Scope {
 
 /**
  * Tells whether the base commit already has a defect in a file, the one proof that the change did not cause it: a check that fails the same way on the base commit quotes the file among its first failing lines there. Without it a finding is the change's, wherever it is.
- * shortcut: a finding is tied to a check only by its file in the check's quoted first failing lines on the base, at most 300 characters, so a failure quoted past them reads as no proof and the finding stays upheld, and a path inside a longer quoted path, such as `src/x.ts` in `src/x.tsx`, matches too; tie them by the check once a finding names the check that shows it.
+ * shortcut: a finding is tied to a check only by its file in the check's quoted first failing lines on the base, at most 300 characters, so a failure quoted past them reads as no proof and the finding stays upheld, and the file is matched as a whole path, never inside a longer name such as `src/x.tsx`, though an absolute path or a deeper folder ending in the same path, such as `/repo/src/x.ts` or `lib/src/x.ts`, matches too; tie them by the check once a finding names the check that shows it.
  * @param scope What the finding is checked against.
  * @param path The finding's path, written one way.
  * @returns True when the base commit shows a failure in that file.
  */
 function baseProof(scope: Pick<Scope, 'onBase'>, path: string): boolean {
-  return scope.onBase.some((lines) => lines.includes(path));
+  if (path === '') return false;
+  const escaped = path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const whole = new RegExp(`(?:^|[^\\w.-])${escaped}(?![\\w-]|\\.\\w)`);
+  return scope.onBase.some((lines) => whole.test(lines));
 }
 
 /**

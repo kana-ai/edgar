@@ -2937,6 +2937,26 @@ describe('the bouncer', () => {
     expect(fix).toContain('src/button.ts: Double submit on Enter.');
   });
 
+  test('a check failing on the base commit in a longer file name, such as src/button.tsx, is no proof for src/button.ts: the drop goes back once, then the finding is upheld and fixed', async () => {
+    const state = world();
+    failsOnBaseIn(state, 'src/button.tsx');
+    const before = { id: 'f1', kind: 'preexisting', reason: 'It fails the same way on the base.' };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [before], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(
+      state.prompts.filter((prompt) => prompt.includes('did not match the format')),
+    ).toHaveLength(1);
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain('src/button.ts: Double submit on Enter.');
+  });
+
   test('a finding in a file the change does not touch is never dropped as unrelated while no check fails the same way there on the base commit: it goes back to the bouncer once, then is upheld and fixed', async () => {
     const state = world();
     failsOnBaseIn(state, 'src/other.ts');
