@@ -367,6 +367,10 @@ describe('the guard', () => {
     "watch -n 5 'git reset --hard'",
     'busybox git reset --hard',
     'sh -c "bash -c \'timeout 5 git reset --hard\'"',
+    "bash -c -- 'git reset --hard'",
+    "sh -e -c -x 'git reset --hard'",
+    "builtin eval 'git reset --hard'",
+    'builtin command git reset --hard',
   ])(
     'denies %p as the command it really runs, under a policy that allows every other command',
     (command) => {
@@ -381,6 +385,11 @@ describe('the guard', () => {
     "env -iS 'git reset --hard'",
     "env -vS 'git reset --hard'",
     '/usr/bin/env -0S x',
+    'sh',
+    "echo 'git reset --hard' | sh",
+    'sh -s',
+    'bash -s arg < script.txt',
+    'bash -o pipefail',
     'find . -exec git reset --hard',
   ])('refuses %p, whose command it cannot read', (command) => {
     const called = callsOf({ callId: 'c', tool: 'shell', input: { command } });
@@ -393,15 +402,19 @@ describe('the guard', () => {
     expect(called.ok ? undefined : called.error.code).toBe('error_shell_unparseable');
   });
 
-  test.each(['command -v npm', 'command -V git', 'git status', 'bash script.sh', 'env'])(
-    'allows %p, which runs no denied command',
-    (command) => {
-      const called = callsOf({ callId: 'c', tool: 'shell', input: { command } });
-      expect(
-        called.ok ? called.value.map((call) => decide(open, call)) : ['refused'],
-      ).not.toContain('deny');
-    },
-  );
+  test.each([
+    'command -v npm',
+    'command -V git',
+    'git status',
+    'bash script.sh',
+    'bash --version',
+    'env',
+  ])('allows %p, which runs no denied command', (command) => {
+    const called = callsOf({ callId: 'c', tool: 'shell', input: { command } });
+    expect(called.ok ? called.value.map((call) => decide(open, call)) : ['refused']).not.toContain(
+      'deny',
+    );
+  });
 
   test('still allows only the exact command an allow rule names, never a file of that name by its path', () => {
     const allowGit: PermissionPolicy = {

@@ -63,6 +63,7 @@ const wrappers: ReadonlyMap<string, Wrapper> = new Map([
     },
   ],
   ['busybox', plain],
+  ['builtin', plain],
 ]);
 
 /** The shells whose `-c` runs a string as a shell line, with their options that take a value. */
@@ -160,7 +161,7 @@ function lexed(line: string, depth: number): RealCommands | undefined {
 }
 
 /**
- * Reads what a shell runs: the string after `-c`, or a short option cluster holding `c`, as a shell line; a shell with no `-c` runs a script and is judged as it is.
+ * Reads what a shell runs: with `-c`, alone or in a short cluster, the first word after its options as a shell line; with a script, the shell as it is; with `-s` or no script, its input, which the guard cannot read.
  * @param words The shell's words, its name first.
  * @param valued The shell's options that take a value.
  * @param depth How deep the shell is nested.
@@ -172,15 +173,25 @@ function shellString(
   depth: number,
 ): RealCommands | undefined {
   let index = 1;
-  while (index < words.length && /^[-+]./.test(words[index] ?? '')) {
+  let string = false;
+  let input = false;
+  while (index < words.length) {
     const word = words[index] ?? '';
-    if (/^-[a-zA-Z]+$/.test(word) && word.includes('c')) {
-      const line = words[index + 1];
-      return line === undefined ? undefined : lexed(line, depth);
+    if (word === '--') {
+      index += 1;
+      break;
+    }
+    if (!/^[-+]./.test(word)) break;
+    if (word === '--version' || word === '--help') return plainly(words);
+    if (/^-[a-zA-Z]+$/.test(word)) {
+      string ||= word.includes('c');
+      input ||= word.includes('s');
     }
     index += valued.has(word) ? 2 : 1;
   }
-  return plainly(words);
+  const next = words[index];
+  if (string) return next === undefined ? undefined : lexed(next, depth);
+  return input || next === undefined ? undefined : plainly(words);
 }
 
 /**
@@ -211,7 +222,7 @@ function found(words: readonly string[], depth: number): RealCommands | undefine
 
 /**
  * Reads what one command of a shell line really runs, so a rule matches `timeout 20 curl`, `sh -c 'curl'`, `xargs curl` or `find -exec curl` as `curl`: the leading assignments dropped, each wrapper with its options, a shell's `-c` string, `eval`, `watch` and `flock -c` read as shell lines, and `find` actions; `command -v` only looks a name up.
- * shortcut: a wrapper is known by its name in the tables above; one whose command cannot be read, such as `env -S`, is refused, and a command the tables do not name is judged as it is.
+ * shortcut: a wrapper is known by its name in the tables above; one whose command cannot be read, such as `env -S` or a shell reading its input, is refused, and a command the tables do not name is judged as it is. Not read, so the network sandbox stays their boundary: script files the session writes (`bash x.sh`, `./x.sh`, `. x`), interpreters (`python -c`, `node -e`), and other spellings of a command a rule names (`npm ci` for `npm install`).
  * @param words The command's words.
  * @param depth How deep it is nested; none at the top.
  * @returns The commands, or undefined when the guard cannot read what runs.
