@@ -2430,6 +2430,28 @@ describe('a check only a person can run', () => {
     return built.value;
   }
 
+  test('a held draft on a forge that cannot close a pull request offers only to mark it ready, and never says it may close it', async () => {
+    const state = world();
+    state.pulls = [heldPush(later)];
+    state.effects.merge = [
+      (next) => {
+        next.heads.set(`edgar/${run}`, later);
+        next.replies.revet = JSON.stringify(hold);
+      },
+    ];
+    const driven = await drive(unclosing(state), state, team);
+    expect(driven.waiting).toBe('held');
+    const asked = heldQuestions(state);
+    expect(asked.map((question) => question.options.map((option) => option.optionId))).toEqual([
+      ['mark_ready'],
+    ]);
+    expect(asked[0]?.prompt).not.toContain('close');
+    const comments = state.owed.filter((write) => write.slot.includes(':held:'));
+    expect(comments).toHaveLength(1);
+    expect(JSON.stringify(comments)).toContain('Checked, mark it ready');
+    expect(JSON.stringify(comments)).not.toContain('Close the pull request');
+  });
+
   test('close it on a forge that cannot close a pull request goes back to the merge wait with the end the question kept', async () => {
     const state = await heldDraft();
     const held = PullWatch.parse(state.stored.get('held'));
