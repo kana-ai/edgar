@@ -270,9 +270,9 @@ describe('releases', () => {
   test("lists a card whose merge a held draft's question heard, as one the merge wait heard", async () => {
     const answer = await releases({ project: 'delta', limit: 10 }, viewer);
     if (!answer.ok) throw new Error(`the releases were refused: ${answer.error.code}`);
-    expect(answer.value.releases.flatMap((release) => release.notes.map((note) => note.runId))).toEqual([
-      heldMerged,
-    ]);
+    expect(
+      answer.value.releases.flatMap((release) => release.notes.map((note) => note.runId)),
+    ).toEqual([heldMerged]);
   });
 
   test('pages through the releases, newest first', async () => {

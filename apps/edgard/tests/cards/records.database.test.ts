@@ -2507,23 +2507,26 @@ describe('the claims port', () => {
     ]);
   });
 
-  test.each(['merge', 'held'])('never lists a run whose pull request merged at the %s wait and that waits for the deploy', async (wait) => {
-    const project = await seedProject(fresh.database, `claims-merged-${wait}`);
-    const asking = await changing(project, `m-own-${wait}`);
-    const deploying = await changing(project, `m-deploying-${wait}`, { minutes: 30 });
-    await transaction(fresh.database, async (open) => ok(await claimIn(open, deploying)));
-    await seedStep(fresh.database, deploying, {
-      name: wait,
-      seq: 2,
-      stage: 8,
-      kind: 'wait',
-      status: 'succeeded',
-      started_at: new Date(),
-      finished_at: new Date(),
-      output: { state: 'merged', number: 3, url: 'https://example.com/octo/web/pull/3' },
-    });
-    expect(await claimsSeen(asking)).toEqual([]);
-  });
+  test.each(['merge', 'held'])(
+    'never lists a run whose pull request merged at the %s wait and that waits for the deploy',
+    async (wait) => {
+      const project = await seedProject(fresh.database, `claims-merged-${wait}`);
+      const asking = await changing(project, `m-own-${wait}`);
+      const deploying = await changing(project, `m-deploying-${wait}`, { minutes: 30 });
+      await transaction(fresh.database, async (open) => ok(await claimIn(open, deploying)));
+      await seedStep(fresh.database, deploying, {
+        name: wait,
+        seq: 2,
+        stage: 8,
+        kind: 'wait',
+        status: 'succeeded',
+        started_at: new Date(),
+        finished_at: new Date(),
+        output: { state: 'merged', number: 3, url: 'https://example.com/octo/web/pull/3' },
+      });
+      expect(await claimsSeen(asking)).toEqual([]);
+    },
+  );
 
   test('logs a claim whose stored lines cannot be read, and reads it as changing no file', async () => {
     const project = await seedProject(fresh.database, 'claims-unreadable');

@@ -106,7 +106,13 @@ describe('heardLabelsOf', () => {
       outcome: 'merged',
       startedAt: '2026-11-30T01:12:00Z',
     });
-    const held = { id: 'held', label: 'held', state: 'done', kind: 'tool', span: { start: 0, end: 600 } };
+    const held = {
+      id: 'held',
+      label: 'held',
+      state: 'done',
+      kind: 'tool',
+      span: { start: 0, end: 600 },
+    };
     const stage = { id: 'merge', label: 'Merge', state: 'done', number: 9, steps: [held] };
     const timeline = Timeline.parse({ now: 700, stages: [stage] });
     expect(heardLabelsOf(run, timeline, 'UTC').get('held')).toBe('Merged at 01:22');
