@@ -335,6 +335,7 @@ describe('the claim before the branch', () => {
     expect(driven.reached).not.toContain('overlap-wait');
     expect(state.notified.map((entry) => entry.key)).toEqual(['pulls_ready']);
     expect(state.drafts).toHaveLength(1);
+    expect(state.log.filter((line) => line === 'unchecked:error_wait_released')).toHaveLength(1);
   });
 
   test('goes on to review after waiting 3 days before it, and claims nothing there', async () => {
@@ -394,6 +395,7 @@ describe('the claim before the branch', () => {
     expect(driven.cancelled).toBeUndefined();
     expect(driven.reached).toContain('overlap-wait');
     expect(state.drafts).toHaveLength(1);
+    expect(state.log.filter((line) => line === 'unchecked:error_wait_released')).toHaveLength(1);
   });
 
   test('never ends a yarn resolution as covered by an open run that upgrades eight other packages in the neighbouring lines', async () => {

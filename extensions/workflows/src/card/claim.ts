@@ -243,6 +243,21 @@ export function overlapBudget(
 }
 
 /**
+ * Notes on the run's log, by its title, each run or pull request it waited for, once the run goes on after the wait with nothing left holding it, so the log names what let it go.
+ * @param ports The ports.
+ * @param context The step's context.
+ * @param waited What held the run when it last waited.
+ */
+export function released(
+  ports: CardPorts,
+  context: LocalContext,
+  waited: readonly { readonly title: string }[],
+): void {
+  for (const { title } of waited)
+    ports.unchecked(context, problem(errors, 'error_wait_released', { title }));
+}
+
+/**
  * Sends a run that no other change covers on: to the branch, with its claim, when no open run changes its lines differently or the run's overlap waits ran out, which keeps them for the pull request to name; otherwise to the wait, as `overlapBudget` counts it.
  * @param ports The ports.
  * @param state The vetted state.
@@ -299,6 +314,7 @@ export async function claimed(
   if (state.claimed === true) return ok(new Jump('branch', state));
   const found = await covering(ports, context, state, state.rounds.at(-1)?.hunks ?? []);
   if (found instanceof Jump) return ok(found);
+  if (found.length === 0) released(ports, context, state.waiting?.near ?? []);
   const { moved: _moved, pending: _pending, ...rest } = state;
   return ok(onward(ports, rest, found));
 }
@@ -328,6 +344,7 @@ export async function earlyClaimed(
   if (hunks === undefined || hunks.length === 0) return ok(new Jump('stage-review', rest));
   const found = await covering(ports, context, state, hunks);
   if (found instanceof Jump) return ok(found);
+  if (found.length === 0) released(ports, context, waiting?.near ?? []);
   const wait = waitOf(ports, waiting, found);
   const budget = overlapBudget(ports, state, wait !== undefined);
   const kept = { ...rest, ...budget.kept };
