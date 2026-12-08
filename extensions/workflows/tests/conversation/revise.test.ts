@@ -629,6 +629,21 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.handed[0]?.pushed).toHaveProperty('vetting.leftOpen', []);
   });
 
+  test('a revision whose review upholds only a minor finding is clean: it is pushed with nothing left open, never held for that finding', async () => {
+    const state = await revisable();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', severity: 'minor', summary: 'Logs the click twice.' },
+      ],
+    });
+    state.replies.bounce = upheldOnce;
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toEqual([]);
+    expect(state.log).toContain('forge:commit');
+    expect(state.handed[0]?.pushed).toHaveProperty('vetting.leftOpen', []);
+  });
+
   test('hands nothing over when nothing was pushed', async () => {
     const state = await revisable();
     state.verifyExit = { exitCode: 1, timedOut: false };
