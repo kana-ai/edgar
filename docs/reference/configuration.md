@@ -435,7 +435,7 @@ Caching is the command's own job: key what it builds by what it is built from, s
 
 ### [[checks]]
 
-At most 20. The shell commands run in the checkout before a pull request opens. Without any, `edgar doctor` warns that pull requests open with no test run first.
+At most 20. The shell commands run in the checkout before a pull request opens. Without any, `edgar doctor` warns that pull requests open with no test run first, and it warns too when every check sets `paths`, since a change outside them runs no check.
 
 | Key               | Type                    | Default             | Meaning                                                                                                                           |
 | ----------------- | ----------------------- | ------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
