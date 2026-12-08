@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { ok, type OpenPull } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { cardToPr } from '../../src/card/workflow';
+import { Planned } from '../../src/shared/state';
 import { ports, drive, world, type World } from '../shared/world';
 
 /** The requirements file both runs change. */
@@ -217,6 +218,31 @@ describe('the check after the plan against earlier open runs', () => {
       },
     });
     expect(state.stored.get('slot')).not.toHaveProperty('holding');
+  });
+
+  test('records at most 10 holders with each title cut to 1000 characters and their full count, and still waits', async () => {
+    const state = world();
+    const many = Array.from({ length: 11 }, (_unused, index) => ({
+      ...earlier,
+      title: index === 0 ? 'x'.repeat(1001) : `Upgrade ${index}`,
+      key: `ACME-${index}`,
+      url: `https://example.com/tracker/ACME-${index}`,
+    }));
+    state.effects['plan-overlap-wait'] = [
+      (now) => {
+        now.others = [];
+      },
+    ];
+    const workflow = flow(state, { reason: 'Raise the floors.' });
+    state.others = many;
+    const driven = await drive(workflow, state, finding);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).toContain('plan-overlap-wait');
+    expect(driven.reached).toContain('slot');
+    const holding = Planned.parse(state.stored.get('plan-overlap-wait')).holding;
+    expect(holding?.by).toHaveLength(10);
+    expect(holding?.by[0]?.title).toBe('x'.repeat(1000));
+    expect(holding?.total).toBe(11);
   });
 
   test('records the run triage waited for as named, and a run that shares only a fix target by that target', async () => {

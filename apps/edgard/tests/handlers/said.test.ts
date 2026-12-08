@@ -127,6 +127,28 @@ describe('summaryOf', () => {
     expect(summaryOf({ ...wait, input: { plan: {} } })).toBeUndefined();
   });
 
+  test('a finished wait on other work says it no longer waits, and a cut list says how many held it', () => {
+    const by = [{ title: 'Upgrade docling', why: 'named' }];
+    const finished = stepRecord({
+      name: 'plan-overlap-wait',
+      kind: 'wait',
+      display: 'tool',
+      status: 'succeeded',
+      input: { holding: { until: '2026-01-02T03:34:05.000Z', by } },
+    });
+    expect(summaryOf(finished)?.lines).toEqual(['Waited for another run or pull request.']);
+    const cut = stepRecord({
+      name: 'plan-overlap-wait',
+      kind: 'wait',
+      display: 'tool',
+      status: 'waiting',
+      input: { holding: { until: '2026-01-02T03:34:05.000Z', by, total: 30 } },
+    });
+    expect(summaryOf(cut)?.lines).toEqual([
+      'Held by 30 other runs or pull requests, 1 shown. Checks again at 2026-01-02T03:34:05.000Z.',
+    ]);
+  });
+
   test('implement names its test and the command that runs it', () => {
     const named = { test: { name: 'TestHeaderTimeout', run: 'go test ./sidecar' } };
     expect(summaryOf(agent('implement', named))?.lines).toEqual([

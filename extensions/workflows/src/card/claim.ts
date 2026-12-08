@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { ok, problem, type CallFailure, type Result } from '@edgar/core';
-import { Jump, type LocalContext } from '@edgar/engine';
+import { clipUnits, Jump, type LocalContext } from '@edgar/engine';
 import { z } from 'zod';
 import { errors } from '../error';
 import { coveredText, landedText, openCoveredText } from '../shared/messages';
@@ -8,7 +8,9 @@ import type { CardPorts } from '../shared/ports';
 import {
   changedFilesLimit,
   changedRangesLimit,
+  holderLinkLimit,
   holdersLimit,
+  holderTitleLimit,
   nearLimit,
   Planned,
   Reviewable,
@@ -248,7 +250,18 @@ export function overlapBudget(
 }
 
 /**
- * What a wait on other work records for the run page: each run or pull request that holds the run, the first `holdersLimit` of them, and when the wait checks again.
+ * Cuts a holder's title and link to what the record keeps, never splitting a character.
+ * @param holder The holder.
+ * @returns The holder as the record keeps it.
+ */
+function clipped(holder: Holder): Holder {
+  const { title, link, why } = holder;
+  const kept = link === undefined ? {} : { link: clipUnits(link, holderLinkLimit) };
+  return { title: clipUnits(title, holderTitleLimit), ...kept, why };
+}
+
+/**
+ * What a wait on other work records for the run page: each run or pull request that holds the run, the first `holdersLimit` of them with their titles and links cut to what the record keeps, how many there were when that cut any, and when the wait checks again.
  * @param ports The ports, for the time.
  * @param seconds How long the wait lasts before it checks again.
  * @param by What holds the run.
@@ -260,18 +273,30 @@ export function heldOf(
   by: readonly Holder[],
 ): z.infer<typeof Held> {
   const until = new Date(ports.now().getTime() + seconds * 1000).toISOString();
-  return { until, by: by.slice(0, holdersLimit) };
+  const kept = by.slice(0, holdersLimit).map(clipped);
+  return by.length > holdersLimit ? { until, by: kept, total: by.length } : { until, by: kept };
 }
 
 /**
- * Names an earlier run that holds a wait by its card: its title, its link, else its key, and why.
+ * Names an earlier run that holds a wait by its card, as the record keeps it: its title, its link, else its key, and why.
  * @param other The earlier run's card.
  * @param why Why it holds the run.
  * @returns The holder.
  */
 export function runHolder(other: OtherCard, why: HoldReason): Holder {
   const link = other.url ?? other.key;
-  return { title: other.title, ...(link === undefined ? {} : { link }), why };
+  return clipped({ title: other.title, ...(link === undefined ? {} : { link }), why });
+}
+
+/**
+ * Whether a recorded holder is this earlier run's card, by the same name `runHolder` records: its link, else its key, else its title.
+ * @param holder The recorded holder.
+ * @param other The earlier run's card.
+ * @returns True when it is.
+ */
+export function sameRun(holder: Holder, other: OtherCard): boolean {
+  const named = runHolder(other, holder.why);
+  return (named.link ?? named.title) === (holder.link ?? holder.title);
 }
 
 /**

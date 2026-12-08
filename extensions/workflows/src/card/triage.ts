@@ -21,7 +21,7 @@ import {
 import type { CardPorts } from '../shared/ports';
 import { closable, closedInPart, closeOffered, closed } from './close';
 import { handedOver } from './move';
-import { heldOf, overlapBudget, overlapCheckSeconds, released, runHolder } from './claim';
+import { heldOf, overlapBudget, overlapCheckSeconds, released, runHolder, sameRun } from './claim';
 import { closeChecked, closeFields, disproof, isFinding, unconfirmedCommits } from './proof';
 import { forgeOf } from './push';
 import {
@@ -608,7 +608,7 @@ async function acting(
   const { acted, why } = taken;
   switch (acted) {
     case 'work':
-      return ok(await heldOrWorked(ports, context, seen, verdict, why));
+      return heldOrWorked(ports, context, seen, verdict, why);
     case 'person':
       return ok(await personHandled(ports, context, seen, verdict, reply.proven === true));
     case 'nothing':
@@ -647,29 +647,33 @@ function waitFor(
 const linkPattern = /https?:\/\/[^\s<>()[\]{}"'`]+/g;
 
 /**
- * The live earlier run a scanner finding's "nothing" names when Edgar refuses it for want of a fact it could check: the card it names exactly in its own "run", or by an exact link in its reason, as `namesCard` reads a name, among the open cards read afresh, whose run has opened no pull request yet; none for any other answer.
+ * The live earlier run a scanner finding's "nothing" names when Edgar refuses it for want of a fact it could check: the card it names exactly in its own "run", or by an exact link in its reason, as `namesCard` reads a name, among the open cards read afresh, whose run has opened no pull request yet; none for any other answer, and none for a replay, which is never held.
  * @param ports The ports.
  * @param context The step's context, whose transaction the read joins.
  * @param seen The state.
  * @param verdict Triage's decision.
- * @returns The named card, or undefined.
+ * @returns The named card, undefined, or the failure to tell a replay.
  */
 async function namedLive(
   ports: CardPorts,
   context: LocalContext,
   seen: z.infer<typeof Seen>,
   verdict: TriageVerdict,
-): Promise<OtherCard | undefined> {
+): Promise<Result<OtherCard | undefined, CallFailure>> {
   if (verdict.decision !== 'nothing' || !isFinding(seen) || verdict.facts.length > 0)
-    return undefined;
+    return ok(undefined);
   const links = [...verdict.reason.matchAll(linkPattern)].map(([link]) =>
     link.replace(/[.,;:!?]+$/, ''),
   );
   const names = [...(verdict.run === undefined ? [] : [verdict.run]), ...links];
-  if (names.length === 0) return undefined;
+  if (names.length === 0) return ok(undefined);
+  const replay = await ports.replay(context);
+  if (!replay.ok || replay.value) return replay.ok ? ok(undefined) : replay;
   const others = await ports.others(context);
-  return others.find(
-    (other) => other.pull === undefined && names.some((name) => namesCard(other, name)),
+  return ok(
+    others.find(
+      (other) => other.pull === undefined && names.some((name) => namesCard(other, name)),
+    ),
   );
 }
 
@@ -680,7 +684,7 @@ async function namedLive(
  * @param seen The state.
  * @param verdict Triage's decision.
  * @param why The reason the worked card carries.
- * @returns The jump to the wait, or on to the analysis or the plan.
+ * @returns The jump to the wait, or on to the analysis or the plan, or the failure to tell a replay.
  */
 async function heldOrWorked(
   ports: CardPorts,
@@ -688,20 +692,27 @@ async function heldOrWorked(
   seen: z.infer<typeof Seen>,
   verdict: TriageVerdict,
   why: string,
-): Promise<Jump<'analyze' | 'plan' | 'named-wait', z.infer<typeof Triaged | typeof Seen>>> {
+): Promise<
+  Result<
+    Jump<'analyze' | 'plan' | 'named-wait', z.infer<typeof Triaged | typeof Seen>>,
+    CallFailure
+  >
+> {
   const named = await namedLive(ports, context, seen, verdict);
-  const budget = overlapBudget(ports, seen, named !== undefined);
-  if (named !== undefined && budget.waits) {
+  if (!named.ok) return named;
+  const budget = overlapBudget(ports, seen, named.value !== undefined);
+  if (named.value !== undefined && budget.waits) {
     const { overlapWaited: _waited, overlapFrom: _from, ...rest } = seen;
-    const holding = heldOf(ports, overlapCheckSeconds, [runHolder(named, 'named')]);
-    return new Jump('named-wait', { ...rest, ...budget.kept, holding });
+    const holding = heldOf(ports, overlapCheckSeconds, [runHolder(named.value, 'named')]);
+    return ok(new Jump('named-wait', { ...rest, ...budget.kept, holding }));
   }
   const facts = [...verdict.facts];
-  return worked(ports, context, { ...seen, ...namedOf(verdict), reason: why, replan: null, facts });
+  const state = { ...seen, ...namedOf(verdict), reason: why, replan: null, facts };
+  return ok(await worked(ports, context, state));
 }
 
 /**
- * After the wait on a live earlier run a refused decline named: reads the project's other open cards again; while that run is still open with no pull request, waits again, within the overlap days `overlapBudget` counts; once it opened its pull request or ended, or the days are spent, goes back to triage with the cards read again, with no record of the wait left, noting on the run's log a run that let it go.
+ * After the wait on a live earlier run a refused decline named: reads the project's other open cards again; while that run is still open with no pull request, waits again, within the overlap days `overlapBudget` counts; once it opened its pull request or ended, or the days are spent, goes back to triage with the cards read again, with no record of the wait left, noting on the run's log a run that let it go; the run is matched by the same name the wait recorded, as `sameRun` says.
  * @param ports The ports.
  * @param context The step's context, whose transaction the read joins.
  * @returns The jump back to triage or to the wait, or the failure.
@@ -716,9 +727,7 @@ export async function namedAgain(
   const others = [...(await ports.others(context))];
   const named = holding?.by ?? [];
   const holders = named.filter((holder) =>
-    others.some(
-      (other) => other.pull === undefined && namesCard(other, holder.link ?? holder.title),
-    ),
+    others.some((other) => other.pull === undefined && sameRun(holder, other)),
   );
   const budget = overlapBudget(ports, stored.value, holders.length > 0);
   const kept = { ...rest, ...budget.kept, others };

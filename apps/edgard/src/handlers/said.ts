@@ -331,14 +331,19 @@ export function holdersText(count: number): string {
 }
 
 /**
- * Says what a timed wait on other work waits for: each run or pull request with its link, why it holds the run, and when the wait checks again.
+ * Says what a timed wait on other work waits for: how many runs or pull requests hold it and how many are listed when the record cut some, each listed one with its link and why it holds the run, and, while it still waits, when it checks again.
  * @param held What the wait recorded.
+ * @param waiting Whether the wait is still under way.
  * @returns The summary.
  */
-function heldSaid(held: z.output<typeof Held>): Summary {
-  const { until, by } = held;
+function heldSaid(held: z.output<typeof Held>, waiting: boolean): Summary {
+  const { until, by, total = by.length } = held;
+  const shown = total > by.length ? `, ${by.length} shown` : '';
+  const line = waiting
+    ? `Held by ${holdersText(total)}${shown}. Checks again at ${until}.`
+    : `Waited for ${holdersText(total)}${shown}.`;
   return said(
-    [`Held by ${holdersText(by.length)}. Checks again at ${until}.`],
+    [line],
     by.map((holder) => ({
       text: `${holder.title}${holder.link === undefined ? '' : ` (${holder.link})`}: ${holdWords[holder.why]}`,
     })),
@@ -352,7 +357,7 @@ function heldSaid(held: z.output<typeof Held>): Summary {
  */
 export function summaryOf(step: Step): Summary | undefined {
   const held = waitHeld(step);
-  if (held !== undefined) return heldSaid(held);
+  if (held !== undefined) return heldSaid(held, step.status === 'waiting');
   const agent = agentReaders.get(step.name);
   if (agent === undefined) return stateReaders.get(step.name)?.(step.output);
   const reply = Reply.safeParse(step.output);

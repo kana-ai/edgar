@@ -817,6 +817,102 @@ describe('a refused "nothing" on a scanner finding that names a live earlier run
     expect(state.stored.get('plan')).toMatchObject({ overlapWaited: 3600 + 4 * 24 * 3600 });
   });
 
+  test('goes back to triage once the named run ends during the wait, and names it on the log once', async () => {
+    const state = live({ run: earlier.url });
+    state.effects['named-wait'] = [
+      (next) => {
+        next.others = [];
+      },
+    ];
+    const driven = await drive(flow(state), state, scanned);
+    expect(driven.failure).toBeUndefined();
+    const wait = driven.reached.indexOf('named-wait');
+    expect(driven.reached.slice(wait, wait + 3)).toEqual(['named-wait', 'named-again', 'triage']);
+    expect(driven.reached.filter((name) => name === 'named-wait')).toHaveLength(1);
+    expect(driven.reached).toContain('plan');
+    expect(state.log.filter((line) => line === 'unheld:error_wait_released')).toHaveLength(1);
+  });
+
+  test('keeps waiting on a named run with a long title and no link or key, checking without triaging again', async () => {
+    const state = world();
+    const untitled = { title: 'y'.repeat(700), targets: earlier.targets, paths: earlier.paths };
+    state.others = [untitled];
+    state.replies.triage = JSON.stringify({
+      decision: 'nothing',
+      reason: 'My earlier run already upgrades docling.',
+      facts: [],
+      run: 'y'.repeat(600),
+    });
+    state.effects['named-wait'] = [
+      (next) => {
+        next.now = new Date(next.now.getTime() + 3600 * 1000);
+      },
+      (next) => {
+        next.others = [{ ...untitled, pull }];
+      },
+    ];
+    const driven = await drive(flow(state), state, scanned);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached.filter((name) => name === 'named-wait')).toHaveLength(2);
+    expect(driven.reached.filter((name) => name === 'triage')).toHaveLength(2);
+  });
+
+  test('never waits for a replay', async () => {
+    const state = live({ run: earlier.url });
+    state.replay = true;
+    const driven = await drive(flow(state), state, scanned);
+    expect(driven.reached).not.toContain('named-wait');
+    expect(driven.reached).toContain('plan');
+  });
+
+  test('a "work" whose reason links the live run plans at once', async () => {
+    const state = live({});
+    state.replies.triage = JSON.stringify({
+      decision: 'work',
+      reason: `Not covered by ${earlier.url}.`,
+      facts: [],
+    });
+    const driven = await drive(flow(state), state, scanned);
+    expect(driven.reached).not.toContain('named-wait');
+    expect(driven.reached).toContain('plan');
+  });
+
+  test.each([
+    ['a scanner finding', () => scanned],
+    ['a card that is not a scanner finding', () => team],
+  ])(
+    'a "nothing" on %s refused for a commit Edgar could not confirm plans, even naming the live run',
+    async (_name, card) => {
+      const state = live({});
+      state.replies.triage = JSON.stringify({
+        decision: 'nothing',
+        reason: `Already fixed by ${earlier.url}.`,
+        facts: [{ kind: 'commit', repository: 'octo/example', sha: 'e'.repeat(40) }],
+        run: earlier.url,
+      });
+      const driven = await drive(flow(state), state, card());
+      expect(driven.cancelled).toBeUndefined();
+      expect(driven.reached).not.toContain('named-wait');
+      expect(driven.reached).toContain('plan');
+    },
+  );
+
+  test('a "nothing" on a card that is not a scanner finding, worked because it says the code is elsewhere, plans even naming the live run', async () => {
+    const state = live({});
+    const elsewhere = JSON.stringify({
+      decision: 'nothing',
+      reason: `The code is elsewhere; see ${earlier.url}.`,
+      facts: [],
+      run: earlier.url,
+      elsewhere: true,
+    });
+    state.replies.triage = elsewhere;
+    const driven = await drive(flow(state), state, team);
+    expect(state.log.filter((entry) => entry === 'agent:triage')).toHaveLength(2);
+    expect(driven.reached).not.toContain('named-wait');
+    expect(driven.reached).toContain('plan');
+  });
+
   test.each([
     ['ended', []],
     ['opened its pull request', [{ ...earlier, pull }]],

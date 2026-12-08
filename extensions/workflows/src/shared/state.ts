@@ -263,19 +263,26 @@ export const HoldReason = z.enum([
 /** Why a run or pull request holds a waiting run. */
 export type HoldReason = z.infer<typeof HoldReason>;
 
+/** The longest title a holder keeps. */
+export const holderTitleLimit = 1000;
+
+/** The longest link a holder keeps. */
+export const holderLinkLimit = 2000;
+
 /** One run or pull request a wait waits for: a run by its card's title and link, or its key when it has no link, a pull request by its title and link, and why it holds the run. */
 export const Holder = z.strictObject({
-  title: z.string().max(1000),
-  link: z.string().max(2000).exactOptional(),
+  title: z.string().max(holderTitleLimit),
+  link: z.string().max(holderLinkLimit).exactOptional(),
   why: HoldReason,
 });
 /** One run or pull request a wait waits for. */
 export type Holder = z.infer<typeof Holder>;
 
-/** What a timed wait on other work waits for, which the run page shows on the wait: each run or pull request that holds it, and when it checks again. */
+/** What a timed wait on other work waits for, which the run page shows on the wait: each run or pull request that holds it, the first `holdersLimit` of them, how many held it when that cut any, and when it checks again. */
 export const Held = z.strictObject({
   until: z.iso.datetime(),
   by: z.array(Holder).max(holdersLimit),
+  total: z.int().min(1).exactOptional(),
 });
 
 /** After the card was marked seen: the run input, the project, and the project's other open cards Edgar has runs for, so triage can spot a duplicate, the project's pull requests merged or closed lately that touch what the card fixes, and the open pull requests of the workspace's repositories, each read after it, and the other projects a finding can be moved to; a state stored before any was read has none. `waits` counts the times triage waited for an earlier run to plan, absent before the first, and `retriaged` is set once triage was sent back about a scanner finding's close or a "person" Edgar should not hand on, absent before, so it is sent back at most once a run, with `retriage` holding what triage hears that time, apart from `reask`, so the format and elsewhere send-backs keep their own once. `rebased` is the merged pull request a run waited for and then started again from on a fresh checkout of the new base, kept through every later jump so that happens at most once a run; `reslotted` is set once a run whose checkout did not hold its base commit went back to a fresh checkout of the base, kept the same way, so that happens at most once a run too. `holding` is what the timed wait the run is in waits for, set only on the jump into a wait on other work and dropped by the step after it; `overlapWaited` is how many seconds the run has spent in its overlap waits so far, at triage, before its checkout, before review and before its claim, which share one 3-day limit, kept through a plan made again, absent before the first; and `overlapFrom` is when the overlap wait the run is in, or coming back from, began, absent once it goes on. */

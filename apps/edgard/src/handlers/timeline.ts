@@ -107,7 +107,7 @@ export function stageState(states: readonly TimelineState[]): TimelineState {
 }
 
 /**
- * Picks the tag a step row shows: an unknown outcome, a person wait, a timed wait on other work by how many runs or pull requests hold it, the step a parked run stopped at, how far the card comment of a succeeded `opened` step got, or what a succeeded step's output shows it skipped or refused.
+ * Picks the tag a step row shows: an unknown outcome, a person wait, a timed wait on other work of a waiting run by how many runs or pull requests hold it, the step a parked run stopped at, how far the card comment of a succeeded `opened` step got, or what a succeeded step's output shows it skipped or refused.
  * @param step The step.
  * @param run The run.
  * @param current Whether the run is at this step.
@@ -123,8 +123,9 @@ function tagOf(
   if (step.status === 'unknown') return { text: 'Checking outcome', tone: 'wait' };
   if (step.status === 'waiting' && run.waiting_on === 'person')
     return { text: 'Waiting', tone: 'wait' };
-  const held = step.status === 'waiting' ? waitHeld(step) : undefined;
-  if (held !== undefined) return { text: `Held by ${holdersText(held.by.length)}`, tone: 'wait' };
+  const held = step.status === 'waiting' && run.status === 'waiting' ? waitHeld(step) : undefined;
+  if (held !== undefined)
+    return { text: `Held by ${holdersText(held.total ?? held.by.length)}`, tone: 'wait' };
   if (current && run.status === 'parked') return { text: 'Parked', tone: 'bad' };
   if (step.status !== 'succeeded') return undefined;
   return step.name === 'opened' && told !== undefined ? toldNotes[told] : noteOf(step);
