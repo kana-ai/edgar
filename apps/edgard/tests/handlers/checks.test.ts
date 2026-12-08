@@ -193,6 +193,16 @@ describe('checksOf', () => {
     });
   });
 
+  test('lists the checks a pull request review read with the checks it failed before any fix, never refusing the stored state', () => {
+    const output = VerifyOutput.parse({
+      verify: { verdict: 'failed', checks: [{ name: 'unit', verdict: 'failed', exitCode: 1 }] },
+    });
+    expect(checksOf(output, ['unit'])).toMatchObject({
+      failed: [{ name: 'unit' }],
+      passed: [],
+    });
+  });
+
   test('says when the project lists no checks', () => {
     const none = VerifyOutput.parse({ verify: { verdict: 'no_checks', checks: [] } });
     expect([checksOf(none), checksOf(undefined, [])]).toEqual([
