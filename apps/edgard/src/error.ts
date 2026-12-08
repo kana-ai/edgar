@@ -369,6 +369,18 @@ export const errors = {
       'The copy of #{project} at the base commit could not be set up, so the new test did not run on it.',
     fix: 'Look for "project setup failed" in the worker log and fix that setup step in the project file.',
   },
+  error_setup_changed_tracked_files: {
+    kind: 'invalid',
+    description:
+      'The setup step #{step} writes the checkout and changed files the repository tracks: #{paths}.',
+    fix: 'Make the step write only files the repository does not track, such as an install folder, or set writes to cache.',
+  },
+  error_setup_exclude_unwritable: {
+    kind: 'internal',
+    description:
+      'The files a setup step made could not be kept out of the change, since #{path} could not be written: #{reason}.',
+    fix: 'Check that the worker owns the checkout and has free disk space, then retry the run.',
+  },
   error_history_rewritten: {
     kind: 'conflict',
     description:

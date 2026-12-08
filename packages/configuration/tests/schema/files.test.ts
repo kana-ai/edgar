@@ -713,6 +713,31 @@ describe('setup steps in a project file', () => {
     });
   });
 
+  test('keep what a setup step writes, how long it may run and its folder, and leave writes unset when the file does', () => {
+    const text = `${project}[[setup]]\nname = "install"\nrun = "yarn install"\nwrites = "checkout"\ntimeout_seconds = 900\ncwd = "web"\n[[setup]]\nname = "native"\nrun = "make"\n`;
+    const parsed = parseTomlFile(path, text, ProjectFile);
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        setup: [
+          { name: 'install', writes: 'checkout', timeout_seconds: 900, cwd: 'web' },
+          { name: 'native' },
+        ],
+      },
+    });
+    expect(parsed.ok && parsed.value.setup[1]?.writes).toBeUndefined();
+  });
+
+  test.each([
+    ['a place to write it does not know', 'writes = "home"'],
+    ['no time to run', 'timeout_seconds = 0'],
+    ['more than two hours', 'timeout_seconds = 7201'],
+    ['a folder outside the repository', 'cwd = "../x"'],
+  ])('refuse a setup step with %s', (_case, key) => {
+    const text = `${project}[[setup]]\nname = "native"\nrun = "make"\n${key}\n`;
+    expect(parseTomlFile(path, text, ProjectFile)).toMatchObject({ ok: false });
+  });
+
   test('refuse two setup steps with one name, and more than 10', () => {
     const entry = '[[setup]]\nname = "native"\nrun = "make"\n';
     const twice = parseTomlFile(path, `${project}${entry}${entry}`, ProjectFile);

@@ -431,12 +431,19 @@ A name, alias or project name, belongs to one project only: two projects that an
 
 At most 10. Shell commands that build what the checks need and the repository does not hold, such as a native library a Go or Python package links to. Each new checkout runs them once, after EDGAR has installed its tools and fetched its Go modules, before any agent session starts in it. The copy of the base commit the proof on base makes runs them too.
 
-| Key    | Type | Default  | Meaning                                                                                                             |
-| ------ | ---- | -------- | ------------------------------------------------------------------------------------------------------------------- |
-| `name` | text | required | A lowercase name with dashes, such as `native-libraries`, at most 40 characters. Give each setup step its own name. |
-| `run`  | text | required | The shell command, 1 to 500 characters. Move a longer one into a script in the repository.                          |
+| Key               | Type                    | Default             | Meaning                                                                                                                         |
+| ----------------- | ----------------------- | ------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `name`            | text                    | required            | A lowercase name with dashes, such as `native-libraries`, at most 40 characters. Give each setup step its own name.             |
+| `run`             | text                    | required            | The shell command, 1 to 500 characters. Move a longer one into a script in the repository.                                      |
+| `writes`          | `cache` or `checkout`   | `cache`             | What the step may write besides its project's cache: nothing else, or the checkout too, such as `node_modules` from an install. |
+| `timeout_seconds` | whole number, 1 to 7200 | `3600`              | How long the step may run.                                                                                                      |
+| `cwd`             | text                    | the repository root | The folder inside the repository the step runs in, such as `web`. No `..` and no leading `/`.                                   |
 
+<<<<<<< HEAD
 A setup step runs like a check: in its own session unit, as an agent pool user, for at most an hour, with no model token, and with network only to the package registries [`[sandbox]`](#sandbox) names. It differs in what it may write: the checkout is read-only, and the one folder it may write is the project's cache, `<EDGAR_CACHE_ROOT>/projects/<name>`, given as `EDGAR_PROJECT_CACHE`. The project's checks and agent sessions get the same variable and only read that folder. Setup steps need `EDGAR_CACHE_ROOT`; without it `edgard` logs `project setup skipped` and runs none.
+=======
+A setup step runs like a check: in its own session unit, as an agent pool user, for at most its `timeout_seconds`, with no model token, and with network only to the package registries (Go, npm, PyPI and crates.io). It may always write the project's cache, `<EDGAR_CACHE_ROOT>/projects/<name>`, given as `EDGAR_PROJECT_CACHE`. With `writes = "cache"` the checkout is read-only. With `writes = "checkout"` the step may also write the checkout's working tree, never its `.git`, under two rules. It must not change a file the repository tracks: EDGAR compares the tracked files after the step with how they stood before it, so a checkout a merge left changed is fine, and a step that changed one fails with `error_setup_changed_tracked_files`. And what it creates never enters the run's change: EDGAR adds each new path the repository does not ignore, a folder once, to the checkout's git exclude file. The project's checks and agent sessions get the same variable and only read that folder. Setup steps need `EDGAR_CACHE_ROOT`; without it `edgard` logs `project setup skipped` and runs none.
+>>>>>>> origin/main
 
 Caching is the command's own job: key what it builds by what it is built from, such as a dependency's commit, and exit at once when that is already there. A setup step that fails is logged as `project setup failed` with the end of its output, and the run goes on; the check that needs what it builds then fails and says why. On the copy of the base commit, a setup that did not finish runs no test, so the proof on base says the test could not run rather than proving the fix. See [Self-hosting](../operating/self-hosting.md#tools-go-modules-and-native-libraries) for a worked example.
 

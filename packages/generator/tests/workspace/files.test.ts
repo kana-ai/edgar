@@ -207,6 +207,34 @@ describe('the root edgar.toml', () => {
     });
   });
 
+  test('carries what a setup step writes, its timeout and its folder into a project edgar.toml that parses back to the same values', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]\n',
+      '[[projects]]\nname = "api"',
+      'repositories = ["https://github.com/example/api"]',
+      'setup = [{ name = "install", run = "yarn install", writes = "checkout", timeout_seconds = 900, cwd = "web" }]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const written = preset.ok
+      ? workspaceFiles(preset.value).find((file) => file.path === 'projects/api/edgar.toml')
+      : undefined;
+    const parsed: unknown = parseTomlFile('api.toml', written?.content ?? '', ProjectFile);
+    expect(parsed).toMatchObject({
+      ok: true,
+      value: {
+        setup: [
+          {
+            name: 'install',
+            run: 'yarn install',
+            writes: 'checkout',
+            timeout_seconds: 900,
+            cwd: 'web',
+          },
+        ],
+      },
+    });
+  });
+
   test('carries how a feeder batches its findings into a project edgar.toml that parses back to the same values', () => {
     const text = [
       '[workspace]\nname = "team"\nextensions = ["github"]\n',

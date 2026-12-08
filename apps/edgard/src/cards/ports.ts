@@ -219,7 +219,7 @@ function checkoutOf(context: CardContext, units: ReturnType<typeof unitsOf>): Ch
     logger: context.logger,
     prepare: prepareOf(
       toolPrepareOf(context, slotService),
-      setupOf(units, workspace.projects),
+      setupOf(units, workspace.projects, git),
       context.environments,
     ),
   };
