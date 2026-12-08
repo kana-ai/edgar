@@ -247,6 +247,29 @@ describe('runs a second look may cite', () => {
     expect(kept(whole, 'verify:unit', short)).toEqual([{ finding: 'f1', run: 'verify:unit' }]);
   });
 
+  test('never lift with a command that only starts a longer one, such as a script name with a suffix', () => {
+    const runner = { checks: [{ name: 'unit', run: 'bun run test' }] };
+    for (const summary of [
+      'No `bun run test:e2e` run against a live server.',
+      'No bun run test.integration run against a live server.',
+      'No xbun run test run against a live server.',
+    ])
+      expect(kept({ ...attempted, summary }, 'verify:unit', runner)).toEqual([]);
+  });
+
+  test('lift with a command the summary names whole, before a quote or sentence punctuation', () => {
+    const runner = { checks: [{ name: 'unit', run: 'bun run test' }] };
+    for (const summary of [
+      'Run `bun run test`.',
+      'No "bun run test" run against a live server.',
+      'Nothing ran but bun run test, on a laptop.',
+      'Only (bun run test) ran',
+    ])
+      expect(kept({ ...attempted, summary }, 'verify:unit', runner)).toEqual([
+        { finding: 'f1', run: 'verify:unit' },
+      ]);
+  });
+
   test("lift the check with a passed check whose command covers the check's path", () => {
     const covering = { checks: [{ name: 'unit', run: 'bun test src/store.ts' }] };
     expect(kept(attempted, 'verify:unit', covering)).toEqual([

@@ -101,8 +101,14 @@ function covers(
   });
 }
 
+/** What may come before a command a text names whole: the start, whitespace, a quote, a backtick or an opening parenthesis. */
+const commandStart = '(?<=^|[\\s`\'"(])';
+
+/** What may come after a command a text names whole: the end, whitespace, a quote or backtick, or sentence punctuation followed by whitespace or the end, so `test` never matches `test:e2e` or `test.integration`. */
+const commandEnd = '(?=$|[\\s`\'"]|[.,;!?)](?:\\s|$))';
+
 /**
- * Tells whether a text names a command as a whole token, so a short command never matches inside an ordinary word.
+ * Tells whether a text names a command whole, as `commandStart` and `commandEnd` bound it, so a short command never matches inside an ordinary word or a longer command.
  * @param text The text, if any.
  * @param command The command.
  * @returns Whether the text names it.
@@ -110,7 +116,7 @@ function covers(
 function names(text: string | undefined, command: string): boolean {
   if (text === undefined || command.trim() === '') return false;
   const pattern = command.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  return new RegExp(`(?<![\\w-])${pattern}(?![\\w-])`).test(text);
+  return new RegExp(`${commandStart}${pattern}${commandEnd}`).test(text);
 }
 
 /**
