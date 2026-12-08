@@ -8,6 +8,7 @@ import {
   declinedNotice,
   declinedText,
   heldBecause,
+  heldQuestion,
   heldText,
   holdQuestion,
   openedText,
@@ -130,6 +131,41 @@ describe('heldBecause', () => {
     expect(heldBecause('API keys are read from a new place', undefined)).toBe(
       'because API keys are read from a new place.',
     );
+  });
+});
+
+describe('heldQuestion', () => {
+  const link = 'https://example.com/octo/example/pull/7';
+
+  /**
+   * The line just above each listed hold in a prompt.
+   * @param prompt The prompt.
+   * @param hold The hold.
+   * @returns That line.
+   */
+  function headingOf(prompt: string, hold: string): string {
+    const lines = prompt.split('\n');
+    return lines[lines.indexOf(`- ${hold}`) - 1] ?? '';
+  }
+
+  test('lists checks a person must run apart from findings review left open, each under its own words', () => {
+    const { prompt } = heldQuestion(
+      link,
+      { checks: ['Run it on a phone'], open: ['TLS on every database'] },
+      false,
+    );
+    const checks = headingOf(prompt, 'Run it on a phone');
+    const open = headingOf(prompt, 'TLS on every database');
+    expect(checks).not.toBe(open);
+    expect(checks).toContain('only a person can run');
+    expect(open).toContain('left open');
+    expect(prompt).not.toContain('cannot check');
+  });
+
+  test('names only the kinds that hold the draft', () => {
+    const { prompt } = heldQuestion(link, { checks: [], open: ['TLS on every database'] }, true);
+    expect(prompt).not.toContain('only a person can run');
+    expect(headingOf(prompt, 'TLS on every database')).toContain('left open');
   });
 });
 
