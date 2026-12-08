@@ -202,6 +202,18 @@ describe('checksOf', () => {
     expect(checksOf(undefined)).toEqual({ failed: [], passed: [] });
   });
 
+  test('lists every check as not run when the project lists checks and none covered the change, never as a project with none', () => {
+    const none = VerifyOutput.parse({ verify: { verdict: 'no_checks', checks: [] } });
+    expect(checksOf(none, ['lint', 'test'])).toEqual({
+      failed: [],
+      passed: [],
+      notRun: [
+        { id: 'listed-1', name: 'lint' },
+        { id: 'listed-2', name: 'test' },
+      ],
+    });
+  });
+
   test('refuses an output whose checks have another shape', () => {
     const parsed = VerifyOutput.safeParse({
       verify: {

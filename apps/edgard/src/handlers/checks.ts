@@ -134,7 +134,7 @@ function verdictsOf(output: z.output<typeof VerifyOutput>): OutputOf<'runsChecks
 }
 
 /**
- * Maps a run's checks to the route: each verdict the verify step stored, each check the project lists with no result as not run, and `listed: false` when the project lists none.
+ * Maps a run's checks to the route: each verdict the verify step stored, each check the project lists with no result as not run, also when none of them covered the change, and `listed: false` when the project lists none, or, before the run read its project, when its verify ran none.
  * @param output The parsed output of the verify step, undefined before the run verified.
  * @param listed The names of the checks the run's project lists, undefined before the run read its project.
  * @returns The checks, failed first.
@@ -144,7 +144,7 @@ export function checksOf(
   listed?: readonly string[],
 ): OutputOf<'runsChecks'> {
   const ran = output === undefined ? { failed: [], passed: [] } : verdictsOf(output);
-  const unset = output?.verify?.verdict === 'no_checks';
+  const unset = listed === undefined && output?.verify?.verdict === 'no_checks';
   if (unset || listed?.length === 0) return { ...ran, listed: false };
   const seen = new Set([...ran.failed, ...ran.passed].map((check) => check.name));
   const notRun = (listed ?? [])
