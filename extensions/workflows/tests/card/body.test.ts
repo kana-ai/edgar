@@ -323,6 +323,28 @@ describe('pullText', () => {
     );
   });
 
+  test('a finding the last round upholds reworded on the same lines is open, never also fixed', () => {
+    const placed = { ...doubleSubmit, line: { start: 10, end: 12 } };
+    const reworded = {
+      id: 'f9',
+      path: 'src/button.ts',
+      line: { start: 12, end: 14 },
+      summary: 'Enter sends the form twice.',
+    };
+    const elsewhere = { ...reworded, line: { start: 40, end: 41 } };
+    const open = pullText({
+      ...input,
+      rounds: [round(1, { upheld: [placed] }), round(2, { upheld: [reworded] })],
+    }).body;
+    expect(open).toContain('0 fixed, 1 still open</summary>');
+    expect(open).not.toContain('Fixed after review:');
+    const fixed = pullText({
+      ...input,
+      rounds: [round(1, { upheld: [placed] }), round(2, { upheld: [elsewhere] })],
+    }).body;
+    expect(fixed).toContain('1 fixed, 1 still open</summary>');
+  });
+
   test('a change no review read says so plainly, never that the review found nothing, and never quotes why', () => {
     const { body } = pullText({
       ...input,
