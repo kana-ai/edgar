@@ -82,7 +82,7 @@ describe('mailOf headlines', () => {
 
   test('a notice stored before findings and sources existed still renders', () => {
     const old: Notice = { kind: 'question', card, question: 'Keep it?' };
-    expect(mailOf(old).subject).toBe('Question: ENG-1 - Fix the login');
+    expect(mailOf(old).subject).toBe('Requires a human: ENG-1 - Fix the login');
   });
 
   test('a question names the title with its source, and a card with no key shows the title alone', () => {
@@ -91,7 +91,7 @@ describe('mailOf headlines', () => {
       card: { id: undefined, url: undefined, title: 'Old lodash', source: 'Scanner' },
       question: 'Keep it?',
     };
-    expect(mailOf(asked).subject).toBe('Question: Old lodash (scanner)');
+    expect(mailOf(asked).subject).toBe('Requires a human: Old lodash (scanner)');
   });
 });
 
@@ -183,12 +183,12 @@ describe('mailOf', () => {
     ],
     [
       { kind: 'question', card, question: 'Keep the old sessions?' },
-      'Question: ENG-1 - Fix the login',
+      'Requires a human: ENG-1 - Fix the login',
       'Keep the old sessions?',
     ],
     [
       { kind: 'declined', card, reason: 'A person must sign off.' },
-      'Needs a person: ENG-1 - Fix the login',
+      'Requires a human: ENG-1 - Fix the login',
       'A person must sign off.',
     ],
     [
@@ -205,7 +205,7 @@ describe('mailOf', () => {
         people: [],
         thread: undefined,
       },
-      'Question: ENG-1 - Fix the login',
+      'Requires a human: ENG-1 - Fix the login',
       'Which way?',
     ],
     [
@@ -286,25 +286,25 @@ describe('mailOf', () => {
     expect(mail.text).not.toContain('javascript:');
   });
 
-  test('writes a health notice under an EDGAR subject with its summary and the run page', () => {
+  test('writes a health notice under a subject that says EDGAR needs a look with its summary and the run page', () => {
     const mail = mailOf({
       kind: 'health',
       state: 'budget',
       summary: 'The run for "Fix the login" spent its whole budget and stopped.',
       context: { run },
     });
-    expect(mail.subject).toBe('EDGAR: Run out of budget');
+    expect(mail.subject).toBe('EDGAR needs a look: Run out of budget');
     expect(mail.text).toContain('The run for "Fix the login" spent its whole budget and stopped.');
     expect(mail.text).toContain(`Run page: ${run}`);
   });
 
   test.each([
-    ['started', 'EDGAR: Worker started'],
-    ['stopped', 'EDGAR: Worker stopped'],
-    ['unhealthy', 'EDGAR: Unhealthy'],
-    ['paused', 'EDGAR: New work paused or resumed'],
-    ['daily', 'EDGAR: Daily summary'],
-    ['test', 'EDGAR: Test email'],
+    ['started', 'EDGAR needs a look: Worker started'],
+    ['stopped', 'EDGAR needs a look: Worker stopped'],
+    ['unhealthy', 'EDGAR needs a look: Unhealthy'],
+    ['paused', 'EDGAR needs a look: New work paused or resumed'],
+    ['daily', 'EDGAR needs a look: Daily summary'],
+    ['test', 'EDGAR needs a look: Test email'],
   ] as const)('names the %s health state in its subject', (state, subject) => {
     expect(mailOf({ kind: 'health', state, summary: 'It happened.' }).subject).toBe(subject);
   });
@@ -338,5 +338,54 @@ describe('the run page link of an ending', () => {
     );
     expect(mail.text).toContain('Open run ENG-412 · Triage');
     expect(mail.text).not.toContain('Run page');
+  });
+});
+
+describe('a question and a ready pull request read as the first version wrote them', () => {
+  const removed = [
+    ' (draft)',
+    'Draft:',
+    '(recommended)',
+    'Something else',
+    'Needs a person',
+    'I recommend',
+    'first answer',
+  ];
+  const asked: Notice = {
+    kind: 'ask',
+    card,
+    question: `My change failed twice. Should I try once more, or stop? I recommend: Stop. ${answerWhere}`,
+    ask: {
+      kind: 'question',
+      questionId: 'q-7',
+      options: [
+        { id: 'go', label: 'Go on' },
+        { id: 'stop', label: 'Stop' },
+      ],
+      recommended: 'stop',
+    },
+    people: [],
+    thread: undefined,
+  };
+  const held: Notice = {
+    kind: 'pulls_ready',
+    card,
+    change: 'bug_fix',
+    summary: 'Stop the crash',
+    source: undefined,
+    behalf: undefined,
+    pulls: [pull],
+    risk: undefined,
+    draft: true,
+  };
+
+  test('says a question requires a human, and a draft pull request plainly', () => {
+    const question = mailOf(asked);
+    const pulls = mailOf(held);
+    const said = JSON.stringify([question, pulls]);
+    for (const phrase of removed) expect(said).not.toContain(phrase);
+    expect(question.subject).toBe('Requires a human: ENG-1 - Fix the login');
+    expect(question.text).toContain('My change failed twice. Should I try once more, or stop?');
+    expect(pulls.subject).toBe('Ready for review: ENG-1 - Bug-fix: Stop the crash');
   });
 });
