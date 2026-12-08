@@ -1476,7 +1476,7 @@ describe('push', () => {
     expect(state.log).not.toContain('forge:commit');
   });
 
-  test('a change to a never_edit path is never pushed: the run ends declined, naming the path, and asks nobody', async () => {
+  test('a change to a never_edit path the guard missed is never pushed: the run stops with error_never_edit_path, and asks nobody', async () => {
     const state = world();
     state.project = { ...state.project, neverEdit: ['config/**'] };
     state.effects.vet = [
@@ -4612,9 +4612,7 @@ describe('verify', () => {
     expect(told.length).toBeGreaterThanOrEqual(3);
     expect(state.prompts.some((prompt) => prompt.includes('Only a person changes'))).toBe(false);
     const body = state.edits.at(-1)?.body ?? '';
-    expect(body).toContain(
-      'Open before merge: this change edits paths the project marks protected',
-    );
+    expect(body).toContain('- This change edits paths the project marks protected');
     expect(body).toContain('src/button.ts');
   });
 
