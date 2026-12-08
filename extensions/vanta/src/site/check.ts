@@ -37,6 +37,9 @@ const locationCharacters = 200;
 /** The error codes of a TLS handshake the site ended: an alert it sent, a version it chose outside the range offered, or a reset. */
 const siteRefusals = /ALERT|^ERR_SSL_UNSUPPORTED_PROTOCOL$|^ECONNRESET$/;
 
+/** The handshake errors that mean the certificate did not verify, after the protocol was agreed. */
+const certificateFailures = /^CERT_|^DEPTH_ZERO_SELF_SIGNED_CERT$|^SELF_SIGNED_CERT_IN_CHAIN$|^UNABLE_TO_|^ERR_TLS_CERT_ALTNAME_INVALID$/;
+
 /**
  * Reads the code of an error a socket or the resolver raised.
  * @param thrown What was raised.
@@ -151,20 +154,28 @@ function dayOf(text: string): string {
 }
 
 /**
- * Describes the TLS handshake of a ready socket: its protocol, whether the chain verifies and until when the certificate is valid.
+ * Describes the TLS handshake of a socket that verified the certificate: its protocol and until when the certificate is valid.
  * @param socket The ready socket.
  * @returns The line.
  */
 function handshakeOf(socket: TLSSocket): string {
-  const chain = socket.authorized
-    ? 'the certificate chain verifies'
-    : `the certificate chain does not verify (${String(socket.authorizationError)})`;
   const until = dayOf(socket.getPeerCertificate().valid_to);
-  return `https on port 443: ${socket.getProtocol() ?? 'unknown protocol'}; ${chain}; the certificate is valid until ${until}.`;
+  return `https on port 443: ${socket.getProtocol() ?? 'unknown protocol'}; the certificate chain verifies; the certificate is valid until ${until}.`;
 }
 
 /**
- * Checks https: the handshake on port 443, then HEAD / on the same connection, reporting where it redirects; a chain that does not verify is reported, not refused, since the check sends nothing secret and the report is what it is for.
+ * Says why an https handshake failed: the certificate did not verify, named by its code, or the connection failed.
+ * @param code The error code of the handshake.
+ * @returns The line.
+ */
+export function httpsFailure(code: string): string {
+  return certificateFailures.test(code)
+    ? `https on port 443: the certificate chain does not verify (${code}).`
+    : `https on port 443: could not connect: ${code}.`;
+}
+
+/**
+ * Checks https: the handshake on port 443 with the certificate verified, then HEAD / on the same connection, reporting where it redirects; a certificate that does not verify ends the handshake, and its code is reported.
  * @param address The address to connect to.
  * @param host The host, for the certificate and the Host header.
  * @param signal Ends the check.
@@ -175,9 +186,9 @@ async function httpsLines(
   host: string,
   signal: AbortSignal,
 ): Promise<readonly string[]> {
-  const options = { host: address, port: 443, servername: host, rejectUnauthorized: false };
+  const options = { host: address, port: 443, servername: host };
   const socket = await opened(() => connectSecure(options), 'secureConnect', signal);
-  if (!socket.ok) return [`https on port 443: could not connect: ${socket.error}.`];
+  if (!socket.ok) return [httpsFailure(socket.error)];
   const handshake = handshakeOf(socket.value);
   const head = await headOf(socket.value, host, signal);
   if (!head.ok) return [handshake, `https HEAD /: no answer: ${head.error}.`];
@@ -190,12 +201,14 @@ async function httpsLines(
 }
 
 /**
- * Says what a TLS 1.0 and 1.1 handshake found: accepted, refused by the site, or not tested when the failure is on this side, such as no old protocol or cipher available here.
+ * Says what a TLS 1.0 and 1.1 handshake found: accepted, also when only the certificate failed to verify, since that comes after the protocol was agreed; refused by the site; or not tested when the failure is on this side, such as no old protocol or cipher available here.
  * @param outcome The protocol the site accepted, or the error code of the handshake.
  * @returns The answer.
  */
 export function oldTlsAnswer(outcome: Result<string, string>): string {
   if (outcome.ok) return `accepted (${outcome.value})`;
+  if (certificateFailures.test(outcome.error))
+    return `accepted, though the certificate does not verify (${outcome.error})`;
   return siteRefusals.test(outcome.error)
     ? `refused by the site (${outcome.error})`
     : `not tested (${outcome.error})`;
@@ -213,7 +226,6 @@ async function oldTlsLine(address: string, host: string, signal: AbortSignal): P
     host: address,
     port: 443,
     servername: host,
-    rejectUnauthorized: false,
     minVersion: 'TLSv1',
     maxVersion: 'TLSv1.1',
   };

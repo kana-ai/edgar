@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { err, ok, type Result } from '@edgar/core';
-import { oldTlsAnswer, siteChecker, type Resolver } from '../../src/site/check';
+import { httpsFailure, oldTlsAnswer, siteChecker, type Resolver } from '../../src/site/check';
 
 const signal = new AbortController().signal;
 
@@ -96,4 +96,29 @@ describe('oldTlsAnswer', () => {
   test('says the site accepted an old protocol when the handshake ends', () => {
     expect(oldTlsAnswer(ok('TLSv1.1'))).toBe('accepted (TLSv1.1)');
   });
+
+  test('says the site accepted an old protocol when only its certificate failed, since that comes after the protocol was agreed', () => {
+    expect(oldTlsAnswer(err('CERT_HAS_EXPIRED'))).toBe(
+      'accepted, though the certificate does not verify (CERT_HAS_EXPIRED)',
+    );
+  });
+});
+
+describe('httpsFailure', () => {
+  test.each([
+    ['CERT_HAS_EXPIRED'],
+    ['DEPTH_ZERO_SELF_SIGNED_CERT'],
+    ['SELF_SIGNED_CERT_IN_CHAIN'],
+    ['UNABLE_TO_VERIFY_LEAF_SIGNATURE'],
+    ['ERR_TLS_CERT_ALTNAME_INVALID'],
+  ])('names %p as a certificate that does not verify', (code) => {
+    expect(httpsFailure(code)).toBe(`https on port 443: the certificate chain does not verify (${code}).`);
+  });
+
+  test.each([['ECONNREFUSED'], ['ETIMEDOUT'], ['timed out']])(
+    'names %p as a connection that failed',
+    (code) => {
+      expect(httpsFailure(code)).toBe(`https on port 443: could not connect: ${code}.`);
+    },
+  );
 });

@@ -25,7 +25,7 @@ The `vanta` extension turns failing Vanta tests into work items, and fills one s
 
 Vanta's TLS tests, such as an expired certificate, weak ciphers or no https redirect, name the website they test. What Vanta reports can be stale, or be about another address than the site people use. So when the item of such a test opens, EDGAR checks the site once, read-only, from the server, when you list it in `websites`:
 
-- **https:** a TLS handshake on port 443. It reports the protocol, whether the certificate chain verifies, and the day the certificate expires. Then `HEAD /` on the same connection, and the host it redirects to, since a redirect to another domain matters.
+- **https:** a TLS handshake on port 443. It verifies the certificate, as a browser does, and reports the protocol and the day the certificate expires, or the code of the certificate failure, such as `CERT_HAS_EXPIRED`. Then `HEAD /` on the same connection, and the host it redirects to, since a redirect to another domain matters.
 - **TLS 1.0 and 1.1:** a handshake that offers only those. It reports `accepted`, `refused by the site` when the site ends the handshake (an alert or a reset), or `not tested` when the failure is on EDGAR's side.
 - **http:** `HEAD /` on port 80, with its status and `Location`.
 
