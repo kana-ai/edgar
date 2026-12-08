@@ -7,17 +7,20 @@ import { checkForges, checkProjects, checkSettings } from '../../src/checks/proj
  * @param name The project's name.
  * @param checks Its `[[checks]]`.
  * @param ci Whether its repository has CI.
+ * @param setup Its `[[setup]]` steps; one install by default.
  * @returns The project.
  */
 function projectWith(
   name: string,
   checks: readonly { name: string; run: string; paths?: string[] }[],
   ci = true,
+  setup: readonly { name: string; run: string }[] = [{ name: 'install', run: 'bun install' }],
 ): Project {
   const file = ProjectFile.parse({
     project: { name },
     repositories: [{ url: 'https://example.com/octo/example', ci }],
     checks,
+    setup,
   });
   return { folder: `/w/projects/${name}`, file };
 }
@@ -127,5 +130,18 @@ describe('checkSettings', () => {
       { name: 'unit-tests', run: 'bun test' },
     ]);
     expect(checkProjects(workspaceWith([mixed]))).toMatchObject([{ status: 'pass' }]);
+  });
+
+  test('warns for a project with no setup step and no check that installs', () => {
+    const bare = projectWith('web', [{ name: 'unit-tests', run: 'yarn test' }], true, []);
+    const lines = checkProjects(workspaceWith([bare]));
+    expect(lines).toMatchObject([{ status: 'warn', code: 'error_project_installs_nothing' }]);
+    expect(lines[0]?.detail).toContain('web');
+  });
+
+  test('a check that installs, or a tool that fetches its own dependencies, is enough without a setup step', () => {
+    const installs = projectWith('web', [{ name: 'ci', run: 'npm ci && npm test' }], true, []);
+    const fetches = projectWith('jobs', [{ name: 'unit', run: 'go test ./...' }], true, []);
+    expect(checkProjects(workspaceWith([installs, fetches]))).toMatchObject([{ status: 'pass' }]);
   });
 });
