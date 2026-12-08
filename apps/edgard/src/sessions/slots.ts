@@ -120,6 +120,7 @@ export async function slotFor(
       readonly pinned: string | undefined;
       readonly protected: readonly string[];
       readonly checks: readonly DeclaredCheck[];
+      readonly allowInstalls: boolean;
       readonly stages: Stages;
     },
     ProviderError
@@ -128,27 +129,18 @@ export async function slotFor(
   const { runId } = request;
   const target = await dependencies.repositoryOf(runId);
   if (!target.ok) return err(refused(target.error, 'slot', runId));
-  const {
-    repository,
-    base,
+  const { repository, base, project, checks, stages, seenCommit } = target.value;
+  const facts = {
     project,
+    protected: target.value.protected ?? [],
     checks,
+    allowInstalls: target.value.allowInstalls ?? false,
     stages,
-    seenCommit,
-    protected: globs = [],
-  } = target.value;
+  };
   const analysis = analysisAgents.has(request.agent) || analysisSteps.has(request.step);
   if (seenCommit !== undefined && analysis) {
     const pinned = await pinnedSlot(dependencies, runId, repository, seenCommit);
-    if (pinned.ok)
-      return ok({
-        path: pinned.value.path,
-        project,
-        pinned: pinned.value.commit,
-        protected: globs,
-        checks,
-        stages,
-      });
+    if (pinned.ok) return ok({ path: pinned.value.path, pinned: pinned.value.commit, ...facts });
     dependencies.logger.log('warn', 'analysis reads the run checkout, not the seen commit', {
       run: runId,
       code: pinned.error.code,
@@ -156,6 +148,6 @@ export async function slotFor(
   }
   const slot = await runSlot(dependencies, { ...target.value, run: runId }, repository, base);
   return slot.ok
-    ? ok({ path: slot.value.path, project, pinned: undefined, protected: globs, checks, stages })
+    ? ok({ path: slot.value.path, pinned: undefined, ...facts })
     : err(refused(slot.error, 'slot', repository.name));
 }

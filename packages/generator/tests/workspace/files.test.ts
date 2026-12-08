@@ -235,6 +235,20 @@ describe('the root edgar.toml', () => {
     });
   });
 
+  test('carries whether a project allows installs into its edgar.toml, which parses back to the same value', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]\n',
+      '[[projects]]\nname = "api"\nallow_installs = true',
+      'repositories = ["https://github.com/example/api"]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const written = preset.ok
+      ? workspaceFiles(preset.value).find((file) => file.path === 'projects/api/edgar.toml')
+      : undefined;
+    const parsed: unknown = parseTomlFile('api.toml', written?.content ?? '', ProjectFile);
+    expect(parsed).toMatchObject({ ok: true, value: { project: { allow_installs: true } } });
+  });
+
   test('carries how a feeder batches its findings into a project edgar.toml that parses back to the same values', () => {
     const text = [
       '[workspace]\nname = "team"\nextensions = ["github"]\n',

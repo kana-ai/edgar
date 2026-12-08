@@ -341,21 +341,28 @@ export function findingLine(finding: Finding): string {
   return `${finding.id} ${finding.path}${span}${weight}${person}: ${finding.summary}`;
 }
 
-/** What every session that makes or checks a change is told of installs: its guard refuses the usual install commands of the package managers, so it spends no turn on one. */
-const installsRefused =
-  "The session's guard refuses the usual package-install commands of the project's package managers, so never spend turns on an install: dependencies come from the project's setup step and its checks.";
+/**
+ * What a session that makes or checks a change is told of installs: unless the project's `allow_installs` lets it install, its guard refuses the usual install commands of the package managers, so it spends no turn on one.
+ * @param project The run's project.
+ * @returns The sentence, or nothing when the project allows installs.
+ */
+export function installsOf(project: { readonly allowInstalls: boolean }): string {
+  return project.allowInstalls
+    ? ''
+    : "The session's guard refuses the usual package-install commands of the project's package managers, so never spend turns on an install: dependencies come from the project's setup step and its checks.";
+}
 
 /**
  * How the reviewer and the bouncer mark a finding only a person can check: they try the proof with what the session provides first, and mark a check for an environment only after an attempt failed, a guard refusal of what the check needs included, never from an assumption about what the session can reach, since that differs between deployments and projects.
  * @param field The reply's field that carries the failed command and its error.
  * @returns The rule.
  */
-function personRule(field: '"why"' | '"evidence"'): string {
-  return `Before you call a proof impossible, run it with what the checkout and the project's checks provide. ${installsRefused} A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person's access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to run what it needs and that failed, with the exact command and its error in ${field}; a guard refusal counts when it blocks what the check really needs, quoting the refused command and the guard's reason, never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.`;
+function personRule(field: '"why"' | '"evidence"', installs: string): string {
+  return `Before you call a proof impossible, run it with what the checkout and the project's checks provide. ${installs} A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person's access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to run what it needs and that failed, with the exact command and its error in ${field}; a guard refusal counts when it blocks what the check really needs, quoting the refused command and the guard's reason, never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.`;
 }
 
 /** What the implementer does when a test seems out of reach: it runs it with what the session provides first, never assuming what the session reaches. */
-const tryFirst = `${installsRefused} Run the tests with what the checkout and the project's checks provide before you call a test impossible; never assume what the session can or cannot reach.`;
+const tryFirst = `Run the tests with what the checkout and the project's checks provide before you call a test impossible; never assume what the session can or cannot reach.`;
 
 /** What the implementer does with a choice between behaviours the plan leaves open: it decides, and never leaves it for a person. */
 const ownChoices =
@@ -937,7 +944,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
     ...refused(state, 'Your last attempt was refused; fix that first.'),
     ...instructed(state.instructions),
     dependencyVersions,
-    tryFirst,
+    `${installsOf(state.project)} ${tryFirst}`.trim(),
     ownChoices,
     voice,
     'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string, "proofSkipped": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know, in at most 2000 characters; leave either out when you have nothing to say. "proofSkipped" says in one sentence why no test can fail before the change, such as a refactor or a new option; leave it out when your test fails on the base commit. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
@@ -985,7 +992,7 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
     placing,
     everyDefect,
     `Rate each finding's "severity": ${severityWords}.`,
-    personRule('"why"'),
+    personRule('"why"', installsOf(state.project)),
     `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string, ${personField}}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
     card(state),
   ].join('\n\n');
@@ -1283,7 +1290,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     planned(state),
     ...instructed(state.instructions),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
-    personRule('"evidence"'),
+    personRule('"evidence"', installsOf(state.project)),
     upholdRule(state.context !== undefined),
     dropRule,
     `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "kind": ${dropKinds}, "reason": string, "of"?: string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each defect you found yourself and reproduced, whatever its severity, rated ${severityWords}, or leave it [].`,

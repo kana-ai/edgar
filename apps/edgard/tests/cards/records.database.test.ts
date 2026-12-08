@@ -306,6 +306,7 @@ describe('the project port', () => {
           fullFirstReview: false,
         },
         analyze: false,
+        allowInstalls: false,
         neighbours: [],
         private: false,
         configuration: {

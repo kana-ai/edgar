@@ -155,6 +155,7 @@ const PresetFile = z
             name: ProjectName,
             protected: ProjectFile.shape.project.shape.protected,
             analyze: ProjectFile.shape.project.shape.analyze,
+            allow_installs: ProjectFile.shape.project.shape.allow_installs,
             bug_labels: ProjectFile.shape.project.shape.bug_labels.unwrap().optional(),
             repositories: z.array(z.url({ protocol: /^https$/, error: 'use an https URL' })).min(1),
             branch: ProjectFile.shape.repositories.element.shape.branch,
@@ -283,6 +284,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       name,
       protected: globs,
       analyze,
+      allow_installs,
       bug_labels,
       repositories,
       branch,
@@ -303,6 +305,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
       name,
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(analyze ? { analyze } : {}),
+      ...(allow_installs ? { allow_installs } : {}),
       ...(bug_labels === undefined ? {} : { bug_labels }),
       repositories: repositories.map((url) => ({
         url,
@@ -337,6 +340,30 @@ function accessOf(file: PresetFile): Preset['access'] {
 }
 
 /**
+ * Checks the routing of a parsed preset across its projects, as a hand-written workspace is checked.
+ * @param preset The parsed preset file.
+ * @returns Every routing problem.
+ */
+function presetRouting(preset: PresetFile): ReturnType<typeof routingProblems> {
+  return routingProblems(
+    { routing: preset.routing },
+    preset.projects.map(({ name, feeders, routing: aliases }) => ({
+      file: {
+        project: {
+          name,
+          analyze: false,
+          allow_installs: false,
+          protected: [],
+          bug_labels: ['bug'],
+        },
+        feeders,
+        routing: aliases,
+      },
+    })),
+  );
+}
+
+/**
  * Parses a preset file: a workspace name, the extensions to mount with their options, the extra mounts with their ids and variable maps, the projects with their repositories and aliases, and the access rules, workers, run limits, reminders, routing, checks, skills, workflow knobs and run mode tools of the root edgar.toml; routing is checked across the projects as a hand-written workspace is.
  * @param file The file's path, for messages.
  * @param text The file's TOML text.
@@ -359,16 +386,7 @@ export function parsePresetFile(file: string, text: string): Result<Preset, Prob
     options,
   } = parsed.value;
   const projects = projectsOf(parsed.value.projects);
-  const routed = routingProblems(
-    { routing },
-    parsed.value.projects.map(({ name, feeders, routing: aliases }) => ({
-      file: {
-        project: { name, analyze: false, protected: [], bug_labels: ['bug'] },
-        feeders,
-        routing: aliases,
-      },
-    })),
-  );
+  const routed = presetRouting(parsed.value);
   if (routed.length > 0) return err(routed);
   const access = accessOf(parsed.value);
   return ok({

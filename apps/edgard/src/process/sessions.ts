@@ -247,6 +247,7 @@ export function repositoryOf(
       repository,
       project: project.file.project.name,
       checks: declaredOf(project),
+      allowInstalls: project.file.project.allow_installs,
       stages: project.file.stages,
       ...(globs.length === 0 ? {} : { protected: globs }),
       ...(base === undefined ? {} : { base }),

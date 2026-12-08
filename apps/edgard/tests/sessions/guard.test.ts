@@ -202,6 +202,25 @@ describe('policyOf', () => {
     );
   });
 
+  test('a project that allows installs lets its sessions install, and keeps every other deny rule', async () => {
+    const decide = async (installs: boolean, command: string): Promise<string> =>
+      (
+        await judge(
+          {
+            ...unattended,
+            policy: policyOf(['fs.read', 'fs.edit', 'shell'], { root: '/', globs: [] }, installs),
+          },
+          { callId: 'c-1', tool: 'shell', input: { command } },
+        )
+      ).decision;
+    expect([
+      await decide(true, 'yarn install'),
+      await decide(false, 'yarn install'),
+      await decide(true, 'git push'),
+      await decide(true, 'sudo ls'),
+    ]).toEqual(['allow', 'deny', 'deny', 'deny']);
+  });
+
   test('lets a read-only session write its private /tmp, never the slot', async () => {
     const policy = policyOf(['fs.read', 'fs.search', 'shell.scratch']);
     const decision = async (command: string): Promise<string> =>
