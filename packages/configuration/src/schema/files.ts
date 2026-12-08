@@ -85,6 +85,36 @@ export const DEFAULT_LIMITS = {
   min_free_disk_gb: 2,
 } as const;
 
+/** The package registries sessions and checks reach on port 443 when `[sandbox] registry_hosts` names none: Go's module proxy and checksum database, npm and Yarn, PyPI and crates.io. */
+export const DEFAULT_REGISTRY_HOSTS = [
+  'proxy.golang.org',
+  'sum.golang.org',
+  'registry.npmjs.org',
+  'registry.yarnpkg.com',
+  'pypi.org',
+  'files.pythonhosted.org',
+  'index.crates.io',
+  'static.crates.io',
+] as const;
+
+/** A host name a session's registry tunnel may reach on 443: lowercase labels joined by dots, with no scheme, path, port or wildcard. */
+const RegistryHost = z
+  .string()
+  .max(253, 'keep a host name to 253 characters')
+  .regex(
+    /^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$/,
+    'name a host in lowercase, such as registry.npmjs.org, with no scheme, path, port or wildcard',
+  );
+
+/** `[sandbox]` of edgar.toml: the package registries sessions and checks reach on port 443, which replace the defaults when set. */
+const SandboxSection = z.strictObject({
+  registry_hosts: z
+    .array(RegistryHost)
+    .max(50, 'name at most 50 registry hosts')
+    .refine((hosts) => new Set(hosts).size === hosts.length, 'name each registry host once')
+    .default([...DEFAULT_REGISTRY_HOSTS]),
+});
+
 /**
  * A whole number from 1 to a ceiling, with the setting's default.
  * @param name The setting, for the message.
@@ -327,6 +357,7 @@ export const WorkspaceFile = z.strictObject({
     .default({ skills: [], skills_on_demand: false }),
   routing: z.strictObject({ default_project: ProjectName.optional() }).optional(),
   checks: ChecksSection.optional(),
+  sandbox: SandboxSection.default({ registry_hosts: [...DEFAULT_REGISTRY_HOSTS] }),
   workflows: WorkflowKnobs.default({}),
   modes: ModesSection.default({}),
 });

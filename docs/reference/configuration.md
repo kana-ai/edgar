@@ -235,6 +235,16 @@ Optional. It names scripts kept in the workspace folder that every project's che
 
 The folder must be inside the workspace: an absolute path and a `.` or `..` segment are refused. A check never sees the workspace folder itself, which holds `.env`. Before each check and setup step, EDGAR copies the folder's top-level regular files into the checkout's `.git/edgar-scripts`, read-only, and puts that folder first on the command's `PATH`, before the tools EDGAR installed. Links, subfolders and files whose names start with a dot, such as `.env`, are not copied. The files may hold 16 MiB together; past that, the check fails with `error_check_scripts_too_large`. A folder that is missing or is a link fails the check with `error_check_scripts_unreadable`, and `edgar doctor` reports it with `error_check_scripts_missing`. A check cannot change the copies: the checkout's `.git` is read-only in its unit, and the copy is made afresh for the next one.
 
+### [sandbox]
+
+Optional. The package registries that agent sessions, checks and setup steps reach through the registry tunnel, on port 443 only.
+
+| Key              | Type                           | Default                                                                                                                                                         | Meaning                                                                                                                                      |
+| ---------------- | ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `registry_hosts` | list of host names, at most 50 | `proxy.golang.org`, `sum.golang.org`, `registry.npmjs.org`, `registry.yarnpkg.com`, `pypi.org`, `files.pythonhosted.org`, `index.crates.io`, `static.crates.io` | The hosts the tunnel lets through. A list replaces the defaults, so name every registry the projects need, such as a private package mirror. |
+
+Each host is a lowercase name with at least one dot, such as `registry.npmjs.org`, with no scheme, path, port or wildcard, named once. An empty list lets no session reach any registry. EDGAR reads the list when it starts, so a change applies after a restart.
+
 ### [workflows."card.to-pr"]
 
 Optional. Knobs of the `card.to-pr` workflow for every project. A project file can set the same table, and each knob it sets wins over this one. Values that already have a home stay there: review rounds and CI reruns are in [`[limits]`](#limits), and the labels that mark a card a bug are `bug_labels` under [`[project]`](#project).
@@ -426,7 +436,7 @@ At most 10. Shell commands that build what the checks need and the repository do
 | `name` | text | required | A lowercase name with dashes, such as `native-libraries`, at most 40 characters. Give each setup step its own name. |
 | `run`  | text | required | The shell command, 1 to 500 characters. Move a longer one into a script in the repository.                          |
 
-A setup step runs like a check: in its own session unit, as an agent pool user, for at most an hour, with no model token, and with network only to the package registries (Go, npm, PyPI and crates.io). It differs in what it may write: the checkout is read-only, and the one folder it may write is the project's cache, `<EDGAR_CACHE_ROOT>/projects/<name>`, given as `EDGAR_PROJECT_CACHE`. The project's checks and agent sessions get the same variable and only read that folder. Setup steps need `EDGAR_CACHE_ROOT`; without it `edgard` logs `project setup skipped` and runs none.
+A setup step runs like a check: in its own session unit, as an agent pool user, for at most an hour, with no model token, and with network only to the package registries [`[sandbox]`](#sandbox) names. It differs in what it may write: the checkout is read-only, and the one folder it may write is the project's cache, `<EDGAR_CACHE_ROOT>/projects/<name>`, given as `EDGAR_PROJECT_CACHE`. The project's checks and agent sessions get the same variable and only read that folder. Setup steps need `EDGAR_CACHE_ROOT`; without it `edgard` logs `project setup skipped` and runs none.
 
 Caching is the command's own job: key what it builds by what it is built from, such as a dependency's commit, and exit at once when that is already there. A setup step that fails is logged as `project setup failed` with the end of its output, and the run goes on; the check that needs what it builds then fails and says why. On the copy of the base commit, a setup that did not finish runs no test, so the proof on base says the test could not run rather than proving the fix. See [Self-hosting](../operating/self-hosting.md#tools-go-modules-and-native-libraries) for a worked example.
 

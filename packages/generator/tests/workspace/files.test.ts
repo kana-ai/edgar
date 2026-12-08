@@ -191,6 +191,22 @@ describe('the root edgar.toml', () => {
     });
   });
 
+  test('carries the registries sessions reach into the root edgar.toml, which parses back to the same values', () => {
+    const text = [
+      '[workspace]\nname = "team"\nextensions = ["github"]\n',
+      '[sandbox]\nregistry_hosts = ["packages.example.com", "pypi.org"]\n',
+      '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]\n',
+    ].join('\n');
+    const preset = parsePresetFile('team.toml', text);
+    const written = preset.ok
+      ? workspaceFiles(preset.value).find((file) => file.path === 'edgar.toml')
+      : undefined;
+    expect(parseTomlFile('edgar.toml', written?.content ?? '', WorkspaceFile)).toMatchObject({
+      ok: true,
+      value: { sandbox: { registry_hosts: ['packages.example.com', 'pypi.org'] } },
+    });
+  });
+
   test('carries how a feeder batches its findings into a project edgar.toml that parses back to the same values', () => {
     const text = [
       '[workspace]\nname = "team"\nextensions = ["github"]\n',
