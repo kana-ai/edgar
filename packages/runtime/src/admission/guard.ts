@@ -72,13 +72,62 @@ export function callsOf(request: GuardRequest): Result<readonly ParsedCall[], Pr
     };
   const commands = lexShell(command);
   if (!commands.ok) return commands;
-  return {
-    ok: true,
-    value: commands.value.flatMap((parsed) => [
-      { tool: request.tool, args: withoutAssignments(parsed.words) },
-      ...parsed.redirects.flatMap(redirectCall),
-    ]),
-  };
+  const calls: ParsedCall[] = [];
+  for (const parsed of commands.value) {
+    const args = unwrapped(parsed.words);
+    if (args === undefined)
+      return {
+        ok: false,
+        error: problem(errors, 'error_shell_unparseable', {
+          at: 0,
+          reason: 'a wrapper runs a command the guard cannot read',
+        }),
+      };
+    calls.push({ tool: request.tool, args }, ...parsed.redirects.flatMap(redirectCall));
+  }
+  return { ok: true, value: calls };
+}
+
+/** The commands that run another command named by their later words, each with the options that take a value and how many plain words come before that command. */
+const wrappers: ReadonlyMap<
+  string,
+  { readonly valued: ReadonlySet<string>; readonly before: number }
+> = new Map([
+  ['timeout', { valued: new Set(['-s', '--signal', '-k', '--kill-after']), before: 1 }],
+  ['env', { valued: new Set(['-u', '--unset', '-C', '--chdir']), before: 0 }],
+  ['nice', { valued: new Set(['-n', '--adjustment']), before: 0 }],
+  ['nohup', { valued: new Set<string>(), before: 0 }],
+  ['stdbuf', { valued: new Set(['-i', '-o', '-e']), before: 0 }],
+  ['time', { valued: new Set(['-f', '--format', '-o', '--output']), before: 0 }],
+  ['command', { valued: new Set<string>(), before: 0 }],
+  ['exec', { valued: new Set(['-a']), before: 0 }],
+]);
+
+/** The most wrappers one command may nest before the guard stops reading it. */
+const wrapperDepth = 8;
+
+/**
+ * Reads the command a line really runs: the leading variable assignments dropped, then each wrapper such as `timeout 20` or `env A=1`, with its options, so a rule matches `timeout 20 curl` as `curl`.
+ * shortcut: a wrapper is known by its name, also with a path; one whose command cannot be read, such as `env -S` or `xargs`, is refused or left as it is.
+ * @param words The command's words.
+ * @returns The words from the real command name on, or undefined when a wrapper hides it.
+ */
+function unwrapped(words: readonly string[]): readonly string[] | undefined {
+  let rest = withoutAssignments(words);
+  for (let depth = 0; depth < wrapperDepth; depth += 1) {
+    const name = (rest[0] ?? '').split('/').at(-1) ?? '';
+    const wrapper = wrappers.get(name);
+    if (wrapper === undefined) return rest;
+    if (name === 'env' && rest.some((word) => /^(-S|--split-string)/.test(word))) return undefined;
+    let index = 1;
+    while (index < rest.length && /^-./.test(rest[index] ?? '')) {
+      const option = rest[index] ?? '';
+      index += option === '--' ? 1 : wrapper.valued.has(option) ? 2 : 1;
+      if (option === '--') break;
+    }
+    rest = withoutAssignments(rest.slice(index + wrapper.before));
+  }
+  return undefined;
 }
 
 /** The input keys a file tool names its file by: Claude's file tools, then Edgar's own. */

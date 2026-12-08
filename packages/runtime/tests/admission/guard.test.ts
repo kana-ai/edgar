@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { askGuard, guardReachable } from '../../src/admission/client';
 import { callsOf, judge, type Asker, type GuardOptions } from '../../src/admission/guard';
 import { startGuard } from '../../src/admission/server';
-import type { PermissionPolicy } from '../../src/admission/policy';
+import { decide, type PermissionPolicy } from '../../src/admission/policy';
 import type { ToolDecided } from '../../src/port/types';
 
 const policy: PermissionPolicy = {
@@ -230,6 +230,20 @@ describe('the guard', () => {
     ['A=1 B=two git push', [{ tool: 'shell', args: ['git', 'push'] }]],
     ['A=1', [{ tool: 'shell', args: [] }]],
     [
+      'timeout 20 curl https://example.com',
+      [{ tool: 'shell', args: ['curl', 'https://example.com'] }],
+    ],
+    [
+      '/usr/bin/timeout -s KILL --foreground 200 npm install',
+      [{ tool: 'shell', args: ['npm', 'install'] }],
+    ],
+    [
+      'env -i A=1 nice -n 5 nohup git reset --hard',
+      [{ tool: 'shell', args: ['git', 'reset', '--hard'] }],
+    ],
+    ['stdbuf -oL time -p command exec -a x git push', [{ tool: 'shell', args: ['git', 'push'] }]],
+    ['timeout 20', [{ tool: 'shell', args: [] }]],
+    [
       'git log > /etc/passwd',
       [
         { tool: 'shell', args: ['git', 'log'] },
@@ -324,6 +338,30 @@ describe('the guard', () => {
       1_000,
     );
     expect([answer.decision, answer.reason.length]).toEqual(['deny', 500]);
+  });
+
+  test.each(['timeout 20 git reset --hard', 'env A=1 nice -n 5 git reset --hard'])(
+    'denies %p as the command its wrappers run, under a policy that allows every other command',
+    (command) => {
+      const open: PermissionPolicy = {
+        version: 1,
+        rules: [
+          { effect: 'allow', tool: 'shell' },
+          { effect: 'deny', tool: 'shell', args: ['git', 'reset'], reason: 'history stays' },
+        ],
+      };
+      const called = callsOf({ callId: 'c-wrap', tool: 'shell', input: { command } });
+      expect(called.ok ? called.value.map((call) => decide(open, call)) : []).toEqual(['deny']);
+    },
+  );
+
+  test('refuses a wrapper whose command it cannot read, such as env -S', () => {
+    const called = callsOf({
+      callId: 'c',
+      tool: 'shell',
+      input: { command: "env -S 'git reset --hard'" },
+    });
+    expect(called.ok ? undefined : called.error.code).toBe('error_shell_unparseable');
   });
 
   test('denies a write through a redirect the policy does not allow', async () => {
