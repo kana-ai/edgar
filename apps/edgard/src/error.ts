@@ -369,6 +369,17 @@ export const errors = {
       'The copy of #{project} at the base commit could not be set up, so the new test did not run on it.',
     fix: 'Look for "project setup failed" in the worker log and fix that setup step in the project file.',
   },
+  error_setup_failed: {
+    kind: 'invalid',
+    description: 'The setup step #{step} did not finish (exit #{code}). Its last lines: #{output}',
+    fix: 'Fix the step in the project file, or what it installs from, then retry the run.',
+  },
+  error_setup_no_cache_folder: {
+    kind: 'internal',
+    description:
+      'Project #{project} has setup steps, but they cannot run without its cache folder: #{reason}.',
+    fix: 'Set EDGAR_CACHE_ROOT to a folder the worker can write, then restart edgard.',
+  },
   error_setup_changed_tracked_files: {
     kind: 'invalid',
     description:

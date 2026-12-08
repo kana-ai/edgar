@@ -290,8 +290,38 @@ async function slotted(
     );
   const made = await context.slots.create(checkout ?? step.runId, found.value.repository, base);
   if (!made.ok) return err(gitFailure(made.error));
-  await context.prepare?.(made.value.path, project, signal, step.runId);
-  return ok(made.value.path);
+  const ready = await readied(context.prepare, made.value.path, project, signal, step.runId);
+  return ready.ok ? ok(made.value.path) : ready;
+}
+
+/**
+ * Readies a checkout and says how its step goes on when that failed: a slot environment another run holds waits, queued, as the checks' wait does; a setup step that did not finish is tried again within the step's tries, since a registry may blink; anything else ends the step.
+ * @param prepare Readies the checkout, none on a worker that readies nothing.
+ * @param path The checkout.
+ * @param project The project's name.
+ * @param signal Stops the setup.
+ * @param run The run whose checkout it is.
+ * @returns Nothing, or the step's failure.
+ */
+async function readied(
+  prepare: Prepare | undefined,
+  path: string,
+  project: string,
+  signal: AbortSignal,
+  run: RunId,
+): Promise<Result<void, Problem & CallFailure>> {
+  const ready = (await prepare?.(path, project, signal, run)) ?? ok(undefined);
+  if (ready.ok) return ok(undefined);
+  const found = ready.error;
+  if (found.code === 'error_slot_environment_busy')
+    return err({
+      ...found,
+      kind: 'unavailable',
+      retry: 'temporary',
+      progress: 'not_sent',
+      queued: true,
+    });
+  return err(failure(found, found.code === 'error_setup_failed' ? 'temporary' : 'permanent'));
 }
 
 /**
@@ -370,7 +400,8 @@ export function mergeOf(context: CheckoutContext): CardPorts['merge'] {
     if (!path.ok) return path;
     const merged = await mergedIn(context.git, path.value, commits);
     if (!merged.ok) return err(gitFailure(merged.error));
-    await prepare?.(path.value, found.value.project, signal, step.runId);
+    const ready = await readied(prepare, path.value, found.value.project, signal, step.runId);
+    if (!ready.ok) return ready;
     const recorded = await recordChanges(context, { path: path.value, base: commits.base });
     if (!recorded.ok) return err(failure(recorded.error));
     return ok({ path: path.value, conflicts: merged.value });
@@ -414,8 +445,8 @@ export function placeOf(context: CheckoutContext): CardPorts['place'] {
     if (!fetched.ok) return err(gitFailure(fetched.error));
     const placed = await placedAt(context.git, path.value, head);
     if (!placed.ok) return err(failure(placed.error, 'temporary'));
-    await prepare?.(path.value, found.value.project, signal, step.runId);
-    return ok(path.value);
+    const ready = await readied(prepare, path.value, found.value.project, signal, step.runId);
+    return ready.ok ? ok(path.value) : ready;
   };
 }
 

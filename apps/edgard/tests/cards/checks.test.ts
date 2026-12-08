@@ -12,6 +12,7 @@ import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { z } from 'zod';
+import { errors } from '../../src/error';
 import type { CheckoutContext } from '../../src/cards/checkout';
 import {
   baselineOf,
@@ -379,9 +380,9 @@ describe('the base proof port', () => {
       ...made.context,
       checkout: {
         ...made.context.checkout,
-        prepare: async (path: string, project: string): Promise<boolean> => {
+        prepare: async (path: string, project: string): Promise<Result<void, Problem>> => {
           prepared.push(`${path} ${project}`);
-          return true;
+          return ok(undefined);
         },
       },
     };
@@ -408,7 +409,11 @@ describe('the base proof port', () => {
     const { asked } = made;
     const context = {
       ...made.context,
-      checkout: { ...made.context.checkout, prepare: async (): Promise<boolean> => false },
+      checkout: {
+        ...made.context.checkout,
+        prepare: async () =>
+          err(problem(errors, 'error_setup_failed', { step: 'native', code: '2', output: 'none' })),
+      },
     };
     expect(await onBaseOf(context)(slot, { name: 'fix', run: 'bun test' }, signal)).toMatchObject({
       ok: false,
