@@ -134,26 +134,66 @@ export function freeSlot(database: Database, run: RunId): Promise<Result<void, D
 /** The most stacks of ended runs one pass takes down, so a backlog drains over a few passes. */
 const endedLimit = 50;
 
+/** How long a waiting run must have run no agent step before its stack goes back: an hour, so a short wait between steps keeps it. */
+const idleSeconds = 3600;
+
+/** A lease whose run waits, on a person, a signal or the time, and has started no agent step for `idleSeconds`, so nothing uses its stack until it resumes. */
+const idleHolder = sql<boolean>`EXISTS (
+    SELECT 1 FROM runs
+    WHERE runs.id = stack_leases.run_id AND runs.status = 'waiting'
+      AND NOT EXISTS (
+        SELECT 1 FROM steps
+        WHERE steps.run_id = runs.id AND steps.kind = 'agent'
+          AND coalesce(steps.finished_at, now()) > now() - make_interval(secs => ${idleSeconds})))`;
+
+/**
+ * Takes down the stack of each run a lease condition picks and frees its slot, at most `endedLimit` a pass.
+ * @param database The database.
+ * @param holder Which leases go.
+ * @param release Takes a run's stack down and frees its slot.
+ * @returns How many stacks it released, or the database failure.
+ */
+async function releaseWhere(
+  database: Database,
+  holder: typeof endedHolder,
+  release: (run: RunId) => Promise<void>,
+): Promise<Result<number, DatabaseFailure>> {
+  const found = await read(database, (open) =>
+    open
+      .selectFrom('stack_leases')
+      .select('stack_leases.run_id')
+      .where(holder)
+      .orderBy('stack_leases.run_id')
+      .limit(endedLimit)
+      .execute(),
+  );
+  if (!found.ok) return found;
+  for (const { run_id } of found.value) await release(runId.parse(run_id));
+  return ok(found.value.length);
+}
+
 /**
  * Takes down the stack of each run that ended while it still held a slot, as when its worker restarted before it could, and frees the slot; a running run's stack stays up, and so does the stack of a failed run whose retry still goes.
  * @param database The database.
  * @param release Takes a run's stack down and frees its slot, from the lease the database holds.
  * @returns How many stacks it released, or the database failure.
  */
-export async function releaseEnded(
+export function releaseEnded(
   database: Database,
   release: (run: RunId) => Promise<void>,
 ): Promise<Result<number, DatabaseFailure>> {
-  const ended = await read(database, (open) =>
-    open
-      .selectFrom('stack_leases')
-      .select('stack_leases.run_id')
-      .where(endedHolder)
-      .orderBy('stack_leases.run_id')
-      .limit(endedLimit)
-      .execute(),
-  );
-  if (!ended.ok) return ended;
-  for (const { run_id } of ended.value) await release(runId.parse(run_id));
-  return ok(ended.value.length);
+  return releaseWhere(database, endedHolder, release);
+}
+
+/**
+ * Takes down the stack of each run that waits with nothing running, as `idleHolder` says, such as one that follows another change for days or waits for its merge, and frees the slot for other runs; the run acquires a stack again before its next session or checks.
+ * @param database The database.
+ * @param release Gives the run's lease back and takes its stack down.
+ * @returns How many stacks it released, or the database failure.
+ */
+export function releaseIdle(
+  database: Database,
+  release: (run: RunId) => Promise<void>,
+): Promise<Result<number, DatabaseFailure>> {
+  return releaseWhere(database, idleHolder, release);
 }

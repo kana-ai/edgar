@@ -26,6 +26,10 @@ export interface RunEnvironments {
   readonly known: (run: RunId) => RunVariables;
   /** Gives back the run's lease, once; a run with no lease on this worker has nothing to give back. */
   readonly release: (run: RunId) => Promise<void>;
+  /** Gives back the lease of a run that waits long with nothing running, and remembers the run, so its next session acquires again. */
+  readonly idle: (run: RunId) => Promise<void>;
+  /** Acquires again the environment of a run that gave its lease back while it waited, before its next session; any other run keeps what it holds, none when it holds none. */
+  readonly resume: (request: EnvironmentRequest) => Promise<Result<RunVariables, Problem>>;
 }
 
 /** The variables a provider may hand a unit: upper snake names, and values that fit one line of a unit's environment file. */
@@ -82,8 +86,42 @@ export function releaseBefore(
 }
 
 /**
+ * Adds to a worker's run environments the runs that gave their lease back while they waited: each is remembered until it acquires again or its lease is released for good, and its next session acquires again.
+ * @param base The run environments.
+ * @returns The same environments, with `idle` and `resume`.
+ */
+function withResumes(base: Omit<RunEnvironments, 'idle' | 'resume'>): RunEnvironments {
+  const resumes = new Set<RunId>();
+  const kept =
+    (take: RunEnvironments['acquire']): RunEnvironments['acquire'] =>
+    async (request) => {
+      const lease = await take(request);
+      if (lease.ok) resumes.delete(request.runId);
+      return lease;
+    };
+  const acquire = kept(base.acquire);
+  return {
+    acquire,
+    fresh: kept(base.fresh),
+    known: base.known,
+    release: async (run) => {
+      resumes.delete(run);
+      await base.release(run);
+    },
+    idle: async (run) => {
+      await base.release(run);
+      resumes.add(run);
+    },
+    resume: (request) =>
+      resumes.has(request.runId)
+        ? acquire(request)
+        : Promise.resolve(ok(base.known(request.runId))),
+  };
+}
+
+/**
  * Builds the slot environments of a worker's runs.
- * shortcut: leases live in this worker's memory, so a lease acquired before a restart is released only when the provider hands it back to a later acquire of the run, or, for a stack, when the run has ended and another run leases its slot; store leases with the run if other providers need it.
+ * shortcut: leases live in this worker's memory, so a lease acquired before a restart is released only when the provider hands it back to a later acquire of the run, or, for a stack, when the run has ended and another run leases its slot; store leases with the run if other providers need it. The runs that gave their lease back while they waited are kept in this memory too, so after a restart such a run's sessions get no variables until its next checks acquire again; store them with the run if a stack must reach every session.
  * @param providers The slot environment of each project that names one, by project name.
  * @param logger Where a failed acquire or release is logged.
  * @returns The run environments.
@@ -128,5 +166,5 @@ export function runEnvironments(
     if (!released.ok)
       logger.log('warn', 'slot environment release failed', { run, code: released.error.code });
   };
-  return { acquire, fresh, known: (run) => held.get(run) ?? {}, release };
+  return withResumes({ acquire, fresh, known: (run) => held.get(run) ?? {}, release });
 }

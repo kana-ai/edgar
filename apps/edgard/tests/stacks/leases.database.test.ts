@@ -1,8 +1,9 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import { ok, runId, type RunId } from '@edgar/core';
+import { jsonb } from '@edgar/database';
 import { freshDatabase } from '@edgar/database/harness';
 import type { RunColumns } from '../handlers/seed';
-import { freeSlot, heldLease, leaseSlot, releaseEnded } from '../../src/stacks/leases';
+import { freeSlot, heldLease, leaseSlot, releaseEnded, releaseIdle } from '../../src/stacks/leases';
 import { seedProject, seedRun } from '../handlers/seed';
 
 const fresh = await freshDatabase();
@@ -201,5 +202,57 @@ describe('releaseEnded', () => {
     };
     expect(await releaseEnded(fresh.database, release)).toEqual(ok(1));
     expect(released).toEqual([ended]);
+  });
+});
+
+/**
+ * Seeds a run that waits on a person, with one agent step that ended the given minutes ago, or none.
+ * @param minutes How long ago its agent step ended, or undefined for a run that ran none.
+ * @returns The run's id.
+ */
+async function waitingSince(minutes: number | undefined): Promise<RunId> {
+  const run = await runWith({ status: 'running', started_at: at });
+  if (minutes !== undefined) {
+    const finished = new Date(Date.now() - minutes * 60_000);
+    await fresh.database
+      .insertInto('steps')
+      .values({
+        run_id: run,
+        name: 'implement',
+        seq: 1,
+        iteration: 0,
+        stage: 0,
+        kind: 'agent',
+        display: 'model',
+        status: 'succeeded',
+        max_attempts: 3,
+        input: jsonb({}),
+        started_at: finished,
+        finished_at: finished,
+      })
+      .execute();
+  }
+  await fresh.database
+    .updateTable('runs')
+    .set({ status: 'waiting', waiting_on: 'person' })
+    .where('id', '=', run)
+    .execute();
+  return run;
+}
+
+describe('releaseIdle', () => {
+  test('releases the stack of a run that waits and has run no agent step for an hour, and leaves up a run that ran one lately or still runs', async () => {
+    const idle = await waitingSince(120);
+    const neverRan = await waitingSince(undefined);
+    const lately = await waitingSince(10);
+    const going = await runWith({ status: 'running', started_at: at });
+    for (const run of [idle, neverRan, lately, going])
+      await leaseSlot(fresh.database, { project: 'idle', run, pool: 4 });
+    const released: RunId[] = [];
+    const release = async (run: RunId): Promise<void> => {
+      released.push(run);
+    };
+    expect(await releaseIdle(fresh.database, release)).toEqual(ok(2));
+    expect([...released].sort()).toEqual([idle, neverRan].sort());
   });
 });

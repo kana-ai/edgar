@@ -199,7 +199,33 @@ function modelsOf(
 }
 
 /**
- * Opens the session's guard and starts the runtime under a proxy token, on the agent's fallback model once when its model fails the start or first turn; a failure stops what was made, newest first.
+ * Acquires again the slot environment of a run that gave it back while it waited, before its session starts, so the session reaches the run's stack as its checks do; a run that gave nothing back, and a session with no slot, start as they are.
+ * @param dependencies The port's dependencies.
+ * @param prepared The request, the slot and the project.
+ * @param signal Cancels the acquire.
+ * @returns Nothing, or the acquire's failure, temporary when the provider was busy, such as a full stack pool.
+ */
+async function resumed(
+  dependencies: PortDependencies,
+  prepared: Prepared,
+  signal: AbortSignal,
+): Promise<Result<void, ProviderError>> {
+  if (prepared.slot === '') return ok(undefined);
+  const { project, slot: checkout, request } = prepared;
+  const environment = await dependencies.host.resume({
+    project,
+    runId: request.runId,
+    checkout,
+    signal,
+  });
+  if (environment.ok) return ok(undefined);
+  const failure = refused(environment.error, 'environment', checkout);
+  const busy = environment.error.code === 'error_slot_environment_busy';
+  return err(busy ? { ...failure, retry: 'temporary' } : failure);
+}
+
+/**
+ * Acquires again the environment of a run that gave it back while it waited, then opens the session's guard and starts the runtime under a proxy token, on the agent's fallback model once when its model fails the start or first turn; a failure stops what was made, newest first.
  * @param dependencies The port's dependencies.
  * @param state The open sessions.
  * @param prepared The request, the agent, the runtime and the slot.
@@ -219,6 +245,8 @@ export async function startSession(
     { root: prepared.slot, globs: prepared.protected },
     prepared.allowInstalls,
   );
+  const environment = await resumed(dependencies, prepared, signal);
+  if (!environment.ok) return environment;
   const tokens: string[] = [];
   const guard = await guardFor(dependencies, prepared, policy, tokens);
   if (!guard.ok) return guard;

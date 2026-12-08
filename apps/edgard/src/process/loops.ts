@@ -22,7 +22,7 @@ import {
 import { gitPort, slots } from '@edgar/runtime';
 import { releaseBefore, type RunEnvironments } from '../cards/environments';
 import { releaseSlot } from '../sessions/host';
-import { releaseEnded } from '../stacks/leases';
+import { releaseEnded, releaseIdle } from '../stacks/leases';
 import type { Stacks } from '../stacks/provider';
 import { pollBounds, pollLoop, watchLoop } from './feeds';
 import { spendMilliseconds, watchSpend } from './spend';
@@ -38,7 +38,7 @@ import { startHeartbeat } from './heartbeat';
 import { engineOptionsOf, type RunOptions, slotDaysOf, watchOf } from './options';
 
 /**
- * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. Each pass first takes down the stack of every run that ended, though its slot folder may stay for a retry, then sweeps; a run's slot environment, then its stack, are released before its slot is removed. A stack is found by its stored lease, so a run whose worker restarted still gives its stack back.
+ * Sweeps the slots of finished runs when this worker runs agent sessions; a worker without them makes no slots, so it has none to sweep. Each pass first takes down the stack of every run that ended, though its slot folder may stay for a retry, and of every run that waits with nothing running, which acquires one again when it resumes, then sweeps; a run's slot environment, then its stack, are released before its slot is removed. A stack is found by its stored lease, so a run whose worker restarted still gives its stack back.
  * @param root The workspace root, for slot_days.
  * @param database The worker's database.
  * @param context The logger and the session settings.
@@ -70,6 +70,11 @@ async function sweepOf(
     const ended = await releaseEnded(database, released.stacks.release);
     if (!ended.ok)
       context.logger.log('warn', 'ended stacks not released', { code: ended.error.code });
+    const idle = await releaseIdle(database, async (run) => {
+      await released.environments.idle(run);
+      await released.stacks.release(run);
+    });
+    if (!idle.ok) context.logger.log('warn', 'idle stacks not released', { code: idle.error.code });
     return sweepSlots(database, options);
   };
   await sweepLoop(pass, signal, context.logger);

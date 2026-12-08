@@ -338,11 +338,13 @@ function effectsOf(trace: Trace): HostEffects {
  * Builds a port over fakes, with a trace of what it did.
  * @param overrides Dependencies to replace.
  * @param start What the claude-code runtime's start answers, when not a handle.
+ * @param resume What acquiring again the environment of a run that gave it back answers.
  * @returns The port and its trace.
  */
 function portWith(
   overrides: (trace: Trace) => Partial<PortDependencies> = () => ({}),
   start?: () => Result<never, ProviderError>,
+  resume: PortDependencies['host']['resume'] = () => Promise.resolve(ok({})),
 ): {
   readonly sessions: ReturnType<typeof createAgentPort>;
   readonly trace: Trace;
@@ -479,6 +481,7 @@ function portWith(
       cli: ['/usr/local/bin/edgar'],
       effects: effectsOf(trace),
       variables: () => ({}),
+      resume,
     },
     workspace: { repository: 'octo/example' },
     runsRoot: '/srv/runs',
@@ -517,6 +520,24 @@ function requestFor(name: string, resume = false, recorded: string[] = []): Agen
 }
 
 describe('createAgentPort open', () => {
+  test('acquires again, before anything starts, the environment of a run that gave it back while it waited, and a busy pool fails the open for a later try', async () => {
+    const asked: string[] = [];
+    const { sessions, trace } = portWith(undefined, undefined, (request) => {
+      asked.push(`${request.project} ${request.checkout}`);
+      const reason = 'every stack slot is leased';
+      const facts = { run: request.runId, project: request.project, reason };
+      return Promise.resolve(err(problem(errors, 'error_slot_environment_busy', facts)));
+    });
+    const opened = await sessions.port.open(requestFor('coder'), signal);
+    expect(opened.ok ? undefined : [opened.error.code, opened.error.retry]).toEqual([
+      'error_slot_environment_busy',
+      'temporary',
+    ]);
+    expect(asked).toHaveLength(1);
+    expect(trace.shared).toEqual([]);
+    expect(trace.specs).toEqual([]);
+  });
+
   test("plays a first turn the main model is overloaded for on the agent's fallback model, in a session of its own", async () => {
     const { sessions, trace, proxy } = portWith((seen) => ({
       mounts: [mountOf(overloadedRuntime(seen))],
