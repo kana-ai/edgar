@@ -460,11 +460,11 @@ export function partsLeftText(pulls: readonly ChangeLine[]): string {
   return `\n\nThe other repositories of this change keep their pull requests as they are. Do not merge them alone:\n${lines.join('\n')}`;
 }
 
-/** What a hold says of a pull request kept a draft, so nobody reads it as asking for a review. */
-const notReady = 'It is a draft, not ready for review.';
+/** The heading under which a card and a pull request name what a person must settle before the merge, in place of keeping the pull request a draft. */
+export const openBeforeMerge = 'Open before merge:';
 
 /**
- * The comment a card gets when CI stopped its pull request, which stays a draft.
+ * The comment a card gets when CI stopped its pull request, which stays ready for review and names what is open before merge.
  * @param link The pull request's link.
  * @param stopped Why CI stopped, and the failing checks.
  * @param ran What Edgar's checks ran, from `ranOf`, which a repository with no CI rests on.
@@ -478,41 +478,25 @@ export function ciStoppedText(
   },
   ran: string,
 ): string {
+  const ready = `My pull request ${link} is ready for review. ${openBeforeMerge}`;
   if (stopped.reason === 'unverified')
-    return `I left my pull request ${link} as a draft: this repository has no CI, so nothing has tested it. ${ran} ${notReady}`;
+    return `${ready} this repository has no CI, so nothing has tested it. ${ran}`;
   if (stopped.reason === 'unproved')
-    return `I left my pull request ${link} as a draft: my checks proved nothing about it, since each one that ran fails on the base commit too or is advisory, or none ran while its CI fails only where the base commit fails too. ${ran} ${notReady}`;
+    return `${ready} my checks proved nothing about it, since each one that ran fails on the base commit too or is advisory, or none ran while its CI fails only where the base commit fails too. ${ran}`;
   if (stopped.reason === 'timed_out')
-    return `I left my pull request ${link} as a draft: its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}. ${notReady}`;
-  return `CI failed on my pull request ${link}: ${stopped.checks.join(', ')}. It stays a draft until those checks pass.`;
+    return `${ready} its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}.`;
+  return `CI failed on my pull request ${link}: ${stopped.checks.join(', ')}. ${openBeforeMerge} those checks must pass.`;
 }
 
 /**
- * The comment a card gets when the verifier held the change, so its pull request stays a draft for a person to decide on: the only words about a draft, which say it is not ready for review.
+ * The comment a card gets when the verifier held the change: its pull request is ready for review, and what a person must decide is named as open before merge.
  * @param link The pull request's link.
  * @param riskReason The verifier's reason for the risk.
  * @param question What the verifier said a person must judge, when it said.
- * @param how Whether it opened as a draft, stays one after a push a revision handed over, or stays ready on a forge that cannot turn it back.
  * @returns The comment, one line.
  */
-export function heldText(
-  link: string,
-  riskReason: string,
-  question: string | undefined,
-  how: 'opened' | 'kept' | 'ready',
-): string {
-  const because = heldBecause(riskReason, question);
-  switch (how) {
-    case 'opened':
-      return `I opened my pull request ${link} as a draft ${because} ${notReady}`;
-    case 'kept':
-      return `My pull request ${link} stays a draft after the latest push ${because} ${notReady}`;
-    case 'ready':
-      return `My pull request ${link} should be a draft ${because} This forge cannot turn it back into one, so it stays ready for review.`;
-    default:
-      how satisfies never;
-      throw new Error('unreachable');
-  }
+export function heldText(link: string, riskReason: string, question: string | undefined): string {
+  return `My pull request ${link} is ready for review. ${openBeforeMerge} a person decides on it ${heldBecause(riskReason, question)}`;
 }
 
 /**
@@ -524,7 +508,7 @@ export function heldText(
 export function overrodeText(link: string, person: 'draft' | 'ready'): string {
   return person === 'draft'
     ? `A person had made my pull request ${link} a draft. A new push reached it since, and I decided again on that push: it is ready for review now.`
-    : `A person had marked my pull request ${link} ready for review. A new push reached it since, and I decided again on that push: it is a draft again until a person checks it.`;
+    : `A person had marked my pull request ${link} ready for review. A new push reached it since, and I decided again on that push: it is a draft again, as a comment asked.`;
 }
 
 /**
@@ -1070,16 +1054,16 @@ function heldSentences(held: HeldFor): string[] {
   return [...upheld, ...person, `${verifier}, since nothing proved this: ${list(held.untested)}.`];
 }
 
-/** What a pushed revision's reply says of a pull request that is a draft: when it can become ready; the checks are CI's, or Edgar's own in a repository with none. */
+/** What a pushed revision's reply says of a pull request that is a draft: a person's draft stays one, and a draft Edgar left before this release turns ready when it decides again; the checks are CI's, or Edgar's own in a repository with none. */
 const stillDraft =
-  'The pull request stays a draft until the checks on that commit pass and I decide again on it.';
+  'The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.';
 
 /** What a pushed revision's reply says when how the pull request stands could not be read: only when it is decided again. */
 const decidesAgain = 'I decide again once the checks on that commit pass.';
 
 /** What a pushed revision's reply says of a pull request that is ready: when it is decided again. */
 const decidedAgain =
-  "I decide again once the checks on that commit pass, and turn the pull request back into a draft if it needs a person's check.";
+  'I decide again once the checks on that commit pass, and name in the pull request what is open before merge.';
 
 /** How a pull request stands just after a revision pushed to it: a draft, ready, or unknown when the forge could not say. */
 export type PullStanding = 'draft' | 'ready' | 'unknown';
@@ -1439,12 +1423,12 @@ export function ciFailingQuestion(check: string, fixes: number, refusal?: string
 }
 
 /**
- * What a card says when a person answered stop to a parked CI repair: the pull request is open and stays a draft.
+ * What a card says when a person answered stop to a parked CI repair: the pull request stays open as it is.
  * @param link The pull request's link.
  * @returns The comment.
  */
 export function ciStoppedAskedText(link: string): string {
-  return `Stopped. My pull request ${link} stays a draft.`;
+  return `Stopped. My pull request ${link} stays open as it is, and its failing checks are open before merge.`;
 }
 
 /**

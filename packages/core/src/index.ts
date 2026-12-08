@@ -149,7 +149,7 @@ export {
   type ClosedPullsRequest,
   type CommitFile,
   type CommitRequest,
-  type DraftRequest,
+  type OpenRequest,
   type FilePatch,
   type Forge,
   type GitAccess,

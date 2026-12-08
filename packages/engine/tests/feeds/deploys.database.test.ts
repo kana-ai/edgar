@@ -49,7 +49,7 @@ const forge: Forge = {
   commit: never,
   pull: never,
   findPull: never,
-  openDraft: never,
+  open: never,
   checks: never,
   rerun: never,
   ready: never,

@@ -369,7 +369,7 @@ describe('a part that ends without a pull request', () => {
       prompt.startsWith('Read the change in the checkout'),
     );
     expect(vet).toContain(`- octo/api: declined: ${heard.reason}`);
-    expect(vet).toContain('Edgar holds this change as a draft');
+    expect(vet).toContain('Edgar holds this change, named as open before merge,');
     expect(vet).not.toContain('asking whether this pull request is still needed');
     expect(state.drafts[0]?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
     expect(state.edits[0]?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
@@ -508,25 +508,24 @@ describe('a part that ends without a pull request', () => {
     expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
   });
 
-  test('a ready pull request waiting for its merge hears a part decline once: back to a draft with the body written again, and the card told why', async () => {
+  test('a ready pull request waiting for its merge hears a part decline once: it stays ready, the body is written again, and the card is told the part is open before merge', async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
     state.partPulls = [{ ...openApi, ready: true }];
     const workflow = flow(state);
     await drive(workflow, state, team);
-    expect(state.log).toContain('forge:ready');
+    expect(state.open?.draft).toBe(false);
     state.log.length = 0;
     state.heardParts = [heard];
     state.partPulls = [declinedApi];
     const word = { ...partWord, draft: false };
     const driven = await drive(workflow, state, word, 'merged');
     expect(driven.failure).toBeUndefined();
-    expect(state.log).toContain('forge:toDraft');
-    expect(state.log).not.toContain('forge:ready');
+    expect(state.log).not.toContain('forge:toDraft');
     expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
     const told = state.owed.filter((write) => write.slot.startsWith('comment:part_ended_'));
     expect(told).toHaveLength(1);
-    expect(told[0]?.desired).toContain('I turned the pull request back into a draft');
+    expect(told[0]?.desired).toContain('It stays ready for review, with this open before merge.');
     state.log.length = 0;
     await drive(workflow, state, word, 'merged');
     expect(state.log).not.toContain('forge:toDraft');
@@ -535,7 +534,7 @@ describe('a part that ends without a pull request', () => {
     );
   });
 
-  test('a second ending at the merge wait is told on its own, though the parts held stay the same', async () => {
+  test('a second ending at the merge wait is told on its own, and a draft a person made of the ready pull request stays a draft', async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
     const workflow = flow(state);
@@ -547,10 +546,11 @@ describe('a part that ends without a pull request', () => {
     await drive(workflow, state, { ...partWord, draft: true }, 'merged');
     const told = state.owed.filter((write) => write.slot.startsWith('comment:part_ended_'));
     expect(told.map((write) => write.desired)).toHaveLength(2);
-    expect(told[1]?.desired).toContain('I kept the pull request a draft');
+    expect(told[1]?.desired).toContain('A person made it a draft, so I left it a draft.');
+    expect(state.log).not.toContain('forge:ready');
   });
 
-  test("a person's ready mark on the head Edgar decided on stands when a part ends at the merge wait, and the card says so", async () => {
+  test('a held pull request stays ready when a part ends at the merge wait, and the card names the part as open before merge', async () => {
     const state = twoProjects();
     state.replies.plan = planWith(state, [{ project: 'api' }]);
     state.replies.vet = JSON.stringify({
@@ -563,7 +563,6 @@ describe('a part that ends without a pull request', () => {
     });
     const workflow = flow(state);
     await drive(workflow, state, team);
-    expect(state.log).not.toContain('forge:ready');
     state.open = {
       number: 7,
       url: partWord.url,
@@ -578,9 +577,7 @@ describe('a part that ends without a pull request', () => {
     await drive(workflow, state, { ...partWord, draft: false }, 'merged');
     expect(state.log).not.toContain('forge:toDraft');
     const told = state.owed.filter((write) => write.slot.startsWith('comment:part_ended_'));
-    expect(told[0]?.desired).toContain(
-      'A person marked it ready on this head, so I left it ready.',
-    );
+    expect(told[0]?.desired).toContain('It stays ready for review, with this open before merge.');
   });
 });
 
@@ -650,7 +647,8 @@ describe('every member of a change across repositories hears the others', () => 
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.prompts.filter((prompt) => prompt.startsWith('Triage chose'))).toHaveLength(1);
-    expect(state.log).toContain('forge:ready');
+    expect(state.open?.draft).toBe(false);
+    expect(state.log).not.toContain('forge:toDraft');
   });
 
   test('a part that follows a decline says so, so it tells the others it followed rather than a new premise', async () => {
@@ -972,21 +970,21 @@ describe('one voice for a change across repositories', () => {
     expect(state.log.filter((entry) => entry.startsWith('forge:ready'))).toEqual([
       'forge:ready:octo/api',
       'forge:ready:octo/docs',
-      'forge:ready',
     ]);
   });
 
-  test('a part ready before the others stays a draft, and so does the pull request of the run that planned the change, with nothing told', async () => {
+  test('once every part opened its pull request, the change is announced once, without holding any pull request a draft until each part says it is ready', async () => {
     const state = threeProjects();
     state.partPulls = [readyApi, openDocs];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    expect(state.log.filter((entry) => entry.startsWith('forge:ready'))).toEqual([]);
-    expect(said(state, 'opened')).toEqual([]);
-    expect(moves(state)).not.toContain('review');
+    expect(state.log).not.toContain('forge:toDraft');
+    expect(state.open?.draft).toBe(false);
+    expect(said(state, 'opened')).toHaveLength(1);
+    expect(moves(state)).toContain('review');
   });
 
-  test('the last part to be ready turns every pull request of the change ready together, and the change is announced once', async () => {
+  test('the last part to be ready gets every member it planned marked ready, and the change is announced once', async () => {
     const state = threeProjects();
     state.partPulls = [readyApi, openDocs];
     state.pulls = [{ ...partWord, draft: true }];
@@ -1001,10 +999,9 @@ describe('one voice for a change across repositories', () => {
     expect(state.log.filter((entry) => entry.startsWith('forge:ready'))).toEqual([
       'forge:ready:octo/api',
       'forge:ready:octo/docs',
-      'forge:ready',
     ]);
     expect(said(state, 'opened')).toHaveLength(1);
-    expect(moves(state).filter((move) => move === 'review')).toHaveLength(1);
+    expect(moves(state)).toContain('review');
   });
 
   test('a part on a forge the run that planned the change cannot reach is left as its part decided, and the card says so', async () => {
@@ -1013,7 +1010,6 @@ describe('one voice for a change across repositories', () => {
     await drive(flow(state), state, team);
     expect(state.log.filter((entry) => entry.startsWith('forge:ready'))).toEqual([
       'forge:ready:octo/api',
-      'forge:ready',
     ]);
     expect(said(state, 'opened')[0]).toContain("octo/docs's pull request is ready on its own.");
   });

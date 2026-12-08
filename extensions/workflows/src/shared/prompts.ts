@@ -1366,7 +1366,7 @@ export function repairPrompt(state: z.infer<typeof Drafted>): string {
     ...instructed(state.instructions),
     dependencyVersions,
     voice,
-    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when the failure cannot or should not be fixed in this change; a refusal stops the repairs, and the pull request stays a draft with your reason.',
+    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when the failure cannot or should not be fixed in this change; a refusal stops the repairs, and the pull request names your reason under Open before merge.',
     card(state),
   ].join('\n\n');
 }
@@ -1465,7 +1465,7 @@ function partOutcomeLines(state: z.infer<typeof Reviewed>): string[] {
   return [
     'This change is one part of a change across repositories. How each other part stands:',
     fence(untrusted(lines.join('\n')), 'the other parts'),
-    'Edgar holds this change as a draft while any other part was declined, whatever you answer, and asks a person whether it is still needed, so judge the change on its own.',
+    'Edgar holds this change, named as open before merge, while any other part was declined, whatever you answer, and asks a person whether it is still needed, so judge the change on its own.',
   ];
 }
 
@@ -1562,7 +1562,7 @@ function heldByEdgar(state: z.infer<typeof Drafted>): string[] {
   ];
   if (lines.length === 0) return [];
   return [
-    "Edgar keeps this change a draft for these whatever you answer: only a later review clears what review left open, only a person who ran a check, or one of Edgar's own checks that passed on this tree, cited as below, lifts it, and only a person lifts a hold for another part. Judge the rest of the change, and do not repeat these as your own reason:",
+    "Edgar names these as open before merge whatever you answer: only a later review clears what review left open, only a person who ran a check, or one of Edgar's own checks that passed on this tree, cited as below, lifts it, and only a person lifts a hold for another part. Judge the rest of the change, and do not repeat these as your own reason:",
     fence(untrusted(lines.join('\n')), 'what holds the change'),
   ];
 }

@@ -24,7 +24,7 @@ import {
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullText, pullTitle, type CardReference, type CiState, type Pictured } from './body';
-import { heldBecause, pullsLimitedText, ranOf } from '../shared/messages';
+import { heldBecause, openBeforeMerge, pullsLimitedText, ranOf } from '../shared/messages';
 import { partsOf } from './parts';
 import type { CardPorts, PartPull, SlotFacts } from '../shared/ports';
 import { current, teamOnly } from './guards';
@@ -123,7 +123,7 @@ function alsoFixesOf(
 function leftText(decided: 'draft' | 'ready'): string {
   return decided === 'ready'
     ? 'A person made this pull request a draft after my last decision, so I left it as it is; my checks and review would mark it ready for review.'
-    : 'A person marked this pull request ready for review after my last decision, so I left it as it is; I would keep it a draft for the reason above.';
+    : 'A person marked this pull request ready for review after a comment asked for a draft, so I left it as it is.';
 }
 
 /** A vetted state, with its pull request once one is open, and its head with the heads its pictures show once committed. */
@@ -202,7 +202,7 @@ export function textOf(
 }
 
 /**
- * The body's line for a held change: what a reviewer must check, for a hold that asks only for proof, as `proofOnly` says, since its pull request is marked ready; why it is a draft for any other hold; none for a change the verifier shipped.
+ * The body's line for a held change: what a reviewer must check, for a hold that asks only for proof, as `proofOnly` says; what a person decides before merge for any other hold, since every pull request is ready for review; none for a change the verifier shipped.
  * @param vetting The verdict.
  * @returns The line, or null.
  */
@@ -211,7 +211,7 @@ function heldLine(vetting: z.infer<typeof Vetted>['vetting']): string | null {
   const because = heldBecause(vetting.riskReason, vetting.question);
   return proofOnly(vetting)
     ? `A reviewer must check what no check here could prove, ${because}`
-    : `I chose to open this as a draft ${because}`;
+    : `${openBeforeMerge} a person decides on this change ${because}`;
 }
 
 /**
@@ -240,7 +240,7 @@ interface Takeover {
 }
 
 /**
- * The pull request a run takes over: the newest one a run of its card opened in its project, a retry or an earlier run, whose runs all ended, that is still open in the project's repository from a branch there into its default branch, still a draft, since one marked ready is left exactly as it is, at the head Edgar last pushed to it, so a person's commits on it are never dropped; one the forge no longer finds is passed over. None when the forge cannot set a pull request's description, so the run opens its own as before.
+ * The pull request a run takes over: the newest one a run of its card opened in its project, a retry or an earlier run, whose runs all ended, that is still open in the project's repository from a branch there into its default branch, ready or a draft, since every pull request Edgar opens is ready, at the head Edgar last pushed to it, so a person's commits on it are never dropped; one the forge no longer finds is passed over. None when the forge cannot set a pull request's description, so the run opens its own as before.
  * @param ports The ports.
  * @param context The step's context.
  * @param forge The forge.
@@ -267,7 +267,7 @@ async function takeable(
     const from = (pull.headRepository ?? repository).toLowerCase() === repository.toLowerCase();
     const into = (pull.base ?? defaultBranch) === defaultBranch;
     const ours = earlier.head !== undefined && pull.headSha === earlier.head;
-    const open = pull.state === 'open' && pull.draft;
+    const open = pull.state === 'open';
     if (pull.url === earlier.url && open && from && into && ours)
       return ok({ branch: pull.head, number: pull.number, url: pull.url, head: pull.headSha });
   }
@@ -766,7 +766,7 @@ function openingText(
 }
 
 /**
- * Makes the pull request a run took over, a draft, its own: its description set to the run's, once per run, so a retried step sets it again with no second write. A pull request the run did not take over is left as it is.
+ * Makes the pull request a run took over its own: its description set to the run's, once per run, so a retried step sets it again with no second write. A pull request the run did not take over is left as it is.
  * @param forge The forge.
  * @param context The step's context, for the run id.
  * @param state The committed state.
@@ -816,7 +816,7 @@ export async function drafted(
   const text = openingText(shown, ports, naming.value);
   const opened =
     found.value === undefined
-      ? await forge.value.openDraft(
+      ? await forge.value.open(
           { repository, head: state.branch, base: defaultBranch, ...text },
           signal,
         )
