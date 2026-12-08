@@ -2417,6 +2417,7 @@ describe('a check only a person can run', () => {
       state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding')) ?? '';
     for (const prompt of [review, bounce]) {
       expect(prompt).toContain('no containers and no external services or real databases');
+      expect(prompt).toContain("a proof that needs only those is the session's to run");
       expect(prompt).toContain('"personCheck": true with "personNeeds": "access"');
       expect(prompt).toContain('never mark a choice between behaviours');
     }
