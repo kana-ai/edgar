@@ -955,7 +955,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
 }
 
 /**
- * Opens the review prompt: review the whole change, and when the project turns `full_first_review` on, list every finding in round 1, or after a fix review only what the fixer changed since the last round.
+ * Opens the review prompt: review the whole change, and when the project turns `full_first_review` on, list every finding in round 1, or after a fix review only what the fixer changed since the last round, judging each fix and reporting only blockers and majors there.
  * @param state The verified state with the diff.
  * @returns The opening paragraphs.
  */
@@ -963,6 +963,7 @@ function reviewOpening(state: z.infer<typeof Reviewable>): string[] {
   if (state.delta !== undefined)
     return [
       'Review only what changed since the last review round: the fixes for the findings it upheld and every line they changed. Those changes are below, and the checkout holds the rest. Report a finding only on lines these changes touch, or on code they break. Do not edit anything.',
+      'Judge whether each fix removed its finding without breaking the change. Report only blockers and majors on these lines: a minor finding there adds nothing, since it is left for later.',
     ];
   const whole =
     'Review the change against its base commit: its diff is below, and the checkout holds the rest. Do not edit anything.';

@@ -287,6 +287,9 @@ describe('stage settings in a run', () => {
     expect(reviews[0]).toContain(everyFinding);
     expect(reviews[1]?.startsWith(onlyTheFix)).toBe(true);
     expect(reviews[1]).toContain(
+      'Judge whether each fix removed its finding without breaking the change. Report only blockers and majors on these lines',
+    );
+    expect(reviews[1]).toContain(
       `Data from the changes since the last round.${fenceNote}\n${fixDiff}`,
     );
     expect(reviews[1]).not.toContain('+  if (busy) return;');
