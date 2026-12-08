@@ -5,3 +5,4 @@
 ### Changed
 
 - Agents may now edit a project's `protected` paths. The session guard no longer refuses an edit of one, and the sandbox no longer makes one read-only. The agent is told the path is protected, and the pull request names each one the change touches under "Open before merge", so the person who merges approves it. Move a path agents must not touch at all to `never_edit`.
+- When a change edits a `never_edit` path the session guard missed, nothing is pushed, and the card names the file and the change a person makes there by hand. Nobody is asked.

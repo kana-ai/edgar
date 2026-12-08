@@ -15,6 +15,7 @@ import {
   type UntrustedText,
 } from '@edgar/core';
 import {
+  clipUnits,
   Jump,
   namedCard,
   type CardNaming,
@@ -371,28 +372,31 @@ export interface Pushed {
 }
 
 /**
- * Refuses a push that sends a path the project marks never_edit, before anything is committed.
+ * Refuses a push that sends a path the project marks never_edit, before anything is committed, with a hand-off that names each such path once and the change a person makes there by hand, by the first line of its commit message.
  * @param root The checkout's folder.
  * @param globs The project's never_edit globs.
  * @param paths The paths the push sends.
- * @returns Nothing, or the stop that names each such path once.
+ * @param message The commit message of the change.
+ * @returns Nothing, or the stop.
  */
 function neverEdited(
   root: string,
   globs: readonly string[],
   paths: readonly string[],
+  message: string,
 ): Result<void, CallFailure> {
   const touched = [...new Set(protectedPaths(root, globs, paths))];
+  const change = clipUnits(message.split('\n')[0]?.trim() ?? '', 200);
   return touched.length === 0
     ? ok(undefined)
-    : err(stop(problem(errors, 'error_never_edit_path', { paths: touched.join(', ') })));
+    : err(stop(problem(errors, 'error_never_edit_path', { paths: touched.join(', '), change })));
 }
 
 /**
  * Lists the files to commit: the paths changed now, only those recorded before the checks ran, and the held paths the checkout holds as its commit has them again; none of them never_edit, none protected unless a person cleared it, all scanned for credentials first and read from the slot.
  * @param ports The ports.
  * @param slot The checkout.
- * @param guarded The project's never_edit globs, its protected globs, the protected paths a person cleared, and the paths the branch held.
+ * @param guarded The project's never_edit globs, its protected globs, the protected paths a person cleared, the paths the branch held, and the commit message a never_edit hand-off names the change by.
  * @param signal Stops the reads and the scan.
  * @returns The files with the paths changed now, or the stop.
  */
@@ -404,6 +408,7 @@ async function filesOf(
     readonly globs: readonly string[];
     readonly cleared: readonly string[];
     readonly held: readonly string[];
+    readonly message: string;
   },
   signal: AbortSignal,
 ): Promise<
@@ -418,7 +423,7 @@ async function filesOf(
   if (!paths.ok)
     return err(stop(problem(errors, 'error_paths_unrecorded', { paths: paths.error.join(', ') })));
   const sent = [...paths.value, ...guarded.held.filter((path) => !paths.value.includes(path))];
-  const barred = neverEdited(slot.path, guarded.neverEdit, sent);
+  const barred = neverEdited(slot.path, guarded.neverEdit, sent, guarded.message);
   if (!barred.ok) return barred;
   const touched = protectedPaths(slot.path, guarded.globs, sent).filter(
     (path) => !guarded.cleared.includes(path),
@@ -451,7 +456,7 @@ function layered(
   const top = history.at(-1);
   if (top === undefined) return ok(one);
   const paths = history.flatMap((commit) => commit.files.map((file) => file.path));
-  const barred = neverEdited(target.slot.path, target.project.neverEdit, paths);
+  const barred = neverEdited(target.slot.path, target.project.neverEdit, paths, one.message);
   if (!barred.ok) return barred;
   const touched = protectedPaths(target.slot.path, target.kept?.globs ?? [], paths).filter(
     (path) => !(target.kept?.cleared ?? []).includes(path),
@@ -486,6 +491,7 @@ export async function pushed(
     globs: target.kept?.globs ?? [],
     cleared: target.kept?.cleared ?? [],
     held: target.merge === undefined ? (target.held ?? []) : [],
+    message,
   };
   const listed = await filesOf(ports, target.slot, guarded, signal);
   if (!listed.ok) return listed;

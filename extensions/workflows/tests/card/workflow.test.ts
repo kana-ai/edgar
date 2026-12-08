@@ -1486,6 +1486,12 @@ describe('push', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure?.code).toBe('error_never_edit_path');
     expect(driven.failure?.message).toContain('config/override.toml');
+    const failure = driven.failure;
+    const fix = failure !== undefined && 'fix' in failure ? failure.fix : undefined;
+    expect(fix).toBe(
+      'A person makes that edit to config/override.toml by hand, as part of this change: Submit the form once per click',
+    );
+    expect([failure?.message, fix].join(' ')).not.toContain('?');
     expect(state.asked).toEqual([]);
     expect(state.log).not.toContain('forge:commit');
   });

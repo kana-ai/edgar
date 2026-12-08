@@ -212,8 +212,8 @@ export const errors = {
   error_never_edit_path: {
     kind: 'denied',
     description:
-      'The change touches paths the project marks never_edit, so Edgar did not push it: #{paths}.',
-    fix: 'A person makes any change to those paths by hand; nothing was pushed. Edgar never reads or edits them.',
+      'The change also edits #{paths}, which the project marks never_edit, so Edgar pushed nothing',
+    fix: 'A person makes that edit to #{paths} by hand, as part of this change: #{change}',
   },
   error_forge_unknown: {
     kind: 'not_found',
