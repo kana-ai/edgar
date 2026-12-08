@@ -2679,6 +2679,23 @@ describe('a check only a person can run', () => {
     expect(vetting.leftOpen?.map((entry) => entry.path)).toEqual(['src/button.ts']);
   });
 
+  test('a loop that stops short of clean holds the draft only for the findings it would send to the fixer, never a minor one left for later', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', severity: 'major', summary: 'Double submit on Enter.' },
+        { id: 'f2', path: 'src/other.ts', severity: 'minor', summary: 'Logs the click twice.' },
+      ],
+    });
+    const bounce = JSON.stringify({ upheld: ['f1', 'f2'], dropped: [], ...rated });
+    state.replies.bounce = bounce;
+    state.effects.fix = [fixTo('tree-1', bounce), fixTo('tree-1', bounce), fixTo('tree-1', bounce)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const { vetting } = Drafted.parse(state.stored.get('ready'));
+    expect(vetting.leftOpen?.map((entry) => entry.path)).toEqual(['src/button.ts']);
+  });
+
   test('a verifier that cites no recorded run never lifts the check', async () => {
     const state = world();
     state.replies.review = JSON.stringify({ findings: [liveRun] });
