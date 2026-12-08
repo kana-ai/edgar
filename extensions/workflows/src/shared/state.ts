@@ -565,9 +565,9 @@ export const Refused = Slotted.extend({
   verify: z.strictObject({ verdict: checkVerdict, checks: z.array(CheckResult) }).optional(),
 });
 
-/** What Edgar's own checks ran on a change that passed them: the verdict, passed or none to run, and each check's result. */
+/** What Edgar's own checks ran on a change: the verdict, passed, none to run, or failed for a pull request a review reads with the checks it failed before any fix, and each check's result. */
 export const VerifyFacts = z.strictObject({
-  verdict: z.enum(['passed', 'no_checks']),
+  verdict: z.enum(['passed', 'no_checks', 'failed']),
   checks: z.array(CheckResult),
 });
 
