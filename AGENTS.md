@@ -92,6 +92,7 @@ Each rule can be checked by a command or by reading the diff.
 - Full words in names: `configuration`, `environment`, `repository`, not `config`, `env`, `repo`.
 - A `src/` holds folders by responsibility and one entry file. A folder holds at least two files that belong together. No `utils` folder. A file name is one word and does not repeat its folder.
 - Import another package only through its declared entry (`@edgar/core`, never `@edgar/core/src/...`). Lint enforces it.
+- Do not import a named extension (`@edgar/extension-<name>`) from the core, the engine, the apps or another extension; mount it through the registry. Lint enforces it, with an allowed list for today's importers that only shrinks.
 
 **Comments**
 

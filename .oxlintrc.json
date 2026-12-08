@@ -119,6 +119,206 @@
           }
         ]
       }
+    },
+    {
+      "files": [
+        "apps/cli/src/**",
+        "apps/edgard/src/**",
+        "packages/core/src/**",
+        "packages/configuration/src/**",
+        "packages/database/src/**",
+        "packages/doctor/src/**",
+        "packages/generator/src/**",
+        "packages/engine/src/**",
+        "packages/agents/src/**",
+        "packages/access/src/**",
+        "packages/runtime/src/**",
+        "extensions/*/src/**"
+      ],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/(src|tests)(/|$)",
+                "message": "Import another package only through one of its declared entries."
+              },
+              {
+                "group": ["@edgar/extension-*"],
+                "message": "Import a named extension only where the allowed list in .oxlintrc.json names it; extensions are mounted through the registry in packages/extensions."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": [
+        "apps/edgard/src/cards/checkout.ts",
+        "apps/edgard/src/cards/checks.ts",
+        "apps/edgard/src/cards/copies.ts",
+        "apps/edgard/src/cards/evidence.ts",
+        "apps/edgard/src/cards/move.ts",
+        "apps/edgard/src/cards/parts.ts",
+        "apps/edgard/src/cards/ports.ts",
+        "apps/edgard/src/cards/records.ts",
+        "apps/edgard/src/cards/sandbox.ts",
+        "apps/edgard/src/cards/silence.ts",
+        "apps/edgard/src/handlers/actions.ts",
+        "apps/edgard/src/handlers/answers.ts",
+        "apps/edgard/src/handlers/chat.ts",
+        "apps/edgard/src/handlers/releases.ts",
+        "apps/edgard/src/handlers/said.ts",
+        "apps/edgard/src/handlers/timeline.ts",
+        "apps/edgard/src/process/asks.ts",
+        "apps/edgard/src/process/launch.ts",
+        "apps/edgard/src/process/sessions.ts",
+        "apps/edgard/src/process/windows.ts",
+        "apps/edgard/src/sessions/logs.ts",
+        "apps/edgard/src/sessions/slots.ts"
+      ],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/(src|tests)(/|$)",
+                "message": "Import another package only through one of its declared entries."
+              },
+              {
+                "group": ["@edgar/extension-*", "!@edgar/extension-workflows"],
+                "message": "Import a named extension only where the allowed list in .oxlintrc.json names it; extensions are mounted through the registry in packages/extensions."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["apps/cli/src/commands/guard.ts"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/(src|tests)(/|$)",
+                "message": "Import another package only through one of its declared entries."
+              },
+              {
+                "group": ["@edgar/extension-*", "!@edgar/extension-claude-code"],
+                "message": "Import a named extension only where the allowed list in .oxlintrc.json names it; extensions are mounted through the registry in packages/extensions."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["extensions/claude-code/src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/(src|tests)(/|$)",
+                "message": "Import another package only through one of its declared entries."
+              },
+              {
+                "group": ["@edgar/extension-*", "!@edgar/extension-anthropic"],
+                "message": "Import a named extension only where the allowed list in .oxlintrc.json names it; extensions are mounted through the registry in packages/extensions."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["extensions/claude-sdk/src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/(src|tests)(/|$)",
+                "message": "Import another package only through one of its declared entries."
+              },
+              {
+                "group": [
+                  "@edgar/extension-*",
+                  "!@edgar/extension-anthropic",
+                  "!@edgar/extension-claude-code"
+                ],
+                "message": "Import a named extension only where the allowed list in .oxlintrc.json names it; extensions are mounted through the registry in packages/extensions."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["extensions/codex/src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/(src|tests)(/|$)",
+                "message": "Import another package only through one of its declared entries."
+              },
+              {
+                "group": ["@edgar/extension-*", "!@edgar/extension-openai"],
+                "message": "Import a named extension only where the allowed list in .oxlintrc.json names it; extensions are mounted through the registry in packages/extensions."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["extensions/google-cloud-secret-manager/src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/(src|tests)(/|$)",
+                "message": "Import another package only through one of its declared entries."
+              },
+              {
+                "group": ["@edgar/extension-*", "!@edgar/extension-google-cloud-logging"],
+                "message": "Import a named extension only where the allowed list in .oxlintrc.json names it; extensions are mounted through the registry in packages/extensions."
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "files": ["extensions/vanta/src/**"],
+      "rules": {
+        "eslint/no-restricted-imports": [
+          "error",
+          {
+            "patterns": [
+              {
+                "regex": "^@edgar/[^/]+/(src|tests)(/|$)",
+                "message": "Import another package only through one of its declared entries."
+              },
+              {
+                "group": ["@edgar/extension-*", "!@edgar/extension-github"],
+                "message": "Import a named extension only where the allowed list in .oxlintrc.json names it; extensions are mounted through the registry in packages/extensions."
+              }
+            ]
+          }
+        ]
+      }
     }
   ]
 }

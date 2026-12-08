@@ -32,6 +32,7 @@ Layout and names:
 - One-word file names that never repeat their folder's name, such as `client/mapping.ts`, never `client/client-mapping.ts`.
 - Full words: `configuration`, `environment`, `database`, never `cfg`, `env` or `db`.
 - A package imports another only through its declared entries (oxlint `no-restricted-imports` refuses `@edgar/<name>/src`). No import cycles (`import/no-cycle`).
+- Only the registry in `packages/extensions` imports a named extension. The same lint rule refuses `@edgar/extension-<name>` anywhere else, except in the files and extensions its allowed list in `.oxlintrc.json` names: today's server files that import the workflows extension, the CLI's guard command, and each extension that declares another in its `package.json`. The list only shrinks.
 - A function stays within 50 lines. oxlint enforces 52 with `max-lines-per-function` in the `src` folders `.oxlintrc.json` lists: `apps/cli`, `apps/edgard`, every extension, and every package except `contracts` and `ui`.
 
 Types:
