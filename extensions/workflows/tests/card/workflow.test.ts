@@ -2407,6 +2407,34 @@ describe('a check only a person can run', () => {
     expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'ship' } });
   });
 
+  test("a run whose loop stopped short of clean ships the tree its last round read, so a verifier citing the bouncer's run there lifts the check, and the draft stays held for what review left open", async () => {
+    const state = world();
+    const minor = { ...defect, severity: 'minor' };
+    state.replies.review = JSON.stringify({ findings: [liveRun, minor] });
+    const bounce = JSON.stringify({ upheld: [ran, twice], dropped: [], ...rated });
+    state.replies.bounce = bounce;
+    state.effects.fix = [fixTo('tree-1', bounce), fixTo('tree-1', bounce), fixTo('tree-1', bounce)];
+    state.replies.vet = JSON.stringify({
+      untested: [],
+      risk: 'low',
+      riskReason: 'The bouncer ran the store tests against a real server.',
+      verdict: 'ship',
+      lifted: Array.from({ length: 9 }, (_, index) => ({
+        finding: 'f1',
+        run: `bounce:${index + 1}:f1`,
+      })),
+    });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.cancelled).toBeUndefined();
+    expect(state.drafts).toHaveLength(1);
+    expect(state.log).not.toContain('forge:ready');
+    const { vetting } = Drafted.parse(state.stored.get('ready'));
+    expect(vetting.verdict).toBe('hold');
+    expect(vetting.personChecks ?? []).toEqual([]);
+    expect(vetting.leftOpen?.map((entry) => entry.path)).toEqual(['src/button.ts']);
+  });
+
   test('a verifier that cites no recorded run never lifts the check', async () => {
     const state = world();
     state.replies.review = JSON.stringify({ findings: [liveRun] });
