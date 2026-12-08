@@ -294,10 +294,10 @@ export function markedIncident(body: string): string | undefined {
 /**
  * Derives the operation id of an owed write from its row and version, never from model input.
  * @param row The owed write's row id.
- * @param version The version of the desired value.
+ * @param version The version of the desired value, or the key that names it.
  * @returns 32 hex characters, the same for the same row and version.
  */
-export function operationId(row: string, version: number): string {
+export function operationId(row: string, version: number | string): string {
   return createHash('sha256').update(`${row}:${version}`).digest('hex').slice(0, 32);
 }
 

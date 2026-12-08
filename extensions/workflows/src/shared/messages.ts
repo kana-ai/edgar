@@ -1370,7 +1370,7 @@ export function closedPartText(
  * The notice for a question; the engine puts a question into the run's thread instead, naming whoever answered there, once a person answered in it.
  * @param item The card the question is about.
  * @param waitStep The wait the question is for.
- * @param count How many questions for that wait were asked, this one included.
+ * @param count How many questions for that wait were asked, this one included, or the key that names the question.
  * @param question The question, its one sentence brief, and whether only the person who asked for the run answers it, such as a pull request's author.
  * @param pulls The run's open pull requests, in order, none before the first one opens.
  * @returns The notice and the key that keeps it once.
@@ -1378,7 +1378,7 @@ export function closedPartText(
 export function questionNotice(
   item: NoticeItem,
   waitStep: string,
-  count: number,
+  count: number | string,
   question: Asking & { readonly personal?: boolean },
   pulls: readonly NoticePull[] = [],
 ): { readonly notice: OtherNotice; readonly key: string } {
@@ -1391,7 +1391,7 @@ export function questionNotice(
     ...(question.personal === true ? { personal: true as const } : {}),
   };
   return {
-    key: count <= 1 ? first : `${first}:${count}`,
+    key: typeof count === 'number' && count <= 1 ? first : `${first}:${count}`,
     notice: pulls.length === 0 ? notice : { ...notice, context: { pulls } },
   };
 }

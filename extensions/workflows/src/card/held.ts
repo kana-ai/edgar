@@ -32,7 +32,7 @@ export function owesQuestion(state: DraftedState, marked: 'draft' | 'ready'): bo
 }
 
 /**
- * Asks the one question a held draft owes, or its one reminder, through the card's question path: recorded, posted on the card and sent as a notice, the reminder in the same thread; the question also hands the card to the person who asked for the run. Each is keyed on the run, the head's turn and whether it reminds, so it lands once per head: a new head after a push, a CI repair or a catch-up asks again.
+ * Asks the one question a held draft owes, or its one reminder, through the card's question path: recorded, posted on the card and sent as a notice, the reminder in the same thread; the question also hands the card to the person who asked for the run. Each is keyed on the run, the head and whether it reminds, so it lands once per head: a new head after a push, a CI repair or a catch-up asks again, and a hand-over that pushed nothing new owes no second comment or notice.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The drafted state.
@@ -47,13 +47,12 @@ export async function askHeld(
 ): Promise<void> {
   const link = pullLink(state.project.repository, state.pull);
   const { comment, ...question } = heldQuestion(link, heldBy(state), reminder);
-  const turn = 1 + (state.handed ?? 0) + state.repairs + state.catchUp.count;
   await raise(ports, context, state.input.item, {
     waitStep: 'held',
     ...question,
     options: optionsOf(['mark_ready', 'close_pull']),
     comment,
-    count: 2 * turn - (reminder ? 0 : 1),
+    count: reminder ? `${state.head}:remind` : state.head,
     consented: 'held-draft',
   });
   if (!reminder) await moved(ports, context, state, 'waiting', 'requester');

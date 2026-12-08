@@ -2244,25 +2244,28 @@ describe('a check only a person can run', () => {
    * Drives a run whose ready pull request a revision pushed to with a finding its review left open, to the question its held draft asks.
    * @returns The world, waiting at that question.
    */
+  /** The verifier's hold on a head a revision pushed. */
+  const hold = {
+    untested: [],
+    risk: 'high',
+    riskReason: 'Every database connection now requires TLS',
+    verdict: 'hold',
+  };
+
+  /**
+   * A push a revision hands over with a finding its review left open.
+   * @param head The pushed head.
+   * @returns The word.
+   */
+  function heldPush(head: string) {
+    const left = { what: 'TLS on every database', why: 'Upheld', path: 'src/db.ts' };
+    const vetting = { ...hold, leftOpen: [left] };
+    return { repository: 'octo/example', number: 7, state: 'pushed', url: pullUrl, head, vetting };
+  }
+
   async function heldDraft(): Promise<World> {
     const state = world();
-    const hold = {
-      untested: [],
-      risk: 'high',
-      riskReason: 'Every database connection now requires TLS',
-      verdict: 'hold',
-    };
-    const left = { what: 'TLS on every database', why: 'Upheld', path: 'src/db.ts' };
-    state.pulls = [
-      {
-        repository: 'octo/example',
-        number: 7,
-        state: 'pushed',
-        url: pullUrl,
-        head: later,
-        vetting: { ...hold, leftOpen: [left] },
-      },
-    ];
+    state.pulls = [heldPush(later)];
     state.effects.merge = [
       (next) => {
         next.heads.set(`edgar/${run}`, later);
@@ -2371,6 +2374,69 @@ describe('a check only a person can run', () => {
     );
     expect(heldQuestions(plain)).toHaveLength(0);
     expect(back.reached.filter((step) => step === 'merge')).toHaveLength(2);
+  });
+
+  /**
+   * The distinct comments the run owed the card for its held draft's questions.
+   * @param state The world.
+   * @returns How many.
+   */
+  function heldComments(state: World): number {
+    return new Set(state.toSource.filter((slot) => slot.includes(':held:'))).size;
+  }
+
+  test('a held draft asks again on each new head, after a catch-up and then a hand-over, never reusing a question it asked', async () => {
+    const state = await heldDraft();
+    state.pulls.push({ number: 7, state: 'conflicting', url: pullUrl, head: later });
+    state.conflicts = ['src/button.ts'];
+    state.replies['catch-up'] = resolved;
+    state.heads.set('main', moved);
+    state.commit = ok({ sha: caught });
+    const caughtUp = await drive(flow(state), state, state.stored.get('held'), 'held');
+    expect(caughtUp.waiting).toBe('held');
+    expect(heldComments(state)).toBe(2);
+    const third = '9'.repeat(40);
+    state.heads.set(`edgar/${run}`, third);
+    state.pulls.push(heldPush(third));
+    const handed = await drive(flow(state), state, state.stored.get('held'), 'held');
+    expect(handed.waiting).toBe('held');
+    expect(heldComments(state)).toBe(3);
+    expect(new Set(state.notified.map((sent) => sent.key)).size).toBe(state.notified.length);
+  });
+
+  test('a hand-over that pushed nothing new waits at the question again but owes no second comment or notice for that head', async () => {
+    const state = await heldDraft();
+    const keys = new Set(state.notified.map((sent) => sent.key));
+    state.pulls.push(heldPush(later));
+    const again = await drive(flow(state), state, state.stored.get('held'), 'held');
+    expect(again.waiting).toBe('held');
+    expect(heldComments(state)).toBe(1);
+    expect(state.notified.filter((sent) => !keys.has(sent.key))).toEqual([]);
+  });
+
+  test('a held draft asks again after a CI repair and then a revision, never reusing a question it asked', async () => {
+    const state = world();
+    const minor = { ...defect, severity: 'minor' };
+    state.replies.review = JSON.stringify({ findings: [minor] });
+    const bounce = JSON.stringify({ upheld: [twice], dropped: [], ...rated });
+    state.replies.bounce = bounce;
+    state.effects.fix = [fixTo('tree-1', bounce), fixTo('tree-1', bounce), fixTo('tree-1', bounce)];
+    state.checks = failingCi();
+    state.effects['ci-fix'] = [
+      (next) => {
+        next.checks = [[{ ...failedBuild, verdict: 'passed' }]];
+      },
+    ];
+    const first = await drive(flow(state), state, team);
+    expect(first.waiting).toBe('held');
+    expect(state.stored.get('ready')).toMatchObject({ repairs: 1 });
+    expect(heldComments(state)).toBe(1);
+    state.heads.set(`edgar/${run}`, later);
+    state.replies.revet = JSON.stringify(hold);
+    state.pulls.push(heldPush(later));
+    const handed = await drive(flow(state), state, state.stored.get('held'), 'held');
+    expect(handed.waiting).toBe('held');
+    expect(heldComments(state)).toBe(2);
   });
 
   /** A bouncer that ran the check against a real server itself, red then green. */
@@ -7733,7 +7799,7 @@ describe('a pull request is announced only once it is ready for review', () => {
       `comment:draft:${run}`,
       `comment:opened:${run}`,
       `comment:draft-2:${run}`,
-      `comment:question:${run}:held:5`,
+      `comment:question:${run}:held:${laterHead}`,
     ]);
     expect(driven.waiting).toBe('held');
     expect(announcements(state)).toEqual(['opened', 'pulls_ready', 'review']);
