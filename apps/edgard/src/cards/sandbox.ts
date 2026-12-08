@@ -158,7 +158,6 @@ async function ended(
     run: [...program.interpreter, join(folders.program, program.main), ...program.arguments],
     folder: copy.path,
     project: copy.project,
-    setup: false,
     timeoutSeconds: program.timeoutSeconds,
     variables: { EDGAR_OUTPUT: folders.output },
     network: program.network === 'none' ? program.network : undefined,
