@@ -768,6 +768,25 @@ export function reviewStopText(stop: ReviewStop): string {
 }
 
 /**
+ * What a card's ending says of the real defects the review found in code the change neither touches nor calls, which the run did not fix: each on its own plain line, with the file it is about.
+ * @param found The real defects outside the change.
+ * @returns The paragraph, or nothing when there are none.
+ */
+export function outsideText(
+  found: readonly { readonly summary: string; readonly path: string }[],
+): string[] {
+  if (found.length === 0) return [];
+  const lines = found.map(
+    (finding) => `${clip(plain(finding.summary), 200).replace(/[.!?]+$/, '')} (${finding.path})`,
+  );
+  const lead =
+    found.length === 1
+      ? 'My review also found a real defect outside this change, in code it neither touches nor calls. I did not fix it here:'
+      : `My review also found ${found.length} real defects outside this change, in code it neither touches nor calls. I did not fix them here:`;
+  return [[lead, ...firstOf(lines, 'defects').map((line) => `- ${line}`)].join('\n')];
+}
+
+/**
  * Joins names as a sentence lists them: a, b and c.
  * @param names The names, never empty.
  * @returns The list.

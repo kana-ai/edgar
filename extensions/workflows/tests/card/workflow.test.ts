@@ -26,7 +26,7 @@ import {
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { approvalQuestion, overrodeText, recommended } from '../../src/shared/messages';
-import { Committed, Drafted, Seen, Triaged, Vetted } from '../../src/shared/state';
+import { Committed, Drafted, Reviewed, Seen, Triaged, Vetted } from '../../src/shared/state';
 import {
   cardAgents,
   deployWaitSeconds,
@@ -209,7 +209,7 @@ const rated = { risk: 'low', riskReason: 'Only the click handler changes' };
 const upheld = JSON.stringify({ upheld: ['f1'], dropped: [], ...rated });
 const clean = JSON.stringify({
   upheld: [],
-  dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+  dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
   ...rated,
 });
 
@@ -1910,7 +1910,7 @@ describe('review loop', () => {
     });
     state.replies.bounce = JSON.stringify({
       upheld: ['f1'],
-      dropped: [{ id: 'f2', reason: 'The colour matches the design.' }],
+      dropped: [{ id: 'f2', kind: 'disproved', reason: 'The colour matches the design.' }],
       ...rated,
     });
     state.effects.fix = [fixTo('tree-2', clean)];
@@ -1925,7 +1925,7 @@ describe('review loop', () => {
     expect(reviews[1]).toContain('Round 1:');
     expect(reviews[1]).toContain('- upheld f1 src/button.ts: Double submit on Enter.');
     expect(reviews[1]).toContain(
-      '- dropped f2 src/button.css: The colour is off. Why: The colour matches the design.',
+      '- dropped as disproved f2 src/button.css: The colour is off. Why: The colour matches the design.',
     );
     expect(bounces[1]).toContain('Why: The colour matches the design.');
   });
@@ -2139,7 +2139,11 @@ describe('a check only a person can run', () => {
     const state = world();
     state.replies.review = JSON.stringify({ findings: [liveRun, defect] });
     state.replies.bounce = JSON.stringify({ upheld: [live, twice], dropped: [], ...rated });
-    const fixedOne = { upheld: [live], dropped: [{ id: 'f2', reason: 'Fixed.' }], ...rated };
+    const fixedOne = {
+      upheld: [live],
+      dropped: [{ id: 'f2', kind: 'disproved', reason: 'Fixed.' }],
+      ...rated,
+    };
     state.effects.fix = [fixTo('tree-2', JSON.stringify(fixedOne))];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
@@ -2157,7 +2161,11 @@ describe('a check only a person can run', () => {
     state.replies.bounce = JSON.stringify({ upheld: [live, twice], dropped: [], ...rated });
     state.effects.fix = [
       (fixing) => {
-        const fixedTwice = { upheld: [], dropped: [{ id: 'f2', reason: 'Fixed.' }], ...rated };
+        const fixedTwice = {
+          upheld: [],
+          dropped: [{ id: 'f2', kind: 'disproved', reason: 'Fixed.' }],
+          ...rated,
+        };
         fixTo('tree-2', JSON.stringify(fixedTwice))(fixing);
         fixing.replies.review = JSON.stringify({ findings: [defect] });
       },
@@ -2227,11 +2235,103 @@ describe('the bouncer', () => {
     ).toBeDefined();
   });
 
+  test('a drop with no closed kind goes back to the bouncer once, and a verdict asked again that still has none upholds the finding for the fixer', async () => {
+    const state = world();
+    const minor = { id: 'f1', kind: 'minor', reason: 'Minor; does not block.' };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [minor], ...rated });
+    state.effects.bounce = [
+      () => undefined,
+      (next) => {
+        const { kind: _kind, ...kindless } = minor;
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [kindless], ...rated });
+      },
+    ];
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(
+      state.prompts.filter((prompt) => prompt.includes('f1 is dropped without a kind')),
+    ).toHaveLength(1);
+    const kept = Reviewed.parse(state.stored.get('fix'));
+    expect(kept.rounds[0]?.upheld.map(({ id }) => id)).toEqual(['f1']);
+    expect(kept.rounds[0]?.dropped).toEqual([]);
+  });
+
+  test('a duplicate drop must name another finding of the round that is not itself a duplicate, and is kept with its kind', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' },
+        { id: 'f2', path: 'src/button.ts', summary: 'Enter submits twice.' },
+      ],
+    });
+    const twin = { id: 'f2', kind: 'duplicate', reason: 'Same root cause as f1.' };
+    const other = { id: 'f1', kind: 'duplicate', reason: 'Same root cause as f2.', of: 'f2' };
+    state.replies.bounce = JSON.stringify({
+      upheld: [],
+      dropped: [other, { ...twin, of: 'f1' }],
+      ...rated,
+    });
+    state.effects.bounce = [
+      () => undefined,
+      (next) => {
+        const named = { ...twin, of: 'f1' };
+        next.replies.bounce = JSON.stringify({ upheld: ['f1'], dropped: [named], ...rated });
+      },
+    ];
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const asked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('f1 is dropped without a kind');
+    expect(asked[0]).toContain('f2 is dropped without a kind');
+    const kept = Reviewed.parse(state.stored.get('fix'));
+    expect(kept.rounds[0]?.dropped.map(({ finding, kind }) => [finding.id, kind])).toEqual([
+      ['f2', 'duplicate'],
+    ]);
+  });
+
+  test('a real defect outside the change is kept with its kind, never fixed, and named on the card and in the body under its own heading', async () => {
+    const state = world();
+    const elsewhere = {
+      id: 'f1',
+      kind: 'unrelated',
+      reason: 'The guard is in code the change never calls.',
+    };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [elsewhere], ...rated });
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.prompts.some((prompt) => prompt.startsWith('Fix each upheld'))).toBe(false);
+    expect(state.prompts.some((prompt) => prompt.includes('did not match'))).toBe(false);
+    const opened = comments(state)[0]?.[1] ?? '';
+    expect(opened).toContain('real defect outside this change');
+    expect(opened).toContain('- Double submit on Enter (src/button.ts)');
+    const body = state.drafts[0]?.body ?? '';
+    expect(body).toContain(
+      '<summary>Code review - 1 round: 0 fixed, 1 outside this change</summary>',
+    );
+    expect(body).toContain(
+      'Real defects found outside this change, not fixed here:\n- `src/button.ts`: Double submit on Enter.',
+    );
+    expect(body).not.toContain('Set aside');
+  });
+
   test('problems the bouncer found itself are upheld beside the reviewer findings and reach the fixer', async () => {
     const state = world();
     state.replies.bounce = JSON.stringify({
       upheld: [],
-      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+      dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
       own: [{ id: 'f1', path: 'src/form.ts', summary: 'The form resets before the submit ends.' }],
       ...rated,
     });
@@ -2335,7 +2435,7 @@ describe('the bouncer', () => {
     const good = state.replies.bounce ?? '';
     state.replies.bounce = JSON.stringify({
       upheld: [],
-      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+      dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
     });
     state.effects.bounce = [
       () => undefined,
@@ -2356,7 +2456,7 @@ describe('the bouncer', () => {
     const state = world();
     state.replies.bounce = JSON.stringify({
       upheld: [],
-      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+      dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
       risk: 'medium',
       riskReason: 'Enter now submits from every field, which forms with a textarea may not want',
     });
@@ -2372,7 +2472,11 @@ describe('the bouncer', () => {
 });
 
 describe("the bouncer's verdict as its agent definition writes it", () => {
-  const judged = { upheld: [], dropped: [{ id: 'f1', reason: 'Could not reproduce.' }], ...rated };
+  const judged = {
+    upheld: [],
+    dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
+    ...rated,
+  };
 
   test('the bounce prompt lists every reviewer finding id as a checklist the reply must cover', async () => {
     const state = world();
@@ -2442,7 +2546,7 @@ describe('long texts', () => {
     });
     state.replies.bounce = JSON.stringify({
       upheld: [],
-      dropped: [{ id: 'f1', reason: 'Could not reproduce.' }],
+      dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
       risk: 'low',
       riskReason: long(1000),
     });
@@ -3431,7 +3535,7 @@ describe('CI', () => {
     const fold = /<summary>(Code review - [^<]*)<\/summary>\n\n([\s\S]*?)\n\n<\/details>/.exec(
       state.edits[0]?.body ?? '',
     );
-    expect(fold?.[1]).toBe('Code review - 1 round: 0 fixed, 1 set aside');
+    expect(fold?.[1]).toBe('Code review - 1 round: 0 fixed, 1 dropped');
     expect(state.reviews[0]?.body).toBe(`${fold?.[1]}\n\n${fold?.[2]}`);
     expect(state.reviews[0]?.body).toContain('- `src/button.ts`: Double submit on Enter.');
   });
@@ -3536,7 +3640,7 @@ describe('pull request body', () => {
       'The verifier rated it Low: The new test covers the only path that changed.',
     );
     expect(body).toContain(
-      '<summary>Code review - 1 round: 0 fixed, 1 set aside</summary>\n\n1 review round: 0 findings upheld, 0 fixed, 1 dropped.',
+      '<summary>Code review - 1 round: 0 fixed, 1 dropped</summary>\n\n1 review round: 0 findings upheld, 0 fixed, 1 dropped.',
     );
   });
 
@@ -4937,6 +5041,36 @@ describe('no question after implementation', () => {
     ]);
   });
 
+  test.each(['minor', 'major'])(
+    'a review loop that never gets clean with only a %s finding left plans again twice, then opens a held draft naming the finding as open, since only a blocker blocks shipping',
+    async (severity) => {
+      const state = world();
+      state.replies.review = JSON.stringify({
+        findings: [
+          { id: 'f1', path: 'src/button.ts', severity, summary: 'Double submit on Enter.' },
+        ],
+      });
+      state.replies.bounce = upheld;
+      state.effects.fix = [
+        fixTo('tree-1', upheld),
+        fixTo('tree-1', upheld),
+        fixTo('tree-1', upheld),
+      ];
+      const driven = await drive(flow(state), state, team);
+      expect(driven.failure).toBeUndefined();
+      expect(driven.cancelled).toBeUndefined();
+      expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(3);
+      expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(3);
+      expect(state.drafts).toHaveLength(1);
+      expect(state.log).not.toContain('forge:ready');
+      expect(comments(state)[0]?.[0]).toBe(`comment:draft:${run}`);
+      expect(state.drafts[0]?.body).toContain('Double submit on Enter (src/button.ts)');
+      expect(state.drafts[0]?.body).toContain(
+        'Still open when the review stopped, not fixed:\n- `src/button.ts`: Double submit on Enter.',
+      );
+    },
+  );
+
   test('with no CI and no checks the change opens a draft pull request that says no check ran, asks nobody, and waits for the merge', async () => {
     const state = world();
     state.project = { ...state.project, ci: 'none', checks: [] };
@@ -5129,7 +5263,7 @@ describe('every obstacle in the review loop leads on', () => {
    * @returns The verdict.
    */
   function upholding(count: number): string {
-    const dropped = ids.slice(count).map((id) => ({ id, reason: 'Fixed.' }));
+    const dropped = ids.slice(count).map((id) => ({ id, kind: 'disproved', reason: 'Fixed.' }));
     return JSON.stringify({ upheld: ids.slice(0, count), dropped, ...rated });
   }
 

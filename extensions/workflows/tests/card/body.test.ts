@@ -269,7 +269,7 @@ describe('pullText', () => {
         'Fixed after review:',
         '- `src/button.ts`: Double submit on Enter.',
         '',
-        "Still open, shipped as it is at a person's request:",
+        'Still open when the review stopped, not fixed:',
         '- `src/button.ts`: Double submit on Enter.',
         '',
         'Set aside by a second reading, not fixed:',
@@ -360,6 +360,44 @@ describe('pullText', () => {
       ].join('\n'),
     );
     expect(body).not.toContain('found nothing');
+  });
+
+  test('drops are listed by kind, a real defect outside the change under its own heading and never counted as dropped, and an old drop as before', () => {
+    const guard = { id: 'f3', path: 'lib/guard.ts', summary: 'The guard reaches another address.' };
+    const naming = { id: 'f4', path: 'src/button.ts', summary: 'Rename the handler.' };
+    const twin = { id: 'f5', path: 'src/button.ts', summary: 'Enter submits twice.' };
+    const dropped: RoundFacts['dropped'] = [
+      { finding: guard, reason: 'Code the change never calls.', kind: 'unrelated' },
+      { finding: styling, reason: 'No.' },
+      { finding: twin, reason: 'Same as f1.', kind: 'duplicate' },
+      { finding: naming, reason: 'Taste.', kind: 'taste' },
+      { finding: doubleSubmit, reason: 'The test passes.', kind: 'disproved' },
+    ];
+    const rounds = [round(1, { dropped })];
+    const { body } = pullText({ ...input, rounds });
+    const headings = [
+      'Checked and not a defect:',
+      'A matter of taste, not a defect:',
+      'The same as another finding:',
+      'Set aside by a second reading, not fixed:',
+      'Real defects found outside this change, not fixed here:',
+    ];
+    const places = headings.map((heading) => body.indexOf(`\n${heading}\n`));
+    expect(places).not.toContain(-1);
+    expect(places).toEqual([...places].sort((one, other) => one - other));
+    expect(body).not.toContain('Could not be reproduced:');
+    expect(body).toContain(
+      'Real defects found outside this change, not fixed here:\n- `lib/guard.ts`: The guard reaches another address.',
+    );
+    expect(body).toContain(
+      '<summary>Code review - 1 round: 0 fixed, 3 dropped, 1 set aside, 1 outside this change</summary>',
+    );
+    expect(body).toContain(
+      '1 review round: 0 findings upheld, 0 fixed, 4 dropped, 1 real defect outside this change.',
+    );
+    expect(reviewComment({ rounds, reviewOff: false })).toStartWith(
+      'Code review - 1 round: 0 fixed, 3 dropped, 1 set aside, 1 outside this change',
+    );
   });
 
   test('the code review is its own fold before the checks, never inside More details, and its summary counts what it did', () => {

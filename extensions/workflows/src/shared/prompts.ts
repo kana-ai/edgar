@@ -16,6 +16,7 @@ import { advisoryText, failsOnBaseDifferentlyText, failsOnBaseText } from '../ve
 import type { Posted } from '../pull/state';
 import {
   diffLimit,
+  DropKind,
   moveLimit,
   reaskReplyLimit,
   type Drafted,
@@ -387,7 +388,7 @@ const historyLimit = 16_000;
 const historyReasonLimit = 1000;
 
 /**
- * Lists one review round, what must not be raised again first: each finding dropped with why the bouncer dropped it, each check left for a person, then each finding upheld, with the bouncer's evidence when it is carried, every reason cut at a word.
+ * Lists one review round, what must not be raised again first: each finding dropped with the kind of drop, when the round kept it, and why the bouncer dropped it, each check left for a person, then each finding upheld, with the bouncer's evidence when it is carried, every reason cut at a word.
  * @param round The round.
  * @param evidence Whether the upheld findings carry their evidence.
  * @returns The round's lines, joined.
@@ -397,7 +398,8 @@ function roundText(round: RoundFacts, evidence: boolean): string {
   return [
     `Round ${round.round}:`,
     ...round.dropped.map(
-      ({ finding, reason }) => `- dropped ${findingLine(finding)} Why: ${cut(reason)}`,
+      ({ finding, reason, kind }) =>
+        `- dropped${kind === undefined ? '' : ` as ${kind}`} ${findingLine(finding)} Why: ${cut(reason)}`,
     ),
     ...(round.personChecks ?? []).map((finding) => `- for a person ${findingLine(finding)}`),
     ...round.upheld.flatMap((finding) => [
@@ -456,7 +458,7 @@ function historyNote(rounds: readonly RoundFacts[]): string {
     `An upheld finding went to the fixer${evidence ? ", with the bouncer's evidence when it fits" : ''}.`,
     ...(dropped
       ? [
-          'A dropped finding was disproved or could not be reproduced, with why: do not raise it again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.',
+          'A dropped finding was disproved, could not be reproduced, was taste, repeated another finding, or was a real defect in code the change neither touches nor calls, with why: do not raise it again, as a finding, an untested item, a risk or a question, unless you show new evidence that why it was dropped is wrong.',
         ]
       : []),
     ...(waiting
@@ -950,6 +952,7 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     placing,
+    everyDefect,
     `Rate each finding's "severity": ${severityWords}.`,
     sessionLimits,
     `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string, ${personField}}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
@@ -1005,10 +1008,25 @@ function conversation(state: z.infer<typeof Reviewable>): string[] {
 
 /** What each review severity means, in the words every reviewer and the bouncer rate a finding by. */
 const severityWords =
-  '"blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, and "major" for one that should be fixed';
+  '"blocker" for one that must be fixed before a merge, such as a bug, a security hole or lost data, "major" for one that should be fixed, and "minor" for a real defect with a small, bounded effect';
 
 /** How a reply rates a finding's severity, as each reviewer's and the bouncer's JSON names it. */
-const severityField = '"severity": "blocker" | "major" | "suggestion"';
+const severityField = '"severity": "blocker" | "major" | "minor" | "suggestion"';
+
+/** What every reviewer of a change is told to list: every real defect, the small ones too, once per root cause. */
+const everyDefect =
+  'List every real defect you find, minor ones too, as one finding per root cause that names its other sites. Leave out matters of taste.';
+
+/** The kinds a bouncer may drop a finding with, as its JSON names them. */
+const dropKinds = DropKind.options.map((kind) => `"${kind}"`).join(' | ');
+
+/** What the bouncer upholds: every defect it showed, whatever its severity and wherever the change reaches it, a test that cannot fail included. */
+const upholdRule =
+  "Uphold every defect you reproduced, or showed from the code when you decide by reading, whatever its severity: in the change's own lines, in a file it touches, or in code it calls or depends on, which the fixer may change too. Never drop a finding because it is small: a minor defect is upheld and fixed. A test that cannot fail, one whose check you can remove while every test still passes, is a defect: uphold it.";
+
+/** The only kinds the bouncer may drop a finding with, each said in plain words, and what a drop without one does. */
+const dropRule =
+  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with that finding\'s id in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, which is listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
 
 /** How a reply marks a finding only a person can check, as card.to-pr's reviewer and the bouncer name it. */
 const personField = '"personCheck"?: true';
@@ -1226,7 +1244,9 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     ...instructed(state.instructions),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
     sessionLimits,
-    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "reason": string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each blocking problem you found yourself and reproduced, rated ${severityWords}, or leave it [].`,
+    upholdRule,
+    dropRule,
+    `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "kind": ${dropKinds}, "reason": string, "of"?: string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each defect you found yourself and reproduced, whatever its severity, rated ${severityWords}, or leave it [].`,
     ...changeSummary(state),
     ...bounceChecks(state),
     fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
@@ -1237,6 +1257,25 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
   ].join('\n\n');
 }
 
+/** The order the fixer works through findings in: blockers first, then a finding nobody rated, which counts as one, then major, minor and suggestions. */
+const severityOrder = {
+  blocker: 0,
+  unrated: 1,
+  major: 2,
+  minor: 3,
+  suggestion: 4,
+} satisfies Record<NonNullable<Finding['severity']> | 'unrated', number>;
+
+/**
+ * Orders findings most severe first, keeping the reviewer's order among those of one severity.
+ * @param findings The findings.
+ * @returns The findings, ordered.
+ */
+function bySeverity(findings: readonly Finding[]): Finding[] {
+  const rank = (finding: Finding) => severityOrder[finding.severity ?? 'unrated'];
+  return [...findings].sort((one, other) => rank(one) - rank(other));
+}
+
 /**
  * The fix prompt, built from the findings the bouncer upheld in the last round.
  * @param state The reviewed state.
@@ -1244,11 +1283,11 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
  */
 export function fixPrompt(state: z.infer<typeof Reviewed>): string {
   const readFirst = state.project.knobs.bounceReadsFirst;
-  const findings = (state.rounds.at(-1)?.upheld ?? []).flatMap((finding) =>
+  const findings = bySeverity(state.rounds.at(-1)?.upheld ?? []).flatMap((finding) =>
     explained(finding, readFirst),
   );
   return [
-    'Fix each upheld review finding in the checkout. Change only what the findings need; when a finding needs a file outside the plan, change it too, and Edgar adds it to the plan.',
+    'Fix each upheld review finding in the checkout, minor ones too, most severe first. Change only what the findings need; when a finding needs a file outside the plan, such as code the change calls or depends on, change it too, and Edgar adds it to the plan.',
     planned(state),
     whole(findings.join('\n'), 'the reviewer'),
     ...earlierChanges(state.rounds),

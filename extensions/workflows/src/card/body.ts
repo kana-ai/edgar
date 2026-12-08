@@ -3,7 +3,7 @@ import type { ReadyAction } from '../verdicts/ci';
 import { code, cutAtWord, plain, scrub, sentence, stripped } from '../shared/messages';
 import { partStatus } from './parts';
 import type { Plan } from './plan';
-import type { Finding, RoundFacts } from '../verdicts/review';
+import type { DropKind, DroppedFinding, Finding, RoundFacts } from '../verdicts/review';
 import type { PartPull } from '../shared/ports';
 import type { EvidenceEntry } from '../shared/state';
 import { advisoryText, failsOnBaseText, type VerifyOutcome } from '../verdicts/verify';
@@ -302,13 +302,23 @@ function unreadLines(rounds: readonly RoundFacts[]): string[] {
 interface ReviewFacts {
   readonly fixed: readonly Finding[];
   readonly open: readonly Finding[];
-  readonly dropped: readonly Finding[];
+  readonly dropped: readonly DroppedFinding[];
   readonly unread: readonly string[];
   readonly read: number;
 }
 
+/** The heading each kind of drop is listed under, in plain words, the real defects outside the change last; a drop stored before kinds existed keeps the heading it always had. */
+const dropHeadings = {
+  disproved: 'Checked and not a defect:',
+  unreproduced: 'Could not be reproduced:',
+  taste: 'A matter of taste, not a defect:',
+  duplicate: 'The same as another finding:',
+  unknown: 'Set aside by a second reading, not fixed:',
+  unrelated: 'Real defects found outside this change, not fixed here:',
+} satisfies Record<DropKind | 'unknown', string>;
+
 /**
- * Reads what the review rounds did: the findings fixed, the ones still open, the ones a second reading set aside, the line for a review that did not read the final version, and how many rounds read the change.
+ * Reads what the review rounds did: the findings fixed, the ones still open, the ones the bouncer dropped with their kinds, the line for a review that did not read the final version, and how many rounds read the change.
  * @param rounds The review rounds, oldest first; every round but the last had its upheld findings fixed.
  * @returns The facts.
  */
@@ -316,14 +326,41 @@ function reviewFacts(rounds: readonly RoundFacts[]): ReviewFacts {
   return {
     fixed: rounds.slice(0, -1).flatMap((round) => round.upheld),
     open: rounds.at(-1)?.upheld ?? [],
-    dropped: rounds.flatMap((round) => round.dropped.map((entry) => entry.finding)),
+    dropped: rounds.flatMap((round) => round.dropped),
     unread: unreadLines(rounds),
     read: rounds.filter((round) => round.unreviewed === null).length,
   };
 }
 
 /**
- * Sums up the review rounds, or says review is turned off: how many read the change with the findings upheld, fixed and dropped, then the findings fixed, the ones still open when a person shipped as it is, and each one a second reading set aside; "found nothing" only when the last review read the change and raised nothing at all.
+ * Counts the drops by what a summary calls them: the real defects outside the change, so a count never calls one dropped, the drops with any other kind, and those stored before kinds existed, which a summary still calls set aside.
+ * @param dropped The drops.
+ * @returns The counts.
+ */
+function tally(dropped: readonly DroppedFinding[]): {
+  readonly outside: number;
+  readonly kinded: number;
+  readonly unknown: number;
+} {
+  const outside = dropped.filter((entry) => entry.kind === 'unrelated').length;
+  const unknown = dropped.filter((entry) => entry.kind === undefined).length;
+  return { outside, kinded: dropped.length - outside - unknown, unknown };
+}
+
+/**
+ * Lists the drops under the heading of their kind, each heading only when it has some.
+ * @param dropped The drops.
+ * @returns The lines.
+ */
+function droppedLines(dropped: readonly DroppedFinding[]): string[] {
+  return Object.entries(dropHeadings).flatMap(([kind, heading]) => {
+    const found = dropped.filter((entry) => (entry.kind ?? 'unknown') === kind);
+    return found.length === 0 ? [] : ['', heading, ...listed(found.map((entry) => entry.finding))];
+  });
+}
+
+/**
+ * Sums up the review rounds, or says review is turned off: how many read the change with the findings upheld, fixed and dropped, and the real defects found outside the change, then the findings fixed, the ones still open when the review stopped short of clean, and the drops grouped by kind; "found nothing" only when the last review read the change and raised nothing at all.
  * @param facts What the rounds did.
  * @param off Whether the project turns review off, so no reviewer read the change.
  * @returns The lines of the fold.
@@ -331,12 +368,14 @@ function reviewFacts(rounds: readonly RoundFacts[]): ReviewFacts {
 function reviewLines(facts: ReviewFacts, off: boolean): string[] {
   if (off) return ['Review is turned off for this project, so no reviewer read this change.'];
   const { fixed, open, dropped, unread, read } = facts;
+  const { outside, kinded, unknown } = tally(dropped);
   const quiet = read > 0 && fixed.length === 0 && open.length === 0 && unread.length === 0;
+  const elsewhere = outside === 0 ? '' : `, ${counted(outside, 'real defect')} outside this change`;
   return [
     ...(read === 0
       ? []
       : [
-          `${counted(read, 'review round')}: ${counted(fixed.length + open.length, 'finding')} upheld, ${fixed.length} fixed, ${dropped.length} dropped.`,
+          `${counted(read, 'review round')}: ${counted(fixed.length + open.length, 'finding')} upheld, ${fixed.length} fixed, ${kinded + unknown} dropped${elsewhere}.`,
           '',
         ]),
     ...unread,
@@ -346,10 +385,8 @@ function reviewLines(facts: ReviewFacts, off: boolean): string[] {
     ...(fixed.length === 0 ? [] : ['Fixed after review:', ...listed(fixed)]),
     ...(open.length === 0
       ? []
-      : ['', "Still open, shipped as it is at a person's request:", ...listed(open)]),
-    ...(dropped.length === 0
-      ? []
-      : ['', 'Set aside by a second reading, not fixed:', ...listed(dropped)]),
+      : ['', 'Still open when the review stopped, not fixed:', ...listed(open)]),
+    ...droppedLines(dropped),
   ].filter((line, index) => index > 0 || line !== '');
 }
 
@@ -366,10 +403,13 @@ function reviewSummary(facts: ReviewFacts, off: boolean): string {
   const rounds = counted(read, 'round');
   if (fixed.length + open.length + dropped.length + unread.length === 0)
     return `${rounds}, nothing to fix`;
+  const { outside, kinded, unknown } = tally(dropped);
   const parts = [
     `${fixed.length} fixed`,
     ...(open.length === 0 ? [] : [`${open.length} still open`]),
-    ...(dropped.length === 0 ? [] : [`${dropped.length} set aside`]),
+    ...(kinded === 0 ? [] : [`${kinded} dropped`]),
+    ...(unknown === 0 ? [] : [`${unknown} set aside`]),
+    ...(outside === 0 ? [] : [`${outside} outside this change`]),
     ...(unread.length === 0 ? [] : ['the final version not reviewed']),
   ];
   return `${rounds}: ${parts.join(', ')}`;

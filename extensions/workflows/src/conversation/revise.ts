@@ -81,7 +81,8 @@ import { runChecks } from '../verdicts/verify';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { cardAgents, cardAnswers } from '../card/catalog';
 import { afterFix, afterRound, FixAnswer } from '../card/loop';
-import { cleared, heldOpen, unvetted, VetReply } from '../card/vetting';
+import { cleared, heldOpen, replyOf, unvetted, VetReply } from '../card/vetting';
+import { blocking } from '../verdicts/review';
 import { gate, type ApprovableStage } from '../card/settings';
 import { refused } from '../card/implement';
 import { unjudged } from '../card/revet';
@@ -698,9 +699,7 @@ function blockOf(
   const last = state.rounds.at(-1);
   if (last === undefined) return undefined;
   if (last.unreviewed !== null) return 'error_review_unread';
-  const minor: readonly (string | undefined)[] = ['major', 'suggestion'];
-  const blocker = last.upheld.some((finding) => !minor.includes(finding.severity));
-  return blocker ? 'error_review_blocked' : undefined;
+  return last.upheld.some(blocking) ? 'error_review_blocked' : undefined;
 }
 
 /**
@@ -848,28 +847,6 @@ async function clearedRevision(
   return ok(new Jump(next.value.goto === 'ended' ? 'replied' : 'commit', revised.value));
 }
 
-/**
- * The verdict as card.to-pr's clearance reads it: a hold always names its question and the answer recommended.
- * @param vetting The verdict.
- * @returns The verdict as a verifier's reply.
- */
-function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
-  const { leftOpen: _leftOpen, question, recommendation, ...rest } = vetting;
-  if (rest.verdict === 'ship')
-    return {
-      ...rest,
-      verdict: 'ship',
-      ...(question === undefined ? {} : { question }),
-      ...(recommendation === undefined ? {} : { recommendation }),
-    };
-  return {
-    ...rest,
-    verdict: 'hold',
-    question: question ?? 'Should a person check this change before the merge?',
-    recommendation: recommendation ?? 'stop',
-  };
-}
-
 /** What card.revise reads of whether anybody was told of the revised run's pull request yet; a run from before this was kept was told when it opened. */
 const ToldParent = z.object({ unannounced: z.boolean().exactOptional() });
 
@@ -966,7 +943,7 @@ function lean({ hunks: _hunks, ...round }: z.infer<typeof RoundFacts>): z.infer<
   return {
     ...round,
     upheld: round.upheld.map(bare),
-    dropped: round.dropped.map(({ finding, reason }) => ({ finding: bare(finding), reason })),
+    dropped: round.dropped.map(({ finding, ...drop }) => ({ ...drop, finding: bare(finding) })),
     ...(round.personChecks === undefined ? {} : { personChecks: round.personChecks.map(bare) }),
   };
 }

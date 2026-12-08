@@ -336,7 +336,7 @@ export const Finding = z.strictObject({
   id: z.string().min(1).max(100),
   path: z.string().min(1).max(500),
   line: FindingLines.exactOptional(),
-  severity: z.enum(['blocker', 'major', 'suggestion']).exactOptional(),
+  severity: z.enum(['blocker', 'major', 'minor', 'suggestion']).exactOptional(),
   summary: prose(1000),
   why: prose(1000).exactOptional(),
   suggestion: z.string().max(20_000).exactOptional(),
@@ -429,6 +429,16 @@ export const FixLine = z.strictObject({ id: z.string().min(1).max(100), message:
 /** The paths of the files the last review fix changed, against the commit the round before saved, at most 100; a fix that changed more, or a path longer than 500 characters, keeps none. */
 export const FixedPaths = z.array(z.string().min(1).max(500)).max(100);
 
+/** Why the bouncer dropped a finding: the code or a run shows it is no defect, it tried and could not show it, a matter of taste, the same as another finding, or a real defect in code the change neither touches nor calls. A finding the bouncer reproduced is never dropped for how small it is. */
+export const DropKind = z.enum(['disproved', 'unreproduced', 'taste', 'duplicate', 'unrelated']);
+
+/** A finding the bouncer dropped, with why and the kind of drop; one stored before kinds existed has none and reads as before. */
+export const Dropped = z.strictObject({
+  finding: Finding,
+  reason: z.string(),
+  kind: DropKind.exactOptional(),
+});
+
 /** The recorded facts of one review round: the whole diff against the base after it, the lines it replaces in each file, the tree's fingerprint, the findings upheld and dropped, why the reviewer could not read the change, if it could not, the bouncer's risk, what the fixer said it changed for the round and the line it gave each finding it fixed, and the upheld findings only a person can check, which never count as upheld, so they never reach the fixer nor hold the loop open, and the paths the fix before the round changed, which a first round, a round with no saved commit or whose fix could not be read or changed too many files, and a round stored before them lack. */
 export const RoundFacts = z.strictObject({
   round: z.int().min(1),
@@ -439,7 +449,7 @@ export const RoundFacts = z.strictObject({
     z.strictObject({ kind: z.literal('failed') }),
   ]),
   upheld: z.array(Finding),
-  dropped: z.array(z.strictObject({ finding: Finding, reason: z.string() })),
+  dropped: z.array(Dropped),
   reReviewed: z.boolean(),
   unreviewed: z.string().nullable().default(null),
   risk: BouncerRisk.exactOptional(),
@@ -608,10 +618,10 @@ export const Findings = Verified.extend({
   fixedPaths: FixedPaths.exactOptional(),
 });
 
-/** After the bouncer upheld the findings it reproduced and dropped the rest, with a reason each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, a round stored before the risk has none, and `personChecks` are the upheld findings only a person can check, kept apart from `upheld`, which a state stored before them lacks. */
+/** After the bouncer upheld every defect it reproduced, whatever its severity, and dropped the rest, with a reason and a kind each, and rated the risk of the change as it will ship; `unreviewed` is why the reviewer could not read the change, which no bouncer sees, drops or rates, a round stored before the risk has none, and `personChecks` are the upheld findings only a person can check, kept apart from `upheld`, which a state stored before them lacks. */
 export const Bounced = Findings.extend({
   upheld: z.array(Finding),
-  dropped: z.array(z.strictObject({ finding: Finding, reason: z.string().min(1) })),
+  dropped: z.array(Dropped.extend({ reason: z.string().min(1) })),
   unreviewed: z.string().nullable(),
   risk: BouncerRisk.exactOptional(),
   personChecks: z.array(Finding).max(upheldLimit).exactOptional(),

@@ -7,6 +7,7 @@ import {
   statPathLimit,
   isTestFile,
   nextRound,
+  outsideFindings,
   parkReason,
   reviewLimits,
   type Finding,
@@ -56,6 +57,27 @@ describe('nextRound', () => {
     expect(nextRound([unread], reviewLimits, plan)).toEqual({
       continue: false,
       stop: { kind: 'unreviewed', reason: 'The shell failed.' },
+    });
+  });
+
+  test('the same minor findings upheld again stop the loop as repeated, and minor findings that never shrink stop at the round limit', () => {
+    const small: Finding[] = [
+      { ...finding, severity: 'minor' },
+      { ...finding, id: 'f2', path: 'src/form.ts', severity: 'minor', summary: 'Logs twice.' },
+    ];
+    const again = [round(1, { upheld: small }), round(2, { upheld: small })];
+    expect(nextRound(again, reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'repeated' },
+    });
+    const churn = [1, 2, 3].map((number) =>
+      round(number, {
+        upheld: small.map((each) => ({ ...each, summary: `${each.summary} ${number}` })),
+      }),
+    );
+    expect(nextRound(churn, reviewLimits, plan)).toEqual({
+      continue: false,
+      stop: { kind: 'passes', rounds: 3 },
     });
   });
 
@@ -220,6 +242,25 @@ describe('nextRound', () => {
 
   test('a history out of order is a bug', () => {
     expect(() => nextRound([round(2)], reviewLimits, plan)).toThrow();
+  });
+});
+
+describe('outsideFindings', () => {
+  test('lists each real defect outside the change once over every round, and no other drop', () => {
+    const guard: Finding = { id: 'f3', path: 'lib/guard.ts', summary: 'Reaches another address.' };
+    const rounds = [
+      round(1, {
+        dropped: [
+          { finding: guard, reason: 'Never called.', kind: 'unrelated' },
+          { finding, reason: 'The test passes.', kind: 'disproved' },
+          { finding: { ...finding, id: 'f9' }, reason: 'Old.' },
+        ],
+      }),
+      round(2, {
+        dropped: [{ finding: { ...guard, id: 'f7' }, reason: 'Again.', kind: 'unrelated' }],
+      }),
+    ];
+    expect(outsideFindings(rounds)).toEqual([guard]);
   });
 });
 

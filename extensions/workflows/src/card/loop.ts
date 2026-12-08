@@ -9,12 +9,15 @@ import {
   landedText,
   prose,
   refusedText,
+  outsideText,
   sentence,
   stoppedText,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import {
+  blocking,
   nextRound,
+  outsideFindings,
   parkReason,
   personFindings,
   reviewLimits,
@@ -33,6 +36,7 @@ import {
   Refused,
   roundChangedLimit,
   FixLine,
+  maxReplans,
   upheldLimit,
 } from '../shared/state';
 import { offBaseCode, replanOf, reslotOf } from './implement';
@@ -257,7 +261,7 @@ function learnedFrom(state: z.infer<typeof Reviewed>, reason: string): string {
 }
 
 /**
- * Follows a review loop that stopped short of clean: the plan goes back to the planner with what the loop learned, in the same checkout, so implement, verify and review run again on top of the work already done; once the run planned again as often as it may, the run ends declined, asking nobody, with the reason, each finding still upheld, the files of the edits not pushed and what a person can do next on the card.
+ * Follows a review loop that stopped short of clean: the plan goes back to the planner with what the loop learned, in the same checkout, so implement, verify and review run again on top of the work already done; once the run planned again as often as it may, the run ends declined, asking nobody, with the reason, each finding still upheld, the real defects found outside the change, the files of the edits not pushed and what a person can do next on the card.
  * @param ports The ports.
  * @param context The step's context, whose transaction the comment joins.
  * @param state The reviewed state.
@@ -275,7 +279,19 @@ async function stuck(
   const found = problem(errors, 'error_flow_declined', { reason });
   const last = state.rounds.at(-1);
   const left = { upheld: last?.upheld ?? [], files: last?.changedPaths ?? [] };
-  return halted(ports, context, state, blockedText(reason, left), found);
+  const text = [blockedText(reason, left), ...outsideText(outsideFindings(state.rounds))];
+  return halted(ports, context, state, text.join('\n\n'), found);
+}
+
+/**
+ * Tells whether a review round that stopped the loop short of clean still ships, since only a blocker blocks shipping: the run planned again as often as it may, and its last review read the change, the tree the checks ran on, and upholds no blocker, so what is left goes to the verifier listed as open on a held draft instead of ending the run. A fixer's refusal never ships this way, since no check saw its edits.
+ * @param state The reviewed state.
+ * @returns Whether the change goes on to the evidence before the verifier.
+ */
+function shipsOpen(state: z.infer<typeof Reviewed>): boolean {
+  const last = state.rounds.at(-1);
+  const replanned = (state.replan?.count ?? 0) >= maxReplans;
+  return replanned && last !== undefined && last.unreviewed === null && !last.upheld.some(blocking);
 }
 
 /** What a workflow that reviews a change does after a review round or a fixer's reply, decided once for card.to-pr and card.revise: fix, check the change again, go on clean to the verifier, or stop short of clean with why. */
@@ -364,7 +380,9 @@ async function followed(
     case 'clean':
       return new Jump('collect', next.state);
     case 'stuck':
-      return stuck(ports, context, next.state, next.reason);
+      return shipsOpen(next.state)
+        ? new Jump('collect', { ...next.state, stopped: next.reason })
+        : stuck(ports, context, next.state, next.reason);
     default:
       next satisfies never;
       throw new Error('unreachable');

@@ -125,6 +125,7 @@ function headingOf(head: string, findings: readonly z.infer<typeof Finding>[]): 
   const parts = [
     counted(weight('blocker'), 'blocker', 'blockers'),
     counted(weight('major'), 'major', 'major'),
+    counted(weight('minor'), 'minor', 'minor'),
     counted(weight('suggestion'), 'suggestion', 'suggestions'),
   ].filter((part) => !part.startsWith('0 '));
   const said = parts.length === 0 ? 'nothing to change' : parts.join(', ');

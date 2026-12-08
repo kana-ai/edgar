@@ -22,7 +22,7 @@ import {
   type Halt,
   type HoldAnswer,
 } from '../shared/state';
-import { personFindings } from '../verdicts/review';
+import { blocking, personFindings } from '../verdicts/review';
 import { halted, moved } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 import { advised, ask, heard, optionsOf } from './questions';
@@ -70,7 +70,42 @@ export async function vetted(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: vetting, state } = read.value;
-  return cleared(ports, context, { ...state, vetting });
+  return cleared(ports, context, { ...state, vetting: stoppedHeld(vetting, state) });
+}
+
+/**
+ * Holds a card run's verdict for what its review left open when the loop stopped short of clean with no blocker left, as heldOpen says, so the pull request stays a draft that names each finding; a run whose loop came out clean keeps its verdict.
+ * @param vetting The verifier's verdict, or the one with the vet stage off.
+ * @param state The reviewed state.
+ * @returns The verdict.
+ */
+export function stoppedHeld(
+  vetting: z.infer<typeof VetReply>,
+  state: z.infer<typeof Reviewed>,
+): z.infer<typeof VetReply> {
+  return state.stopped === undefined ? vetting : replyOf(heldOpen(vetting, state, state.stopped));
+}
+
+/**
+ * The verdict as the gate before the branch reads it: a hold always names its question and the answer recommended.
+ * @param vetting The verdict.
+ * @returns The verdict as a verifier's reply.
+ */
+export function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
+  const { leftOpen: _leftOpen, question, recommendation, ...rest } = vetting;
+  if (rest.verdict === 'ship')
+    return {
+      ...rest,
+      verdict: 'ship',
+      ...(question === undefined ? {} : { question }),
+      ...(recommendation === undefined ? {} : { recommendation }),
+    };
+  return {
+    ...rest,
+    verdict: 'hold',
+    question: question ?? 'Should a person check this change before the merge?',
+    recommendation: recommendation ?? 'stop',
+  };
 }
 
 /**
@@ -362,8 +397,7 @@ function personHeld(
  * @returns Whether it blocks.
  */
 function blocks(finding: z.infer<typeof Finding> | undefined): boolean {
-  const minor: readonly (string | undefined)[] = ['major', 'suggestion'];
-  return finding === undefined || !minor.includes(finding.severity);
+  return finding === undefined || blocking(finding);
 }
 
 /**

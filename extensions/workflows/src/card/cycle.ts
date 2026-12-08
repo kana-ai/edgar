@@ -42,6 +42,7 @@ import {
   pullLink,
   pullsReady,
   ranOf,
+  outsideText,
 } from '../shared/messages';
 import type { CardPorts, PartPull } from '../shared/ports';
 import { forgeOf, fresh, reviewOf, textOf } from './push';
@@ -65,7 +66,7 @@ import {
   withOutcomes,
 } from './parts';
 import { partHeld } from './vetting';
-import { everyRound } from '../verdicts/review';
+import { everyRound, outsideFindings } from '../verdicts/review';
 import {
   Drafted,
   handedRoundLimit,
@@ -1013,7 +1014,7 @@ function firstWords(
           behalf,
         );
   return {
-    opened,
+    opened: [opened, ...outsideText(outsideFindings(state.rounds))].join('\n\n'),
     notice: pullsReady(state.input, state.plan, pull, touchedNotices(state)),
   };
 }
@@ -1083,7 +1084,10 @@ export async function watched(
       context,
       state,
       event,
-      heldText(link, vetting.riskReason, vetting.question, heldHow(state)),
+      [
+        heldText(link, vetting.riskReason, vetting.question, heldHow(state)),
+        ...outsideText(outsideFindings(state.rounds)),
+      ].join('\n\n'),
     );
   if (state.overrode !== undefined)
     await comment(

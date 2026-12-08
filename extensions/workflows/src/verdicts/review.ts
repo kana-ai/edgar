@@ -122,8 +122,39 @@ export type Finding = z.infer<typeof FindingSchema>;
 /** The recorded facts of one review round. */
 export type RoundFacts = z.infer<typeof RoundSchema>;
 
-/** A finding the bouncer could not reproduce, and why it was dropped. */
+/** A finding the bouncer dropped, why, and the kind of drop, which one stored before kinds existed lacks. */
 export type DroppedFinding = RoundFacts['dropped'][number];
+
+/** The kind of a drop: disproved, unreproduced, taste, duplicate, or a real defect outside the change. */
+export type DropKind = NonNullable<DroppedFinding['kind']>;
+
+/**
+ * Tells whether an upheld finding blocks shipping: a blocker, or one nobody rated, as a reply from before reviewers rated findings has; a major, minor or suggestion still open is listed, never blocking.
+ * @param finding The finding.
+ * @returns Whether it blocks.
+ */
+export function blocking(finding: Finding): boolean {
+  return finding.severity === undefined || finding.severity === 'blocker';
+}
+
+/**
+ * Lists the real defects the bouncer found in code the change neither touches nor calls, over every round, once by path and summary, which the run does not fix but never loses.
+ * @param rounds The review rounds, oldest first.
+ * @returns The findings.
+ */
+export function outsideFindings(rounds: readonly RoundFacts[]): Finding[] {
+  const seen = new Set<string>();
+  return rounds
+    .flatMap((round) => round.dropped)
+    .filter((entry) => entry.kind === 'unrelated')
+    .map((entry) => entry.finding)
+    .filter((finding) => {
+      const key = `${finding.path}\n${finding.summary}`;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+}
 
 /** The fingerprint of the slot's tree after a round, or a marker that it failed to compute. */
 export type Fingerprint = RoundFacts['fingerprint'];
