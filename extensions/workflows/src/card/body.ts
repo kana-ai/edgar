@@ -346,15 +346,19 @@ const dropHeadings = {
 } satisfies Record<Exclude<DropKind, 'unrelated'> | 'unknown', string>;
 
 /**
- * Lists the findings a fix answered: each one a round upheld that the round after it did not uphold again, by path and summary, so a finding still open is never called fixed.
+ * Lists the findings a fix answered: each one a round upheld that the round after it did not uphold again, by path and summary, once each, and never one the last round upholds, so a finding still open is never called fixed, even after a round that skipped it.
  * @param rounds The review rounds, oldest first.
  * @returns The findings fixed.
  */
 function fixedOf(rounds: readonly RoundFacts[]): Finding[] {
-  return rounds.slice(0, -1).flatMap((round, index) => {
+  const fixed = new Map<string, Finding>();
+  rounds.slice(0, -1).forEach((round, index) => {
     const again = new Set((rounds[index + 1]?.upheld ?? []).map(findingKey));
-    return round.upheld.filter((finding) => !again.has(findingKey(finding)));
+    for (const finding of round.upheld)
+      if (!again.has(findingKey(finding))) fixed.set(findingKey(finding), finding);
   });
+  for (const finding of rounds.at(-1)?.upheld ?? []) fixed.delete(findingKey(finding));
+  return [...fixed.values()];
 }
 
 /**

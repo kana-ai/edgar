@@ -297,6 +297,32 @@ describe('pullText', () => {
     );
   });
 
+  test('a finding a round skipped and the last round upheld again is open, never fixed, and one fixed twice counts once', () => {
+    const gap = pullText({
+      ...input,
+      rounds: [
+        round(1, { upheld: [doubleSubmit] }),
+        round(2),
+        round(3, { upheld: [doubleSubmit] }),
+      ],
+    }).body;
+    expect(gap).toContain(
+      '<summary>Code review - 3 rounds: 0 fixed, 1 still open</summary>\n\n3 review rounds: 1 finding upheld, 0 fixed, 0 dropped.\n\nStill open when the review stopped, not fixed:\n- `src/button.ts`: Double submit on Enter.',
+    );
+    const twice = pullText({
+      ...input,
+      rounds: [
+        round(1, { upheld: [doubleSubmit] }),
+        round(2),
+        round(3, { upheld: [doubleSubmit] }),
+        round(4),
+      ],
+    }).body;
+    expect(twice).toContain(
+      '<summary>Code review - 4 rounds: 1 fixed</summary>\n\n4 review rounds: 1 finding upheld, 1 fixed, 0 dropped.\n\nFixed after review:\n- `src/button.ts`: Double submit on Enter.\n',
+    );
+  });
+
   test('a change no review read says so plainly, never that the review found nothing, and never quotes why', () => {
     const { body } = pullText({
       ...input,
