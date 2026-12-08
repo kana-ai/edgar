@@ -164,7 +164,7 @@ export const errors = {
   error_tunnel_refused: {
     kind: 'denied',
     description: 'The registry proxy refused the request: #{reason}.',
-    fix: 'Reach only the package registries, with CONNECT to host:443; sessions reach no other outside host.',
+    fix: "Reach only the package registries the workspace's [sandbox] registry_hosts names, with CONNECT to host:443; sessions reach no other outside host.",
   },
   error_tunnel_busy: {
     kind: 'rate_limited',
