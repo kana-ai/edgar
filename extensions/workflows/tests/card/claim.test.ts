@@ -266,50 +266,75 @@ describe('the claim before the branch', () => {
     expect(branched.rounds.at(-1)?.hunks).toEqual(minimatch);
   });
 
-  test('ends a change of the same lines another run claimed first as covered before any review, pushing nothing and naming that run on the card', async () => {
+  test('follows a change of the same lines another run claimed first before any review: says so once on the card, keeps it in review while that pull request is open, and makes the change itself once that run is gone', async () => {
     const state = world();
     state.claims = [claimant(minimatch)];
+    state.effects['early-wait'] = [
+      (now) => {
+        expect(now.log).not.toContain('agent:review');
+      },
+      (now) => {
+        now.claims = [];
+      },
+    ];
     const driven = await drive(flow(state, minimatch), state, team);
-    expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(driven.reached.slice(-3)).toEqual(['early-landed', 'early-overlap', 'ended']);
-    expect(state.log).not.toContain('agent:review');
-    expect(state.log).not.toContain('forge:branch');
-    expect(state.drafts).toEqual([]);
-    const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`);
-    expect(ended?.desired).toContain(otherPull);
-    expect(ended?.desired).toContain('Bump minimatch to 3.1.2');
-    expect(state.notified).toEqual([]);
-    expect(moves(state).at(-1)).toBe('done');
+    expect(driven.cancelled).toBeUndefined();
+    expect(driven.reached.filter((step) => step === 'early-wait')).toHaveLength(2);
+    const said = state.owed.filter((write) => write.slot === `comment:covered:${run}`);
+    expect(said).toHaveLength(1);
+    expect(said[0]?.desired).toContain(otherPull);
+    expect(said[0]?.desired).toContain('Bump minimatch to 3.1.2');
+    const followed = moves(state);
+    expect(followed.indexOf('review')).toBeLessThan(followed.indexOf('working'));
+    expect(followed.filter((stage) => stage === 'review').length).toBeGreaterThan(0);
+    expect(state.drafts).toHaveLength(1);
   });
 
   test("names the covering run by the card filed for it, never by its finding's own link", async () => {
-    const state = world();
     const filed = { key: 'ABC-123', url: 'https://tracker.example.com/issue/ABC-123' };
-    const named =
-      'the run for "Bump minimatch to 3.1.2" (ABC-123, https://tracker.example.com/issue/ABC-123) already changes';
+    const named = '"Bump minimatch to 3.1.2" (ABC-123, https://tracker.example.com/issue/ABC-123)';
+    const gone = (now: World): void => {
+      now.claims = [];
+    };
+    const state = world();
     state.claims = [{ ...claimant(minimatch), ...filed }];
+    state.effects['early-wait'] = [gone];
     await drive(flow(state, minimatch), state, team);
-    const early = state.owed.find((write) => write.slot === `comment:ended:${run}`);
+    const early = state.owed.find((write) => write.slot === `comment:covered:${run}`);
     expect(early?.desired).toContain(named);
     const late = world();
     claimedDuringReview(late, [{ ...claimant(minimatch), ...filed }]);
-    expect((await drive(flow(late, minimatch), late, team)).reached.slice(-2)).toEqual([
-      'claim',
-      'ended',
-    ]);
-    const ended = late.owed.find((write) => write.slot === `comment:ended:${run}`);
+    late.effects['overlap-wait'] = [gone];
+    expect((await drive(flow(late, minimatch), late, team)).reached).toContain('overlap-wait');
+    const ended = late.owed.find((write) => write.slot === `comment:covered:${run}`);
     expect(ended?.desired).toContain(named);
   });
 
-  test('ends a change of the same lines another run claimed during the review loop as covered at the claim, with the same words', async () => {
+  test('follows a change of the same lines another run claimed during the review loop at the claim, pushing nothing while it is open, and moves the card back to working when that run ends with no change', async () => {
     const state = world();
     claimedDuringReview(state, [claimant(minimatch)]);
+    state.effects['overlap-wait'] = [
+      (now) => {
+        expect(now.log).not.toContain('forge:branch');
+        now.claims = [];
+      },
+    ];
     const driven = await drive(flow(state, minimatch), state, team);
-    expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(driven.reached.slice(-2)).toEqual(['claim', 'ended']);
-    const ended = state.owed.find((write) => write.slot === `comment:ended:${run}`);
-    expect(ended?.desired).toContain(otherPull);
-    expect(state.drafts).toEqual([]);
+    expect(driven.cancelled).toBeUndefined();
+    const waited = driven.reached.indexOf('overlap-wait');
+    expect(driven.reached.slice(waited - 2, waited + 1)).toEqual([
+      'landed',
+      'claim',
+      'overlap-wait',
+    ]);
+    expect(state.stored.get('overlap-wait')).toMatchObject({
+      covering: { title: 'Bump minimatch to 3.1.2', pull: otherPull },
+      holding: { by: [{ title: 'Bump minimatch to 3.1.2', link: otherPull, why: 'covers' }] },
+    });
+    const followed = moves(state);
+    expect(followed.lastIndexOf('working')).toBeGreaterThan(followed.indexOf('review'));
+    expect(state.log).toContain('forge:branch');
+    expect(state.drafts).toHaveLength(1);
   });
 
   test('waits before any review for another claimed run that changes the same lines differently, then reviews once it is gone', async () => {
@@ -432,19 +457,29 @@ describe('the claim before the branch', () => {
     expect(state.log).toContain('forge:branch');
   });
 
-  test('ends a change another claimed run makes on lines a commit above moved as covered', async () => {
+  test('follows a change another claimed run makes on lines a commit above moved', async () => {
     const state = world();
     state.claims = [claimant(shifted(minimatch, 5))];
-    const driven = await drive(flow(state, minimatch), state, team);
-    expect(driven.cancelled?.code).toBe('error_change_covered');
+    state.effects['early-wait'] = [
+      (now) => {
+        now.claims = [];
+      },
+    ];
+    await drive(flow(state, minimatch), state, team);
+    expect(state.stored.get('early-wait')).toMatchObject({ holding: { by: [{ why: 'covers' }] } });
   });
 
-  test('ends a change that inserts the very lines another claimed run inserts at the same spot as covered', async () => {
+  test('follows a change that inserts the very lines another claimed run inserts at the same spot, pushing nothing while it is open', async () => {
     const state = world();
     state.claims = [claimant(appended(tarLine))];
-    const driven = await drive(flow(state, appended(tarLine)), state, team);
-    expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(state.log).not.toContain('forge:branch');
+    state.effects['early-wait'] = [
+      (now) => {
+        expect(now.log).not.toContain('forge:branch');
+        now.claims = [];
+      },
+    ];
+    await drive(flow(state, appended(tarLine)), state, team);
+    expect(state.stored.get('early-wait')).toMatchObject({ holding: { by: [{ why: 'covers' }] } });
   });
 
   /**
@@ -457,14 +492,20 @@ describe('the claim before the branch', () => {
     return Vetted.parse(state.stored.get('branch'));
   }
 
-  test('a run that comes back to its claim after it claimed ends as covered by a run that claimed the same change meanwhile', async () => {
+  test('a run that comes back to its claim after it claimed follows a run that claimed the same change meanwhile, pushing nothing while it is open', async () => {
     const claimed = await claimedState();
     expect(claimed.claimed).toBe(true);
     const again = world();
     again.claims = [claimant(minimatch)];
+    again.effects['overlap-wait'] = [
+      (now) => {
+        expect(now.log).not.toContain('forge:branch');
+        now.claims = [];
+      },
+    ];
     const driven = await drive(flow(again, minimatch), again, claimed, 'claim');
-    expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(again.log).not.toContain('forge:branch');
+    expect(driven.reached.slice(0, 2)).toEqual(['claim', 'overlap-wait']);
+    expect(again.stored.get('overlap-wait')).toMatchObject({ covering: { pull: otherPull } });
   });
 
   test('a run that comes back to its claim after it claimed waits for a run that claimed the same lines differently meanwhile, and pushes only once it is gone', async () => {

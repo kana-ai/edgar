@@ -1,11 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { err, ok, type OpenPull, type ProviderError } from '@edgar/core';
+import { err, ok, type ClosedPull, type OpenPull, type ProviderError } from '@edgar/core';
 import type { Workflow } from '@edgar/engine';
 import { patchLines } from '../../src/card/landed';
 import { cardToPr } from '../../src/card/workflow';
 import type { ClaimedChange } from '../../src/shared/ports';
 import { Seen, type ChangedLines } from '../../src/shared/state';
-import { drive, ports, run, unexpected, world, type World } from '../shared/world';
+import { drive, moves, ports, run, unexpected, world, type World } from '../shared/world';
 
 /** A team member's card about a job's failing query, as a log feeder files it. */
 const fault = {
@@ -76,6 +76,34 @@ function openPull(
     filesCut: false,
     ...fields,
   };
+}
+
+/**
+ * The open pull request #610 once it left the open list, merged or closed without merging, with its change.
+ * @param state Merged, or closed without merging.
+ * @returns The pull request as the forge lists it lately.
+ */
+function ended(state: ClosedPull['state']): ClosedPull {
+  return {
+    number: 610,
+    url: stranded,
+    title: 'Upgrade PyAV to its newest release to clear two security advisories',
+    state,
+    closedAt: new Date('2026-01-02T03:04:05Z'),
+    closedBy: 'acme-maintainer',
+    ...(state === 'merged' ? { mergeCommit: 'e'.repeat(40) } : {}),
+    paths: ['worker/requirements.txt'],
+  };
+}
+
+/**
+ * Takes #610 off the open list as merged or closed without merging, its change still read by the forge.
+ * @param now The world.
+ * @param state How it left.
+ */
+function left(now: World, state: ClosedPull['state']): void {
+  now.openLists.set('octo/example', ok({ pulls: [], complete: true }));
+  now.closedPulls = ok([ended(state)]);
 }
 
 /** The open pull request #610 as the forge reads it afresh, at the head its list saw. */
@@ -340,12 +368,38 @@ describe('the check against the open pull requests of the run repository', () =>
     expect(state.drafts).toHaveLength(1);
   });
 
-  test('ends a run whose very change an open pull request already makes as covered before any review, pushing nothing and naming it', async () => {
+  test('follows an open pull request that already makes the very change before any review, keeping the card in review, and makes the change itself once it closes without merging', async () => {
     const state = stray(upgrade);
+    state.effects['early-wait'] = [
+      (now) => {
+        expect(now.drafts).toEqual([]);
+        left(now, 'closed');
+      },
+    ];
+    const driven = await drive(flow(state), state, fault);
+    expect(driven.cancelled).toBeUndefined();
+    const wait = driven.reached.indexOf('early-wait');
+    expect(driven.reached.slice(wait - 3, wait + 1)).toEqual([
+      'checked',
+      'early-landed',
+      'early-overlap',
+      'early-wait',
+    ]);
+    expect(state.owed.find((write) => write.slot === `comment:covered:${run}`)?.desired).toContain(
+      stranded,
+    );
+    const followed = moves(state);
+    expect(followed.lastIndexOf('working')).toBeGreaterThan(followed.indexOf('review'));
+    expect(state.drafts).toHaveLength(1);
+  });
+
+  test('a run that follows an open pull request ends covered once it merges, moving the card to testing', async () => {
+    const state = stray(upgrade);
+    state.effects['early-wait'] = [(now) => left(now, 'merged')];
     const driven = await drive(flow(state), state, fault);
     expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(driven.reached.slice(-4)).toEqual(['checked', 'early-landed', 'early-overlap', 'ended']);
-    expect(endedComment(state)).toContain(stranded);
+    expect(endedComment(state)).toContain(`already merged in ${stranded}`);
+    expect(moves(state).at(-1)).toBe('testing');
     expect(state.drafts).toEqual([]);
   });
 
@@ -394,15 +448,16 @@ describe('the check against the open pull requests of the run repository', () =>
     expect(state.drafts).toHaveLength(1);
   });
 
-  test('an identical open pull request not updated in 14 days still covers the run', async () => {
+  test('an identical open pull request not updated in 14 days is still followed', async () => {
     const state = stray(upgrade);
     const stale = openPull('octo/example', 610, 'edgar/ended-run', {
       updatedAt: new Date('2025-12-01T00:00:00Z'),
     });
     state.openLists.set('octo/example', ok({ pulls: [stale], complete: true }));
+    state.effects['early-wait'] = [(now) => left(now, 'merged')];
     const driven = await drive(flow(state), state, fault);
     expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(endedComment(state)).toContain(stranded);
+    expect(state.stored.get('early-wait')).toMatchObject({ covering: { pull: stranded } });
     expect(state.drafts).toEqual([]);
   });
 
@@ -431,7 +486,7 @@ describe('the check against the open pull requests of the run repository', () =>
     expect(state.log).toContain('unchecked:error_open_unread');
   });
 
-  test('ends the run as covered at its claim when the identical open pull request appeared only after the check before review', async () => {
+  test('follows at its claim an identical open pull request that appeared only after the check before review, and ends covered in testing once it merges', async () => {
     const state = world();
     state.patches.set(610, [{ path: 'worker/requirements.txt', patch: upgrade }]);
     state.pullReads.set(610, stillOpen);
@@ -443,10 +498,12 @@ describe('the check against the open pull requests of the run repository', () =>
         );
       },
     ];
+    state.effects['overlap-wait'] = [(now) => left(now, 'merged')];
     const driven = await drive(flow(state), state, fault);
     expect(driven.cancelled?.code).toBe('error_change_covered');
-    expect(driven.reached).toContain('review');
+    expect(driven.reached).toContain('overlap-wait');
     expect(endedComment(state)).toContain(stranded);
+    expect(moves(state).at(-1)).toBe('testing');
     expect(state.drafts).toEqual([]);
   });
 

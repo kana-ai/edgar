@@ -602,31 +602,22 @@ export function declinedText(step: 'triage' | 'plan', reason: string): string {
 }
 
 /**
- * The comment a card gets when another open run already changes the same lines, so this run pushes nothing; the other run's card is named by its title, then its key and link as the engine's `namedCard` gave them, each when it may be shown, kept whole since the comment goes to a card and never to a pull request.
- * @param other The other run's card title, key and link, and its pull request address, when it has one.
+ * The comment a card gets once, when another open run or an open pull request, whoever opened it, already makes the same change, so the run opens no second pull request and follows that change instead: the other change is named by its title, then its card's key and link as the engine's `namedCard` gave them, each when it may be shown, and its pull request once one is open; kept whole, since the comment goes to a card and never to a pull request.
+ * @param other The other change's title, its card's key and link, and its pull request's address, when it has one.
  * @returns The comment.
  */
-export function coveredText(other: {
+export function followingText(other: {
   readonly title: string;
-  readonly key?: string;
-  readonly url?: string;
-  readonly pull?: string;
+  readonly key?: string | undefined;
+  readonly url?: string | undefined;
+  readonly pull?: string | undefined;
 }): string {
   const { title, key, url, pull } = other;
   const named = [key, url].filter((part) => part !== undefined);
   const card = named.length === 0 ? '' : ` (${named.join(', ')})`;
   const where =
     pull === undefined ? 'Its pull request is not open yet.' : `Its pull request is ${pull}.`;
-  return `I stopped before pushing anything: the run for "${plain(title)}"${card} already changes the same lines of the same files, so a second pull request would only repeat it. ${where} Once it merges, start a new run from this card if anything is left to do.`;
-}
-
-/**
- * The comment a card gets when an open pull request of the run's repository, whoever opened it, already makes the same change, so this run pushes nothing.
- * @param pull The open pull request's title and link.
- * @returns The comment.
- */
-export function openCoveredText(pull: { readonly title: string; readonly url?: string }): string {
-  return `I stopped before pushing anything: the open pull request ${pull.url ?? ''} ("${plain(pull.title)}") already makes the same change to the same lines, so a second pull request would only repeat it. Once it merges or closes, start a new run from this card if anything is left to do.`;
+  return `Another change already makes this one: "${plain(title)}"${card}. ${where} I won't open a second pull request. I'll keep this card in step with it: in review while its pull request is open, and in testing once it merges. If it closes without merging, I'll make the change myself.`;
 }
 
 /**

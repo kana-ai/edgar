@@ -9,7 +9,7 @@ export interface FirstWords {
   readonly notice: Extract<QueuedNotice, { readonly kind: 'pulls_ready' }>;
 }
 
-/** Proof that a pull request may be announced: the card's move to review, its opened comment and the ready notice each take one, and only `decided`, `resting` and `reviewed` make one, so a path that skips the decision does not compile. */
+/** Proof that a pull request may be announced: the card's move to review, its opened comment and the ready notice each take one, and only `decided`, `resting`, `following` and `reviewed` make one, so a path that skips the decision does not compile. */
 export class Announcement {
   readonly #words: FirstWords | undefined;
 
@@ -40,6 +40,14 @@ export class Announcement {
    */
   static resting(announced: boolean): Announcement | undefined {
     return announced ? new Announcement(undefined) : undefined;
+  }
+
+  /**
+   * Lets a card rest in review while the open pull request that already makes its change, which the run follows, is open; nothing is announced, since the pull request is not the run's own.
+   * @returns The announcement, with no words.
+   */
+  static following(): Announcement {
+    return new Announcement(undefined);
   }
 
   /**

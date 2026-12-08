@@ -5,7 +5,7 @@ import { changeHash, likeness } from '../../src/card/claim';
 import { patchLines } from '../../src/card/landed';
 import { cardToPr } from '../../src/card/workflow';
 import { Implemented, Seen, Vetted, type ChangedLines } from '../../src/shared/state';
-import { base, drive, ports, run, unexpected, world, type World } from '../shared/world';
+import { base, drive, moves, ports, run, unexpected, world, type World } from '../shared/world';
 
 const team = {
   trust: 'team',
@@ -204,6 +204,7 @@ describe('the check against pull requests merged or closed lately', () => {
     expect(endedComment(state)).toContain(
       'already merged in https://example.com/octo/example/pull/31',
     );
+    expect(moves(state).at(-1)).toBe('testing');
   });
 
   test('still ends a change at the claim when a pull request that makes it merges during the review loop', async () => {
@@ -243,6 +244,7 @@ describe('the check against pull requests merged or closed lately', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_change_covered');
     expect(state.log).not.toContain('forge:branch');
+    expect(moves(state)).not.toContain('testing');
     expect(endedComment(state)).toContain('https://example.com/octo/example/pull/33');
     expect(endedComment(state)).toContain('`acme-maintainer`');
   });
@@ -514,6 +516,7 @@ describe('a run that waited for an open run changing the same lines differently'
     const driven = await drive(flow(state), state, team);
     expect(driven.cancelled?.code).toBe('error_change_covered');
     expect(endedComment(state)).toContain(`already merged in ${mergedNear}`);
+    expect(moves(state).at(-1)).toBe('testing');
     expect(state.drafts).toEqual([]);
   });
 
