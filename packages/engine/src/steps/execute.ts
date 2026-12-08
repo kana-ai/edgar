@@ -351,7 +351,7 @@ async function askedReplay(
 }
 
 /**
- * When a wait's own limit ends it: its limit from now, or the end its input keeps when that comes first, as `endsBy` says; none for a wait with no limit.
+ * When a wait's own limit ends it: its limit from now, or, for a wait with `endsBy`, the end its input keeps when that comes first; none for a wait with no limit. The input is read only for a wait with `endsBy`.
  * @param definition The step definition.
  * @param row The step row, whose input may keep an end.
  * @returns The end, or null.
@@ -359,13 +359,14 @@ async function askedReplay(
 function endOf(definition: WaitStep<unknown, unknown>, row: StepRow): RawBuilder<Date> | null {
   if (definition.timeoutSeconds === null) return null;
   const limit = sql<Date>`now() + make_interval(secs => ${definition.timeoutSeconds})`;
+  if (definition.endsBy === undefined) return limit;
   const input = definition.input.safeParse(row.input);
-  const by = input.success ? definition.endsBy?.(input.data) : undefined;
+  const by = input.success ? definition.endsBy(input.data) : undefined;
   return by === undefined ? limit : sql<Date>`least(${limit}, ${by.toISOString()}::timestamptz)`;
 }
 
 /**
- * Starts a wait or resumes one: with the run locked first, a kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused; otherwise a replay at a person wait ends as asked, and any other run waits until its limit: a time wait to its own limit with the run's deadline clock stopped, the deadline moved by the wait on entry, and by any lateness on wake; another wait capped by the run's deadline unless it outlives it, and by the end its input keeps, when the deadline moves to the wait's end, or with no limit for a person wait without one; a person wait also queues its question's ask.
+ * Starts a wait or resumes one, with the run locked first. A kept signal of the wait's name that its output schema reads finishes it on either entry, and one it cannot read is refused. Otherwise a replay at a person wait ends as asked, and any other run waits until its limit, as `endOf` reads it. A time wait waits its own limit with the run's deadline clock stopped: the deadline moves by the wait on entry, and by any lateness on wake. A signal or person wait ends no later than the run's deadline, unless it outlives the deadline, when the deadline moves out to the wait's end instead; a person wait with no limit has none. Every person wait also queues its question's ask.
  * @param execution The execution.
  * @param definition The step definition.
  * @param row The step row, pending or waiting.
