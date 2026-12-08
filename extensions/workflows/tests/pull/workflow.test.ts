@@ -872,7 +872,7 @@ describe('pullReview', () => {
     expect(state.owed.filter((write) => write.slot.startsWith('comment:question'))).toEqual([]);
   });
 
-  test('a finding in a file the pull request does not change is reported to its author and never fixed, beside the real defects dropped as outside it', async () => {
+  test('a finding in a file the pull request does not change is reported to its author and never fixed, beside the real defects a check failing the same way on the base commit shows outside it', async () => {
     const state = world();
     const elsewhere = {
       id: 'b',
@@ -881,6 +881,9 @@ describe('pullReview', () => {
       summary: 'The date is parsed in local time.',
     };
     const old = { id: 'c', path: 'src/legacy.ts', summary: 'The cache never expires.' };
+    const red = { exitCode: 1, timedOut: false, output: 'Error: src/legacy.ts:3 fails to parse' };
+    state.verifyExit = red;
+    state.baseline = red;
     reviewing(state, [onHunk]);
     state.replies.review = JSON.stringify({ findings: [onHunk, elsewhere, old] });
     const unrelated = { id: 'c', kind: 'unrelated', reason: 'Code the change never calls.' };

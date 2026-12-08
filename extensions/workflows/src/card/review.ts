@@ -185,30 +185,43 @@ const Verdicts = z.strictObject({
 /** What the bouncer's verdicts for one round must carry besides a verdict for every finding: the evidence of each finding it upholds, and a kind for each it drops. */
 type Demands = { readonly evidence: boolean; readonly kinds: boolean };
 
-/** What a drop's kind is checked against: the findings a duplicate may repeat, those the round keeps upheld and the bouncer's own under the ids they end with, each reviewer finding's path, the paths the change touches, where no defect is unrelated, and the base commit a preexisting drop names. */
+/** What a drop's kind is checked against: the findings a duplicate may repeat, those the round keeps upheld and the bouncer's own under the ids they end with, each reviewer finding's path, the paths the change touches, where no defect is unrelated, and the first failing lines on the base commit of each check that fails there the same way, the only proof a defect is not the change's. */
 interface Scope {
   readonly kept: ReadonlySet<string>;
   readonly paths: ReadonlyMap<string, string>;
   readonly touched: ReadonlySet<string>;
-  readonly base: string;
+  readonly onBase: readonly string[];
 }
 
 /**
- * Lists a defect the bouncer found itself in a file a card's change does not touch as outside the change, so it is named and never fixed in the run; a person's pull request keeps every one.
- * shortcut: judged by file, not by line, since stored hunks count base lines and a finding's line is on the new side; judge by line once rounds keep the new side's ranges.
- * @param finding The bouncer's own finding.
- * @returns The drop.
+ * Tells whether the base commit already has a defect in a file, the one proof that the change did not cause it: a check that fails the same way on the base commit quotes the file among its first failing lines there. Without it a finding is the change's, wherever it is.
+ * shortcut: a finding is tied to a check only by its file in the check's quoted first failing lines on the base, at most 300 characters, so a failure quoted past them reads as no proof and the finding stays upheld, and a path inside a longer quoted path, such as `src/x.ts` in `src/x.tsx`, matches too; tie them by the check once a finding names the check that shows it.
+ * @param scope What the finding is checked against.
+ * @param path The finding's path, written one way.
+ * @returns True when the base commit shows a failure in that file.
  */
-function untouchedOwn(finding: z.infer<typeof Finding>): {
-  finding: z.infer<typeof Finding>;
-  reason: string;
-  kind: 'unrelated';
-} {
-  return {
-    finding,
-    reason: 'The bouncer found it in a file the change does not touch.',
-    kind: 'unrelated',
-  };
+function baseProof(scope: Pick<Scope, 'onBase'>, path: string): boolean {
+  return scope.onBase.some((lines) => lines.includes(path));
+}
+
+/**
+ * Lists a defect the bouncer found itself as outside the change, so it is named and never fixed in the run, only on a card's change, in a file it does not touch, with the base proof; every other one is upheld, since a change can break a file it does not touch, and a person's pull request keeps every one.
+ * shortcut: judged by file, not by line, since stored hunks count base lines and a finding's line is on the new side; judge by line once rounds keep the new side's ranges.
+ * @param state The state with the reviewer's findings.
+ * @param scope What the finding is checked against.
+ * @param finding The bouncer's own finding.
+ * @returns The drop, or nothing when the finding is upheld.
+ */
+function untouchedOwn(
+  state: z.infer<typeof Findings>,
+  scope: Scope,
+  finding: z.infer<typeof Finding>,
+): { finding: z.infer<typeof Finding>; reason: string; kind: 'unrelated' }[] {
+  const path = segments(finding.path);
+  if (state.context !== undefined || scope.touched.has(path) || !baseProof(scope, path)) return [];
+  const reason =
+    'The bouncer found it in a file the change does not touch, and a check fails the same way there on the base commit.';
+  return [{ finding, reason, kind: 'unrelated' }];
 }
 
 /**
@@ -228,7 +241,7 @@ function ownFindings(
 }
 
 /**
- * Reads what a round's drops are checked against: the upheld ids that stay upheld, those with evidence when every upheld finding must carry it, and the bouncer's own under the ids they are kept with, so a duplicate never names a finding that ends up dropped; the reviewer findings' paths; and the paths the change touches, from the plan, the change's files and the last round's.
+ * Reads what a round's drops are checked against: the upheld ids that stay upheld, those with evidence when every upheld finding must carry it, and the bouncer's own under the ids they are kept with, so a duplicate never names a finding that ends up dropped; the reviewer findings' paths; the paths the change touches, from the plan, the change's files and the last round's; and the first failing lines on the base commit of each check that fails there the same way.
  * @param state The state with the reviewer's findings.
  * @param verdicts The bouncer's verdicts.
  * @param evidenced Whether every upheld finding must carry its evidence.
@@ -253,7 +266,9 @@ function scopeOf(
         ...(state.rounds.at(-1)?.changedPaths ?? []),
       ].map(segments),
     ),
-    base: state.slot.base,
+    onBase: state.verify.checks.flatMap((check) =>
+      check.failsOnBase === true && check.baseLines !== undefined ? [check.baseLines] : [],
+    ),
   };
 }
 
@@ -270,7 +285,7 @@ export function segments(path: string): string {
 }
 
 /**
- * Names the kind of a drop the engine takes: one of the closed kinds, a duplicate only when it names another finding the round upholds or the bouncer found, unrelated only for a finding on a path the change does not touch, and preexisting only when its reason names the base commit, by at least its first 7 characters.
+ * Names the kind of a drop the engine takes: one of the closed kinds, a duplicate only when it names another finding the round upholds or the bouncer found, and unrelated or preexisting only for a reviewer finding the base commit shows, as `baseProof` reads it, unrelated also only on a path the change does not touch.
  * @param entry The drop.
  * @param scope What the kind is checked against.
  * @returns The kind, or nothing when the drop has no kind the engine takes, so the finding is upheld.
@@ -283,11 +298,10 @@ function dropKind(
     const of = entry.of ?? undefined;
     return of !== undefined && of !== entry.id && scope.kept.has(of) ? 'duplicate' : undefined;
   }
-  if (entry.kind === 'preexisting')
-    return entry.reason.includes(scope.base.slice(0, 7)) ? 'preexisting' : undefined;
-  if (entry.kind === 'unrelated') {
+  if (entry.kind === 'preexisting' || entry.kind === 'unrelated') {
     const path = scope.paths.get(entry.id);
-    return path === undefined || scope.touched.has(path) ? undefined : 'unrelated';
+    if (path === undefined || !baseProof(scope, path)) return undefined;
+    return entry.kind === 'unrelated' && scope.touched.has(path) ? undefined : entry.kind;
   }
   return entry.kind;
 }
@@ -350,7 +364,7 @@ function renamedGaps(
 }
 
 /** What a drop's kind must be, as a verdict that lacks one is told. */
-const kindRule = `name one of ${DropKind.options.join(', ')}; a duplicate names in "of" another finding you upheld or found, unrelated is only for a file the change does not touch, and preexisting names the base commit and the command run on it`;
+const kindRule = `name one of ${DropKind.options.join(', ')}; a duplicate names in "of" another finding you upheld or found, and unrelated or preexisting is only for a file a check that fails the same way on the base commit names among its failing lines there, unrelated also only for a file the change does not touch`;
 
 /**
  * The bouncer's verdict shape for one round: every reviewer finding must be upheld or dropped by its id, so one left out goes back to the bouncer instead of counting as dropped; when the project turns `bounce_reads_first` on, every finding it upholds must carry its evidence, and on a first reply every drop must carry a kind the engine takes, so one without goes back too.
@@ -441,9 +455,8 @@ export async function bounced(
   const scope = scopeOf(state, verdicts, evidenced);
   const { kept, evidence, drops } = sortedVerdicts(verdicts, evidenced, scope);
   const found = ownFindings(state, verdicts);
-  const own = found.filter(
-    (finding) => state.context !== undefined || scope.touched.has(segments(finding.path)),
-  );
+  const outside = found.flatMap((finding) => untouchedOwn(state, scope, finding));
+  const own = found.filter((finding) => !outside.some((drop) => drop.finding === finding));
   const marked = new Map(verdicts.upheld.flatMap(upheldPersonCheck));
   const severities = new Map(verdicts.upheld.flatMap(upheldSeverity));
   const confirmed = [
@@ -461,7 +474,7 @@ export async function bounced(
   const dropped = state.findings
     .filter((finding) => !kept.has(finding.id))
     .map((finding) => ({ finding, ...(drops.get(finding.id) ?? { reason: unjudged }) }))
-    .concat(found.filter((finding) => !own.includes(finding)).map(untouchedOwn));
+    .concat(outside);
   const risk = { level: verdicts.risk, reason: verdicts.riskReason };
   return ok({ ...state, ...apart(confirmed), dropped, unreviewed: null, risk });
 }
