@@ -235,6 +235,10 @@ export interface RanFacts {
   readonly handed?: number | undefined;
 }
 
+/** How Edgar says that its checks ran on a change and none proved it. */
+export const unprovedText =
+  'My checks ran on these edits, but none proves them: each one fails on the base commit too or is advisory.';
+
 /**
  * Says why none of Edgar's own checks ran on a change its checks did run for: the project lists none, or none of them covers the paths it changes.
  * @param project The project, for its checks.
@@ -469,13 +473,15 @@ const notReady = 'It is a draft, not ready for review.';
 export function ciStoppedText(
   link: string,
   stopped: {
-    readonly reason: 'real_failures' | 'unverified' | 'timed_out';
+    readonly reason: 'real_failures' | 'unverified' | 'unproved' | 'timed_out';
     readonly checks: readonly string[];
   },
   ran: string,
 ): string {
   if (stopped.reason === 'unverified')
     return `I left my pull request ${link} as a draft: this repository has no CI, so nothing has tested it. ${ran} ${notReady}`;
+  if (stopped.reason === 'unproved')
+    return `I left my pull request ${link} as a draft: my checks proved nothing about it, since each one that ran fails on the base commit too or is advisory, or none ran while its CI fails only where the base commit fails too. ${ran} ${notReady}`;
   if (stopped.reason === 'timed_out')
     return `I left my pull request ${link} as a draft: its CI did not finish within the time this workspace allows${stopped.checks.length === 0 ? '' : ` (still waiting on ${stopped.checks.join(', ')})`}. ${notReady}`;
   return `CI failed on my pull request ${link}: ${stopped.checks.join(', ')}. It stays a draft until those checks pass.`;
@@ -1016,7 +1022,7 @@ function leftLine(point: LeftPoint): string {
   }
 }
 
-/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check, how the pull request stands after the push, and why none of Edgar's own checks ran on the edits when none did; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
+/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check, how the pull request stands after the push, and why none of Edgar's own checks ran on the edits when none did, or that those that ran proved nothing; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
   | {
       readonly kind: 'pushed';
@@ -1024,6 +1030,7 @@ export type RevisedOutcome =
       readonly held: HeldFor;
       readonly standing: PullStanding;
       readonly noneRan?: string;
+      readonly unproved?: true;
     }
   | { readonly kind: 'unchanged' }
   | { readonly kind: 'asked'; readonly question: string }
@@ -1106,6 +1113,7 @@ function revisedHead(outcome: RevisedOutcome): string {
         ...(outcome.noneRan === undefined
           ? []
           : [`No check of mine ran on these edits: ${outcome.noneRan}.`]),
+        ...(outcome.unproved === true ? [unprovedText] : []),
         ...heldSentences(outcome.held),
         standingText[outcome.standing],
       ].join(' ');

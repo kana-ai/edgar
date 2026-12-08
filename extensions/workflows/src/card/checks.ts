@@ -233,7 +233,7 @@ async function judged(
     }),
   );
   const verdict = outcome.verdict;
-  if (verdict === 'passed' || verdict === 'no_checks') {
+  if (verdict === 'passed' || verdict === 'no_checks' || verdict === 'unproved') {
     const tree = await ports.tree(state.slot, signal);
     if (!tree.ok) return tree;
     const since = await sinceLastRound(ports, state, signal);

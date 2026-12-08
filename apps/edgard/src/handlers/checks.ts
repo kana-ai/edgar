@@ -42,7 +42,7 @@ export const VerifyOutput = z.union([
   }),
   z.object({
     verify: z.strictObject({
-      verdict: z.enum(['passed', 'no_checks', 'failed']),
+      verdict: z.enum(['passed', 'no_checks', 'unproved', 'failed']),
       checks: z.array(StoredCheck),
     }),
   }),

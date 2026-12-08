@@ -1183,6 +1183,7 @@ function firstWords(
  */
 function ciWord(state: DraftedState): 'passed' | 'shown' | 'none' | 'unran' {
   const { ready, stopped } = state.ci;
+  if (ready?.basis === 'edgar_verify' && ready.baseFailing.length > 0) return 'shown';
   if (ready?.basis === 'edgar_verify' && (ready.checks ?? []).length > 0) return 'unran';
   const noCi =
     state.project.ci === 'none' ||
@@ -1233,7 +1234,8 @@ export async function watched(
   const link = pullLink(state.project.repository, state.pull);
   const { stopped } = state.ci;
   const outside = outsideText(outsideFindings(state));
-  if (stopped !== null && stopped.reason !== 'unverified' && state.handed === undefined) {
+  const drafts = stopped?.reason === 'unverified' || stopped?.reason === 'unproved';
+  if (stopped !== null && !drafts && state.handed === undefined) {
     const checks = stopped.checks.join(', ') || 'none';
     const found = problem(errors, 'error_ci_stopped', { reason: stopped.reason, checks });
     const ended = await halted(ports, context, state, stoppedText(state, link, stopped), found);

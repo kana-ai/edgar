@@ -3708,6 +3708,26 @@ describe('CI', () => {
     expect(state.log).toContain('forge:ready');
   });
 
+  test('the CI stage stops a change my own checks proved nothing about, even when the forge CI passed', async () => {
+    const state = world();
+    const workflow = flow(state);
+    await drive(workflow, state, team);
+    const step = workflow.steps.find((entry) => entry.name === 'ci-1');
+    const drafted = state.stored.get('ci-1');
+    if (step?.kind !== 'remote' || typeof drafted !== 'object' || drafted === null)
+      throw new Error('the run never reached ci-1');
+    const lint = { name: 'lint', verdict: 'failed', exitCode: 1, failsOnBase: true };
+    const input = step.input.parse({ ...drafted, verify: { verdict: 'unproved', checks: [lint] } });
+    const key = callKey.parse('c'.repeat(64));
+    const cycled = await step.call(
+      { runId: run, step: 'ci-1' },
+      input,
+      key,
+      new AbortController().signal,
+    );
+    expect(cycled).toMatchObject({ ok: true, value: { ci: { stopped: { reason: 'unproved' } } } });
+  });
+
   test('the CI stage still refuses a change no check ran on, should one reach it', async () => {
     const state = world();
     state.project = { ...state.project, ci: 'none' };
@@ -3728,7 +3748,7 @@ describe('CI', () => {
     });
   });
 
-  test('a failing head check is rerun and the base re-run before it is excused', async () => {
+  test('a failing head check is rerun and the base re-run before it is excused, and readiness then rests on my own checks', async () => {
     const state = world();
     const failed = [{ id: '1', name: 'build', verdict: 'failed' }] as const;
     state.checks = [[...failed], [...failed], [...failed], [...failed], [...failed]];
@@ -3747,7 +3767,7 @@ describe('CI', () => {
       'forge:checks:base',
     ]);
     expect(state.stored.get('ready')).toMatchObject({
-      ci: { ready: { basis: 'forge', baseFailing: ['build'] } },
+      ci: { ready: { basis: 'edgar_verify', baseFailing: ['build'] } },
     });
   });
 
@@ -5880,6 +5900,22 @@ describe('no question after implementation', () => {
       ],
     ]);
     expect(state.notified).toEqual([]);
+  });
+
+  test('a change only advisory checks ran on, all failing, opens a draft that says no check proved it, and waits for the merge', async () => {
+    const state = world();
+    const advisory = state.project.checks.map((check) => ({ ...check, required: false }));
+    state.project = { ...state.project, checks: advisory };
+    state.verifyExit = { exitCode: 1, timedOut: false };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:openDraft');
+    expect(state.log).not.toContain('forge:ready');
+    expect(driven.reached).toContain('merge');
+    expect(state.stored.get('ready')).toMatchObject({ ci: { stopped: { reason: 'unproved' } } });
+    expect(comments(state).flat().join('\n')).toContain(
+      'as a draft: my checks proved nothing about it',
+    );
   });
 
   test("the implementer's spent refusals plan again twice, then end the run declined with the refusal on the card, asking nobody", async () => {

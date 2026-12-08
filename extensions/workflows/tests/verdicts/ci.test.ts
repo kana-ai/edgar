@@ -147,4 +147,34 @@ describe('decideCi', () => {
       reason: 'unverified',
     });
   });
+
+  test('every forge check fails on the base too: not ready', () => {
+    const head = [check('1', 'build', 'failed'), check('2', 'test', 'failed')];
+    const base = [check('8', 'build', 'failed'), check('9', 'test', 'failed')];
+    for (const verify of ['unproved', 'no_checks'] as const)
+      expect(decideCi({ ...input, head, base, verify }).action).toEqual({
+        kind: 'stop',
+        reason: 'unproved',
+        failures: [],
+      });
+  });
+
+  test("every forge check fails on the base too and Edgar's checks passed: ready on them, naming the base failures", () => {
+    const head = [check('2', 'test', 'failed')];
+    const base = [check('9', 'test', 'failed')];
+    expect(decideCi({ ...input, head, base }).action).toEqual({
+      kind: 'ready',
+      basis: 'edgar_verify',
+      flaky: [],
+      baseFailing: ['test'],
+    });
+  });
+
+  test("forge CI passed and the project's own checks proved nothing: not ready", () => {
+    expect(decideCi({ ...input, verify: 'unproved' }).action).toEqual({
+      kind: 'stop',
+      reason: 'unproved',
+      failures: [],
+    });
+  });
 });

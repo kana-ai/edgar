@@ -53,10 +53,24 @@ export const failsOnBaseText = 'fails the same way on the base commit';
 export const failsOnBaseDifferentlyText =
   'fails on the base commit too, another way, so the environment the checks run in is broken';
 
-/** The verdict of every check together; `no_checks` is not `passed`, and the caller decides what it means. */
+/** The verdict of every check together; `no_checks` (none was due) and `unproved` (checks ran and none proved the change, as `proves` says) are not `passed`, and the caller decides what each means. */
 export interface VerifyOutcome {
-  readonly verdict: OwnVerdict | 'no_checks';
+  readonly verdict: OwnVerdict | 'no_checks' | 'unproved';
   readonly checks: readonly CheckOutcome[];
+}
+
+/** A check as proof reads it: how it ended on the change, and whether it is only advisory or already failing on the base commit. */
+export type ProofCheck = Pick<CheckOutcome, 'verdict' | 'advisory' | 'failsOnBase'>;
+
+/**
+ * Tells whether checks prove a change, the one rule Edgar's checks and the forge's both follow: at least one check ran on the change and passed, and it is neither advisory nor failing on the base commit.
+ * @param checks The checks.
+ * @returns True when one of them proves the change.
+ */
+export function proves(checks: readonly ProofCheck[]): boolean {
+  return checks.some(
+    (check) => check.verdict === 'passed' && check.advisory !== true && check.failsOnBase !== true,
+  );
 }
 
 const rank = { failed: 3, unavailable: 2, pending: 1, passed: 0 } satisfies Record<
@@ -208,12 +222,12 @@ async function runSteady(
 }
 
 /**
- * Runs the project's checks one after the other; the whole passes only when every check passed, and a check that failed on the network runs once more two minutes later.
+ * Runs the project's checks one after the other; the whole passes only when every check passed and one proves the change, and a check that failed on the network runs once more two minutes later.
  * @param checks The project's checks.
  * @param runCheck Runs one check in a session unit.
  * @param signal Aborts the run; checks not started by then are pending.
  * @param pause Waits before a check runs again; tests pass one that does not wait.
- * @returns Each check's outcome and the worst verdict, or `no_checks` when there were none.
+ * @returns Each check's outcome and the worst verdict, `unproved` when nothing failed and no check proves the change, or `no_checks` when there were none.
  */
 export async function runChecks(
   checks: readonly ProjectCheck[],
@@ -228,16 +242,17 @@ export async function runChecks(
 }
 
 /**
- * The worst verdict of the outcomes; a check already failing on the base commit, or an advisory one, counts as passed.
+ * The worst verdict of the outcomes; a check already failing on the base commit, or an advisory one, counts as passed, and a whole that passed with no check proving the change, as `proves` says, is unproved.
  * @param outcomes The checks' outcomes.
  * @returns The verdict.
  */
-function worstOf(outcomes: readonly CheckOutcome[]): OwnVerdict {
-  return outcomes.reduce<OwnVerdict>((worst, outcome) => {
+function worstOf(outcomes: readonly CheckOutcome[]): OwnVerdict | 'unproved' {
+  const worst = outcomes.reduce<OwnVerdict>((worst, outcome) => {
     const verdict =
       outcome.failsOnBase === true || outcome.advisory === true ? 'passed' : outcome.verdict;
     return rank[verdict] > rank[worst] ? verdict : worst;
   }, 'passed');
+  return worst === 'passed' && !proves(outcomes) ? 'unproved' : worst;
 }
 
 /** How many lines of a check's output on the base commit are quoted. */
@@ -385,6 +400,7 @@ export async function againstBase(
   passed: ReadonlySet<string>,
   signal: AbortSignal,
 ): Promise<VerifyOutcome> {
+  if (outcome.checks.length === 0) return outcome;
   const marked: CheckOutcome[] = [];
   for (const each of outcome.checks) {
     const check = passed.has(each.name)

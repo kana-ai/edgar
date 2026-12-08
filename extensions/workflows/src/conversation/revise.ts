@@ -199,7 +199,7 @@ const Revised = Ready.extend({
   said: ReviserReply.omit({ question: true }),
   verify: z
     .strictObject({
-      verdict: z.enum(['passed', 'failed', 'pending', 'unavailable', 'no_checks']),
+      verdict: z.enum(['passed', 'failed', 'pending', 'unavailable', 'no_checks', 'unproved']),
       checks: z.array(RevisedCheck),
     })
     .nullable(),
@@ -462,13 +462,14 @@ async function checked(
 }
 
 /**
- * Whether the checks let the edits be pushed: all passed, or none ran, which is no failure; edits pushed with none run are never worded or handed over as checked, as `outcomeOf` and `handed` say.
+ * Whether the checks let the edits be pushed: all passed, none ran, or those that ran proved nothing, none of which is a failure; edits pushed without proof are never worded or handed over as checked, as `outcomeOf` and `handed` say.
  * @param state The revised state.
  * @returns True when the push may go ahead.
  */
 function pushable(state: z.infer<typeof Revised>): boolean {
   if (state.refusal !== undefined) return false;
-  return state.verify?.verdict === 'passed' || state.verify?.verdict === 'no_checks';
+  const verdict = state.verify?.verdict;
+  return verdict === 'passed' || verdict === 'no_checks' || verdict === 'unproved';
 }
 
 /**
@@ -1077,6 +1078,7 @@ function outcomeOf(state: z.infer<typeof Revised>): RevisedOutcome {
       held: heldFor(state.vetting),
       standing: standingOf(state.draft),
       ...(state.verify?.verdict === 'no_checks' ? { noneRan: noneRanWhy(state.project) } : {}),
+      ...(state.verify?.verdict === 'unproved' ? { unproved: true } : {}),
     };
   }
   if (state.asked !== undefined) return { kind: 'asked', question: state.asked };
