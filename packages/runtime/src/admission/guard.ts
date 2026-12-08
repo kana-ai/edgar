@@ -3,6 +3,7 @@ import type { ClearedBy, ToolDecided } from '../port/types';
 import { errors } from '../error';
 import type { Desk } from './desk';
 import { lexShell, type Redirect } from './lexer';
+import { realCommands, shellTools } from './wrappers';
 import {
   decide,
   denyingRule,
@@ -12,13 +13,6 @@ import {
   type PermissionPolicy,
 } from './policy';
 import { denied, type GuardAnswer, type GuardRequest } from './protocol';
-
-/** The tools whose `command` input is a shell line, read by the lexer. */
-export const shellTools: ReadonlySet<string> = new Set([
-  'shell',
-  'shell.readonly',
-  'shell.scratch',
-]);
 
 /** What judges an `ask` call: the auto reviewer, or a person in interactive mode; its reason, such as the reviewer's caution, reaches the agent. */
 export type Asker = (
@@ -72,13 +66,23 @@ export function callsOf(request: GuardRequest): Result<readonly ParsedCall[], Pr
     };
   const commands = lexShell(command);
   if (!commands.ok) return commands;
-  return {
-    ok: true,
-    value: commands.value.flatMap((parsed) => [
-      { tool: request.tool, args: withoutAssignments(parsed.words) },
-      ...parsed.redirects.flatMap(redirectCall),
-    ]),
-  };
+  const calls: ParsedCall[] = [];
+  for (const parsed of commands.value) {
+    const real = realCommands(parsed.words);
+    if (real === undefined)
+      return {
+        ok: false,
+        error: problem(errors, 'error_shell_unparseable', {
+          at: 0,
+          reason: 'a command runs another one the guard cannot read',
+        }),
+      };
+    calls.push(
+      ...real.commands.map((args) => ({ tool: request.tool, args })),
+      ...[...parsed.redirects, ...real.redirects].flatMap(redirectCall),
+    );
+  }
+  return { ok: true, value: calls };
 }
 
 /** The input keys a file tool names its file by: Claude's file tools, then Edgar's own. */
@@ -92,16 +96,6 @@ const fileKeys = ['file_path', 'notebook_path', 'path'] as const;
 function fileOf(input: GuardRequest['input']): readonly string[] {
   const named = fileKeys.map((key) => input[key]).find((value) => typeof value === 'string');
   return typeof named === 'string' ? [named] : [];
-}
-
-/**
- * Drops the variable assignments that lead a command, so `A=1 git push` is read as `git push`.
- * @param words The command's words.
- * @returns The words from the command name on.
- */
-function withoutAssignments(words: readonly string[]): readonly string[] {
-  const name = words.findIndex((word) => !/^[A-Za-z_][A-Za-z0-9_]*=/.test(word));
-  return name === -1 ? [] : words.slice(name);
 }
 
 /**

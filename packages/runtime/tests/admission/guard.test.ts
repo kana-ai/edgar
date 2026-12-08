@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { askGuard, guardReachable } from '../../src/admission/client';
 import { callsOf, judge, type Asker, type GuardOptions } from '../../src/admission/guard';
 import { startGuard } from '../../src/admission/server';
-import type { PermissionPolicy } from '../../src/admission/policy';
+import { decide, type PermissionPolicy } from '../../src/admission/policy';
 import type { ToolDecided } from '../../src/port/types';
 
 const policy: PermissionPolicy = {
@@ -14,6 +14,15 @@ const policy: PermissionPolicy = {
     { effect: 'allow', tool: 'shell', args: ['git'] },
     { effect: 'ask', tool: 'shell', args: ['git', 'push'] },
     { effect: 'deny', tool: 'shell', args: ['git', 'reset'], reason: 'history stays as it is' },
+  ],
+};
+
+/** A policy that allows every shell command but one. */
+const open: PermissionPolicy = {
+  version: 1,
+  rules: [
+    { effect: 'allow', tool: 'shell' },
+    { effect: 'deny', tool: 'shell', args: ['git', 'reset'], reason: 'history stays' },
   ],
 };
 
@@ -230,6 +239,20 @@ describe('the guard', () => {
     ['A=1 B=two git push', [{ tool: 'shell', args: ['git', 'push'] }]],
     ['A=1', [{ tool: 'shell', args: [] }]],
     [
+      'timeout 20 curl https://example.com',
+      [{ tool: 'shell', args: ['curl', 'https://example.com'] }],
+    ],
+    [
+      '/usr/bin/timeout -s KILL --foreground 200 npm install',
+      [{ tool: 'shell', args: ['npm', 'install'] }],
+    ],
+    [
+      'env -i A=1 nice -n 5 nohup git reset --hard',
+      [{ tool: 'shell', args: ['git', 'reset', '--hard'] }],
+    ],
+    ['stdbuf -oL time -p command exec -a x git push', [{ tool: 'shell', args: ['git', 'push'] }]],
+    ['timeout 20', [{ tool: 'shell', args: ['timeout', '20'] }]],
+    [
       'git log > /etc/passwd',
       [
         { tool: 'shell', args: ['git', 'log'] },
@@ -324,6 +347,91 @@ describe('the guard', () => {
       1_000,
     );
     expect([answer.decision, answer.reason.length]).toEqual(['deny', 500]);
+  });
+
+  test.each([
+    'timeout 20 git reset --hard',
+    'env A=1 nice -n 5 git reset --hard',
+    'env - git reset --hard',
+    '/usr/bin/git reset --hard',
+    './bin/git reset --hard',
+    "sh -c 'git reset --hard'",
+    "bash -lc 'cd pkg && git reset --hard'",
+    "eval 'git reset' --hard",
+    'xargs -n 1 -P 4 git reset --hard',
+    "find . -name '*.lock' -exec git reset --hard {} ';'",
+    'find . -execdir git reset --hard {} +',
+    'setsid ionice -c 3 taskset 0x1 chrt -o 0 git reset --hard',
+    'flock /tmp/lock git reset --hard',
+    "flock -w 5 /tmp/lock -c 'git reset --hard'",
+    "watch -n 5 'git reset --hard'",
+    'busybox git reset --hard',
+    'sh -c "bash -c \'timeout 5 git reset --hard\'"',
+    "bash -c -- 'git reset --hard'",
+    "sh -e -c -x 'git reset --hard'",
+    "builtin eval 'git reset --hard'",
+    'builtin command git reset --hard',
+  ])(
+    'denies %p as the command it really runs, under a policy that allows every other command',
+    (command) => {
+      const called = callsOf({ callId: 'c-wrap', tool: 'shell', input: { command } });
+      expect(called.ok ? called.value.map((call) => decide(open, call)) : ['refused']).toContain(
+        'deny',
+      );
+    },
+  );
+
+  test.each([
+    "env -iS 'git reset --hard'",
+    "env -vS 'git reset --hard'",
+    '/usr/bin/env -0S x',
+    'sh',
+    "echo 'git reset --hard' | sh",
+    'sh -s',
+    'bash -s arg < script.txt',
+    'bash -o pipefail',
+    'find . -exec git reset --hard',
+  ])('refuses %p, whose command it cannot read', (command) => {
+    const called = callsOf({ callId: 'c', tool: 'shell', input: { command } });
+    expect(called.ok ? undefined : called.error.code).toBe('error_shell_unparseable');
+  });
+
+  test('reads a shell line nested past the limit as unreadable, so it is denied', () => {
+    const command = Array.from({ length: 10 }, () => 'timeout 1').join(' ') + ' git status';
+    const called = callsOf({ callId: 'c', tool: 'shell', input: { command } });
+    expect(called.ok ? undefined : called.error.code).toBe('error_shell_unparseable');
+  });
+
+  test.each([
+    'command -v npm',
+    'command -V git',
+    'git status',
+    'bash script.sh',
+    'bash --version',
+    'env',
+  ])('allows %p, which runs no denied command', (command) => {
+    const called = callsOf({ callId: 'c', tool: 'shell', input: { command } });
+    expect(called.ok ? called.value.map((call) => decide(open, call)) : ['refused']).not.toContain(
+      'deny',
+    );
+  });
+
+  test('still allows only the exact command an allow rule names, never a file of that name by its path', () => {
+    const allowGit: PermissionPolicy = {
+      version: 1,
+      rules: [{ effect: 'allow', tool: 'shell', args: ['git'] }],
+    };
+    const called = callsOf({ callId: 'c', tool: 'shell', input: { command: './git status' } });
+    expect(called.ok ? called.value.map((call) => decide(allowGit, call)) : []).toEqual(['deny']);
+  });
+
+  test('refuses a wrapper whose command it cannot read, such as env -S', () => {
+    const called = callsOf({
+      callId: 'c',
+      tool: 'shell',
+      input: { command: "env -S 'git reset --hard'" },
+    });
+    expect(called.ok ? undefined : called.error.code).toBe('error_shell_unparseable');
   });
 
   test('denies a write through a redirect the policy does not allow', async () => {

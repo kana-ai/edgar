@@ -1,4 +1,5 @@
 import { protectedPaths } from '@edgar/core';
+import { commandName, shellTools } from './wrappers';
 
 /** What a rule does with a call that matches it. */
 export type Effect = 'allow' | 'ask' | 'deny';
@@ -43,11 +44,22 @@ function matches(rule: Rule, call: ParsedCall): boolean {
   const words = rule.args ?? [];
   if (rule.effect === 'allow') return words.every((word, index) => call.args[index] === word);
   const [first, ...rest] = words;
-  if (first !== undefined && call.args[0] !== first) return false;
+  if (first !== undefined && call.args[0] !== first && !namedBy(rule, call, first)) return false;
   if (!rest.every((word) => call.args.includes(word))) return false;
   const { paths } = rule;
   if (paths === undefined) return true;
   return protectedPaths(paths.root, paths.globs, call.args.slice(words.length)).length > 0;
+}
+
+/**
+ * Tells whether a shell call names a rule's command by a path, such as `/usr/bin/curl` for `curl`; only an ask or deny reads it so, as an allow by path could run any file of that name.
+ * @param rule The rule.
+ * @param call The call.
+ * @param first The rule's first word.
+ * @returns Whether the call's command, by its last path part, is that word.
+ */
+function namedBy(rule: Rule, call: ParsedCall, first: string): boolean {
+  return shellTools.has(rule.tool) && !first.includes('/') && commandName(call.args[0]) === first;
 }
 
 /**
