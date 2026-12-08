@@ -938,17 +938,18 @@ export function approvalQuestion(ran: string): Asking {
 }
 
 /**
- * The question a held draft asks, or its one reminder: its link, that it is a draft and not ready for review, each check only a person can run, then each finding review left open for a person to look at, and the answers; any other reply revises it.
+ * The question a held draft asks, or its one reminder: its link, that it is a draft and not ready for review, each check only a person can run, then each finding review left open for a person to look at, and the answers, closing it only where the forge can; any other reply revises it.
  * @param link The pull request's link.
  * @param holds Each check a person must run, and each finding review left open.
- * @param reminder Whether this is the reminder.
+ * @param asked Whether this is the reminder, and whether the forge can close the pull request.
  * @returns The question, and the comment that words it on the card.
  */
 export function heldQuestion(
   link: string,
   holds: { readonly checks: readonly string[]; readonly open: readonly string[] },
-  reminder: boolean,
+  asked: { readonly reminder: boolean; readonly closable: boolean },
 ): Asking & { readonly comment: string } {
+  const { reminder, closable } = asked;
   const opening = reminder
     ? `A reminder: my pull request ${link} is still a draft, not ready for review.`
     : `My pull request ${link} is a draft, not ready for review.`;
@@ -958,19 +959,21 @@ export function heldQuestion(
     opening,
     ...listed('It waits on checks only a person can run:', holds.checks),
     ...listed('Findings my review left open, for a person to look at:', holds.open),
-    'Once a person checked these, should I mark it ready, or close it?',
+    closable
+      ? 'Once a person checked these, should I mark it ready, or close it?'
+      : 'Once a person checked these, should I mark it ready?',
   ].join('\n');
   const comment = [
     prompt,
     '',
     'Reply with one of these answers as the first line of your comment:',
     '- Checked, mark it ready',
-    '- Close the pull request',
+    ...(closable ? ['- Close the pull request'] : []),
     '',
     'Any other reply here or on the pull request is an instruction, and I revise the pull request with it.',
   ].join('\n');
   const brief = briefOf(
-    'Should I mark it ready, or close it?',
+    closable ? 'Should I mark it ready, or close it?' : 'Should I mark it ready?',
     `My pull request ${link} is a draft`,
   );
   return { prompt, brief, comment };

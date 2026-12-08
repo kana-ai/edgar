@@ -4,6 +4,7 @@ import { heldQuestion, pullLink } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import type { Drafted } from '../shared/state';
 import { heldRemindSeconds } from './catalog';
+import { forgeOf } from './push';
 import { optionsOf, raise } from './questions';
 import { moved, speaks } from './tracker';
 
@@ -37,7 +38,7 @@ export function owesQuestion(state: DraftedState, marked: 'draft' | 'ready'): bo
 }
 
 /**
- * Asks the one question a held draft owes, or its one reminder, through the card's question path: recorded, posted on the card and sent as a notice, the reminder in the same thread; the question also hands the card to the person who asked for the run. Each is keyed on the run, the head and whether it reminds, so it lands once per head: a new head after a push, a CI repair or a catch-up asks again, and a hand-over that pushed nothing new owes no second comment or notice.
+ * Asks the one question a held draft owes, or its one reminder, through the card's question path, offering to close the pull request only on a forge that can: recorded, posted on the card and sent as a notice, the reminder in the same thread; the question also hands the card to the person who asked for the run. Each is keyed on the run, the head and whether it reminds, so it lands once per head: a new head after a push, a CI repair or a catch-up asks again, and a hand-over that pushed nothing new owes no second comment or notice.
  * @param ports The ports.
  * @param context The step's context, whose transaction the writes join.
  * @param state The drafted state.
@@ -51,11 +52,13 @@ export async function askHeld(
   reminder: boolean,
 ): Promise<void> {
   const link = pullLink(state.project.repository, state.pull);
-  const { comment, ...question } = heldQuestion(link, heldBy(state), reminder);
+  const forge = forgeOf(ports, state.project.mount);
+  const closable = forge.ok && forge.value.close !== undefined;
+  const { comment, ...question } = heldQuestion(link, heldBy(state), { reminder, closable });
   await raise(ports, context, state.input.item, {
     waitStep: 'held',
     ...question,
-    options: optionsOf(['mark_ready', 'close_pull']),
+    options: optionsOf(closable ? ['mark_ready', 'close_pull'] : ['mark_ready']),
     comment,
     count: reminder ? `${state.head}:remind` : state.head,
     consented: 'held-draft',
