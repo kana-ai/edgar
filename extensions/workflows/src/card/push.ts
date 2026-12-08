@@ -215,15 +215,20 @@ function heldLine(vetting: z.infer<typeof Vetted>['vetting']): string | null {
 }
 
 /**
- * What the review rounds of a run were, and whether its project turns review off, as the body's review fold and the review comment both read them.
+ * What the review rounds of a run were, whether its project turns review off, and the real defects outside the change it carried across a plan sent back, as the body's review fold and the review comment both read them.
  * @param state Any state with the rounds and the project.
- * @returns The rounds and whether review is off.
+ * @returns The rounds, whether review is off and the carried defects.
  */
-export function reviewOf(state: Pick<z.infer<typeof Vetted>, 'rounds' | 'project'>): {
+export function reviewOf(
+  state: Pick<z.infer<typeof Vetted>, 'rounds' | 'project' | 'outsideDefects'>,
+): {
   readonly rounds: z.infer<typeof Vetted>['rounds'];
   readonly reviewOff: boolean;
+  readonly outsideDefects?: NonNullable<z.infer<typeof Vetted>['outsideDefects']>;
 } {
-  return { rounds: state.rounds, reviewOff: state.project.stages.review?.enabled === false };
+  const reviewOff = state.project.stages.review?.enabled === false;
+  const { rounds, outsideDefects } = state;
+  return { rounds, reviewOff, ...(outsideDefects === undefined ? {} : { outsideDefects }) };
 }
 
 /** The open pull request a run takes over: its head branch, its number, its link and the head the branch is at. */

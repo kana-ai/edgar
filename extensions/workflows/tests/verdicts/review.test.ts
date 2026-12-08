@@ -278,7 +278,7 @@ describe('outsideFindings', () => {
         dropped: [{ finding: { ...guard, id: 'f7' }, reason: 'Again.', kind: 'unrelated' }],
       }),
     ];
-    expect(outsideFindings(rounds)).toEqual([guard]);
+    expect(outsideFindings({ rounds })).toEqual([guard]);
   });
 });
 

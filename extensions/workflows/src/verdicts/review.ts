@@ -81,6 +81,9 @@ export function reviewsFixOnly(
 /** The most checks only a person can run that a run keeps. */
 const personCheckLimit = 50;
 
+/** The most real defects outside the change that a run keeps. */
+const outsideLimit = 50;
+
 /** What `recordedRuns` reads: Edgar's own checks with their commands, and the review rounds. */
 type RunSources = {
   readonly verify: {
@@ -196,22 +199,27 @@ export function blocking(finding: Finding): boolean {
 }
 
 /**
- * Lists the real defects the bouncer found in code the change neither touches nor calls, over every round, once by path and summary, which the run does not fix but never loses.
- * @param rounds The review rounds, oldest first.
+ * Lists the real defects the bouncer found in code the change neither touches nor calls, once by path and summary: those carried across a plan sent back, then each review round's, oldest first, which the run does not fix but never loses.
+ * @param state The run's review rounds and the defects it carried across a plan sent back.
  * @returns The findings.
  */
-export function outsideFindings(rounds: readonly RoundFacts[]): Finding[] {
+export function outsideFindings(state: {
+  readonly rounds: readonly RoundFacts[];
+  readonly outsideDefects?: readonly Finding[];
+}): Finding[] {
   const seen = new Set<string>();
-  return rounds
+  const dropped = state.rounds
     .flatMap((round) => round.dropped)
     .filter((entry) => entry.kind === 'unrelated')
-    .map((entry) => entry.finding)
+    .map((entry) => entry.finding);
+  return [...(state.outsideDefects ?? []), ...dropped]
     .filter((finding) => {
       const key = `${finding.path}\n${finding.summary}`;
       if (seen.has(key)) return false;
       seen.add(key);
       return true;
-    });
+    })
+    .slice(0, outsideLimit);
 }
 
 /** The fingerprint of the slot's tree after a round, or a marker that it failed to compute. */

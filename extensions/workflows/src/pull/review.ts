@@ -387,13 +387,13 @@ async function sent(
  * Numbers the last round's upheld findings, those only a person can check last, and splits the others by the level the pull request's author picked, read now, and the rails into those it fixes at once, those it asks about, and those in files the pull request does not change, which it only reports.
  * @param ports The ports.
  * @param context The step's context.
- * @param state The reviewed state.
+ * @param state The reviewed state, with the pull request.
  * @returns Every finding with its id, and the plan, or the failure.
  */
 async function planned(
   ports: CardPorts,
   context: StepContext,
-  state: z.infer<typeof Reviewed>,
+  state: z.infer<typeof Reviewed> & { readonly pull: z.infer<typeof ReviewedPull> },
 ): Promise<
   Result<
     { readonly all: z.infer<typeof Finding>[]; readonly plan: ReturnType<typeof planOf> },
@@ -438,19 +438,21 @@ export async function reviewCollected(
   const level = await levelOf(ports, context, state);
   if (!level.ok) return level;
   const read = { ...state, reviewLevel: level.value };
-  const made = await planned(ports, context, read);
+  const made = await planned(ports, context, { ...read, pull });
   if (!made.ok) return made;
   if (made.value.plan.fix.length > 0) return ok(read);
   return collected(ports, context, read, signal, collectSeconds, pull.head);
 }
 
 /**
- * Names the files the pull request changes against its base, the only ones a fix on the author's branch may touch.
- * @param state The reviewed state.
+ * Names every file the pull request changes against its base, the only ones a fix on the author's branch may touch: the checkout's whole list, never the plan's, which keeps only its first 200; a pull request stored before the list was kept has the plan's.
+ * @param state The reviewed state, with the pull request.
  * @returns The paths.
  */
-function changedOf(state: z.infer<typeof Reviewed>): Set<string> {
-  return new Set(state.plan.paths);
+function changedOf(
+  state: z.infer<typeof Reviewed> & { readonly pull: z.infer<typeof ReviewedPull> },
+): Set<string> {
+  return new Set(state.pull.changed.length > 0 ? state.pull.changed : state.plan.paths);
 }
 
 /**
@@ -473,7 +475,7 @@ function foundText(
       : [
           `${ids} ${named.length === 1 ? 'is' : 'are'} in code this pull request calls but does not change, so I did not change ${named.length === 1 ? 'it' : 'them'} on your branch.`,
         ]),
-    ...outsideText(outsideFindings(state.rounds)),
+    ...outsideText(outsideFindings(state)),
   ];
 }
 
@@ -517,7 +519,7 @@ export async function posted(
     return err(
       stop(problem(errors, 'error_forge_review_unsupported', { mount, number: pull.number })),
     );
-  const made = await planned(ports, context, state);
+  const made = await planned(ports, context, { ...state, pull });
   if (!made.ok) return made;
   const { all, plan } = made.value;
   const opening = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };

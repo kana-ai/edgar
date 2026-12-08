@@ -279,7 +279,7 @@ async function stuck(
   const found = problem(errors, 'error_flow_declined', { reason });
   const last = state.rounds.at(-1);
   const left = { upheld: last?.upheld ?? [], files: last?.changedPaths ?? [] };
-  const text = [blockedText(reason, left), ...outsideText(outsideFindings(state.rounds))];
+  const text = [blockedText(reason, left), ...outsideText(outsideFindings(state))];
   return halted(ports, context, state, text.join('\n\n'), found);
 }
 

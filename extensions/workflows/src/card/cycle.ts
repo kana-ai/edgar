@@ -1077,7 +1077,7 @@ function firstWords(
           behalf,
         );
   return {
-    opened: [opened, ...outsideText(outsideFindings(state.rounds))].join('\n\n'),
+    opened: [opened, ...outsideText(outsideFindings(state))].join('\n\n'),
     notice: pullsReady(state.input, state.plan, pull, touchedNotices(state)),
   };
 }
@@ -1138,7 +1138,7 @@ export async function watched(
 > {
   const link = pullLink(state.project.repository, state.pull);
   const { stopped } = state.ci;
-  const outside = outsideText(outsideFindings(state.rounds));
+  const outside = outsideText(outsideFindings(state));
   if (stopped !== null && stopped.reason !== 'unverified' && state.handed === undefined) {
     const checks = stopped.checks.join(', ') || 'none';
     const found = problem(errors, 'error_ci_stopped', { reason: stopped.reason, checks });
@@ -1189,7 +1189,7 @@ function stoppedText(
   link: string,
   stopped: Parameters<typeof ciStoppedText>[1],
 ): string {
-  const outside = outsideText(outsideFindings(state.rounds));
+  const outside = outsideText(outsideFindings(state));
   return [ciStoppedText(link, stopped, ranOf(state).text), ...outside].join('\n\n');
 }
 
