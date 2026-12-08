@@ -908,6 +908,20 @@ describe('pullReview', () => {
     expect(review?.body).toContain('- The cache never expires (src/legacy.ts)');
   });
 
+  test('a finding in a file past the first 200 the pull request changes is fixed on its branch, never reported as outside it', async () => {
+    const state = world();
+    const many = Array.from({ length: 200 }, (_, index) => `src/filler/${index}.ts`);
+    state.tree = { ...state.tree, changed: many, recorded: many };
+    reviewing(state, [{ ...onHunk, severity: 'blocker' }]);
+    state.effects.fix = [fixTo('tree-2')];
+    const driven = await drive(fixing(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(fixPrompts(state).at(-1) ?? '').toContain('src/button.ts');
+    const [review] = state.reviews;
+    expect(review?.body).toContain(`Double submit on Enter. Fixed in ${made.slice(0, 7)}.`);
+    expect(review?.body).not.toContain('calls but does not change');
+  });
+
   test('a fix that would leave the pull request with no change at all pushes nothing and the run goes on', async () => {
     const state = world();
     reviewing(state, [onHunk]);
