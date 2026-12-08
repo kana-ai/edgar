@@ -33,6 +33,48 @@ describe('lexShell', () => {
     ['ls -la --all -1 -', [['ls', '-la', '-l', '-a', '--all', '-1', '-']]],
     ['echo a \\\n b # rm -rf /', [['echo', 'a', 'b']]],
     ['git status;', [['git', 'status']]],
+    [
+      '(cd pkg && go test ./...)',
+      [
+        ['cd', 'pkg'],
+        ['go', 'test', './...'],
+      ],
+    ],
+    [
+      '{ make build; make test; }',
+      [
+        ['make', 'build'],
+        ['make', 'test'],
+      ],
+    ],
+    ['(a) && b', [['a'], ['b']]],
+    ['{\n  a\n}', [['a']]],
+    ['(a; (b | c))', [['a'], ['b'], ['c']]],
+    [
+      'diff <(sort a) <(sort b)',
+      [
+        ['sort', 'a'],
+        ['sort', 'b'],
+        ['diff', '<(sort a)', '<(sort b)'],
+      ],
+    ],
+    [
+      'tee >(wc -l)',
+      [
+        ['wc', '-l'],
+        ['tee', '>(wc -l)'],
+      ],
+    ],
+    ['echo $((1 + 2))', [['echo', '$((1 + 2))']]],
+    ['echo $(( (1 + 2) * 3 ))', [['echo', '$(( (1 + 2) * 3 ))']]],
+    [
+      'echo $(( $(git push) + 1 ))',
+      [
+        ['git', 'push'],
+        ['echo', '$(( $(git push) + 1 ))'],
+      ],
+    ],
+    ['echo {a,b}', [['echo', '{a,b}']]],
   ] as const)('reads %p', (line, commands) => {
     expect(lexShell(line)).toEqual({
       ok: true,
@@ -140,7 +182,15 @@ describe('lexShell', () => {
     'a |',
     '; a',
     'a ; ; b',
-    '(cd x; rm y)',
+    '(cd x; rm y',
+    '(a) b',
+    '(a)(b)',
+    '( )',
+    '{ a }',
+    '{ a; }}',
+    'echo a(b)',
+    'echo $((1 + 2)',
+    'echo $(( 1 ) ))',
     'cat <<EOF',
     'cat <<EOF\nno end',
     'cat <<EOF\nrun $(rm -rf /)\nEOF',
@@ -149,8 +199,7 @@ describe('lexShell', () => {
     'cat <<',
     'cat <<< word',
     'echo $(cat <<EOF)',
-    'diff <(a) b',
-    'echo $((1 + 2))',
+    'diff <(a b',
     '',
     '   ',
   ])('denies %p as unparseable', (line) => {
