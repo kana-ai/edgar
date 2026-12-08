@@ -246,6 +246,28 @@ describe('triaged with a move', () => {
     expect(state.notified.map((entry) => entry.key)).not.toContain('declined');
   });
 
+  test('a "person" whose only act is moving the card to a project it can go to moves it there, and nobody is asked or told to move it', async () => {
+    const state = world();
+    state.movable = ['api'];
+    state.project.neighbours = [{ project: 'api', repository: 'octo/api' }];
+    state.replies.triage = JSON.stringify({
+      decision: 'person',
+      reason: 'The image is built in another repository.',
+      ask: 'Move this card to the api project.',
+      facts: [],
+    });
+    const driven = await drive(flow(state), state, team);
+    expect([driven.failure, driven.cancelled, driven.waiting]).toEqual([
+      undefined,
+      undefined,
+      undefined,
+    ]);
+    expect(state.stored.get('ended')).toEqual({ moved: { project: 'api' } });
+    expect(state.moves).toMatchObject([{ project: 'api' }]);
+    expect(state.notified.map((entry) => entry.key)).not.toContain('declined');
+    expect(state.asked).toEqual([]);
+  });
+
   test('moves a finding moved once again, counting a run stored before moves were counted as one move', async () => {
     const state = world();
     state.movable = ['api'];

@@ -21,9 +21,8 @@ const ask: Notice = {
 };
 
 describe('slackNotifier', () => {
-  test('posts an ask with buttons under its thread, tagging who can act, and remembers it', async () => {
+  test('posts an ask with buttons under its thread, tagging nobody, and remembers it', async () => {
     const fake = replay([
-      await fixture('lookup'),
       answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' }),
     ]);
     const memory = memoryState();
@@ -38,11 +37,11 @@ describe('slackNotifier', () => {
       new AbortController().signal,
     );
     expect(result).toEqual({ ok: true, value: { thread } });
-    expect(fake.sent[1]?.body).toMatchObject({
+    expect(fake.sent[0]?.body).toMatchObject({
       channel: 'C0QUESTION1',
       thread_ts: '1795701157.992089',
-      text: 'For <@U0ADA00001>:\nENG-1 - Fix it\nRequires a human: Which way?',
-      blocks: [{ type: 'section' }, { type: 'actions' }, { type: 'context' }],
+      text: 'ENG-1 - Fix it\nRequires a human: Which way?',
+      blocks: [{ type: 'section' }, { type: 'actions' }],
       metadata: { event_type: 'edgar_notice', event_payload: { op: 'op-9' } },
     });
     expect(memory.entries.get('asks')?.value).toMatchObject([
@@ -68,7 +67,6 @@ describe('slackNotifier', () => {
         response_metadata: { next_cursor: '' },
       });
     const fake = replay([
-      await fixture('lookup'),
       answer(200, { ok: true, channel: 'C0QUESTION1', ts: '1795709999.000001' }),
       await fixture('identity'),
       replies(),

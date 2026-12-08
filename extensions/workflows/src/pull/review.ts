@@ -25,7 +25,7 @@ import type { CardPorts } from '../shared/ports';
 import { stop, type Finding, type Reviewed } from '../shared/state';
 import { outsideFindings } from '../verdicts/review';
 import { askIds, doneText, unreadText } from './answers';
-import { planOf } from './plan';
+import { planOf, type ReviewPlan } from './plan';
 import { Opened, type Posted, type ReviewedPull } from './state';
 
 /** The lines of one hunk on the new side of a diff, first to last. */
@@ -457,20 +457,26 @@ function changedOf(
 }
 
 /**
- * Says what the review found that it does not change on the author's branch: the upheld findings in files the pull request does not change, by id, and the real defects the bouncer dropped as outside the change, so none goes unsaid.
+ * Says what the review found that it does not change on the author's branch: the upheld findings in files the pull request does not change, by id, those on a protected path the author's level does not ask about, by id, and the real defects the bouncer dropped as outside the change, so none goes unsaid.
  * @param all The numbered findings.
- * @param outside The ids of the findings in files the pull request does not change.
+ * @param plan The ids of the findings in files the pull request does not change, and of those on a protected path left as found.
  * @param state The reviewed state, with the review rounds.
  * @returns The paragraphs, none when there is nothing to say.
  */
 function foundText(
   all: readonly z.infer<typeof Finding>[],
-  outside: readonly string[],
+  plan: Pick<ReviewPlan, 'outside' | 'guarded'>,
   state: z.infer<typeof Reviewed>,
 ): string[] {
-  const named = all.filter((finding) => outside.includes(finding.id) && !finding.personCheck);
+  const named = all.filter((finding) => plan.outside.includes(finding.id) && !finding.personCheck);
   const ids = named.map((finding) => finding.id).join(', ');
+  const kept = plan.guarded.join(', ');
   return [
+    ...(plan.guarded.length === 0
+      ? []
+      : [
+          `${kept} ${plan.guarded.length === 1 ? 'is' : 'are'} on a path this project marks protected, so I left ${plan.guarded.length === 1 ? 'it' : 'them'} for you as found.`,
+        ]),
     ...(named.length === 0
       ? []
       : [
@@ -523,7 +529,13 @@ export async function posted(
   const made = await planned(ports, context, { ...state, pull });
   if (!made.ok) return made;
   const { all, plan } = made.value;
-  const opening = { exchanges: 0, turns: [], revised: [], asks: [...plan.ask] };
+  const opening = {
+    exchanges: 0,
+    turns: [],
+    revised: [],
+    asks: [...plan.ask],
+    guarded: [...plan.guarded],
+  };
   if (plan.fix.length > 0) {
     const tree = await ports.tree(state.slot, signal);
     if (!tree.ok) return tree;
@@ -531,7 +543,7 @@ export async function posted(
     return ok({ ...state, pull, diff: bounded(tree.value.text), review });
   }
   const open = new Set(all.map((finding) => finding.id));
-  const said = { lines: foundText(all, plan.outside, state), asking: plan.ask.length > 0 };
+  const said = { lines: foundText(all, plan, state), asking: plan.ask.length > 0 };
   const review = await sent(ports, context, { ...state, pull }, { all, open }, said, signal);
   if (!review.ok) return review;
   const { diff, ...discussion } = review.value;
@@ -572,7 +584,7 @@ export async function summarized(
     .map((each) => each.id);
   const lines = [
     ...(stopped === undefined ? [] : [stopped]),
-    ...foundText(all, outside, state),
+    ...foundText(all, { outside, guarded: review.guarded ?? [] }, state),
     ...unreadText(state),
   ];
   const said = { marks, lines, asking, ...(reviewed === undefined ? {} : { reviewed }) };

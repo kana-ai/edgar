@@ -60,7 +60,7 @@ export function specOf(
     policy: guard.policy,
     slot: prepared.slot,
     project: prepared.project,
-    ...(prepared.protected.length === 0 ? {} : { protected: prepared.protected }),
+    ...(prepared.neverEdit.length === 0 ? {} : { neverEdit: prepared.neverEdit }),
     ...(cap === undefined ? {} : { toolOutputCap: cap }),
     guardSocket: guard.socket,
     budget: { sessionCapMicroUsd: request.capMicroUsd, runCapMicroUsd: null },

@@ -105,7 +105,7 @@ describe('parsePresetFile', () => {
     });
   });
 
-  test('reads [access], [workers], [limits], [routing], [checks] and project aliases as edgar.toml holds them', () => {
+  test('reads [access], [workers], [limits], [routing], [checks], project aliases and never_edit paths as edgar.toml holds them', () => {
     const text = [
       '[workspace]\nname = "team"\nextensions = ["github", "linear"]\n',
       '[checks]\nscripts = "bin"',
@@ -113,7 +113,7 @@ describe('parsePresetFile', () => {
       '[[access.grants]]\nemail = "Lead@Example.com"\nrole = "admin"',
       '[workers]\nslots = 4\n[limits]\nmax_attempts = 10\n[routing]\ndefault_project = "api"',
       '[[projects]]\nname = "api"\nrepositories = ["https://github.com/example/api"]',
-      'protected = ["certs/**"]\nanalyze = true',
+      'protected = ["docs/**"]\nnever_edit = ["certs/**"]\nanalyze = true',
       'feeders = [{ mount = "linear", workflow = "card.to-pr" }]',
       '[projects.routing]\naliases = ["public-api"]',
       '[[projects]]\nname = "web"\nrepositories = ["https://github.com/example/web"]',
@@ -130,7 +130,8 @@ describe('parsePresetFile', () => {
         projects: [
           {
             name: 'api',
-            protected: ['certs/**'],
+            protected: ['docs/**'],
+            never_edit: ['certs/**'],
             analyze: true,
             routing: { aliases: ['public-api'] },
           },

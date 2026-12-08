@@ -20,15 +20,15 @@ const rails = {
 
 /** Each level with the plan it makes of the findings. */
 const plans: readonly (readonly [ReviewLevel, ReviewPlan])[] = [
-  ['just_fix_it', { fix: ['F1', 'F2'], ask: ['F3'], outside: [] }],
-  ['ask_blockers', { fix: ['F2'], ask: ['F1', 'F3'], outside: [] }],
-  ['ask_everything', { fix: [], ask: ['F1', 'F2', 'F3'], outside: [] }],
-  ['review_only', { fix: [], ask: [], outside: [] }],
+  ['just_fix_it', { fix: ['F1', 'F2'], ask: [], outside: [], guarded: ['F3'] }],
+  ['ask_blockers', { fix: ['F2'], ask: ['F1'], outside: [], guarded: ['F3'] }],
+  ['ask_everything', { fix: [], ask: ['F1', 'F2', 'F3'], outside: [], guarded: [] }],
+  ['review_only', { fix: [], ask: [], outside: [], guarded: ['F3'] }],
 ];
 
 describe('planOf', () => {
   test.each(plans)(
-    '%s fixes and asks what its level says, never fixing a protected path',
+    '%s fixes and asks what its level says, never fixing a protected path, and asks about one only when its level asks',
     (level, plan) => {
       expect(planOf(findings, level, rails)).toEqual(plan);
     },
@@ -49,8 +49,9 @@ describe('planOf', () => {
     const changed = new Set(['src//form.ts', 'src/button.ts', '.github/workflows/ci.yml']);
     expect(planOf(dotted, 'just_fix_it', { ...rails, changed })).toEqual({
       fix: ['F1', 'F2'],
-      ask: ['F3'],
+      ask: [],
       outside: [],
+      guarded: ['F3'],
     });
   });
 });

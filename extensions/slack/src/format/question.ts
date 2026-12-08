@@ -13,15 +13,23 @@ const longestProse = 1000;
 /** A fenced block, such as the end of a failed check's output, which a channel never shows. */
 const fence = /```[\s\S]*?(```|$)/g;
 
+/** The recommended answer a question's full text names, which a channel never shows. */
+const recommendation = /I recommend: [^.]*\./g;
+
 /**
- * What a channel says a person must decide: the notice's one sentence brief, or for a notice queued before briefs existed, its full text with every log and the answer line taken out, folded onto one line and cut at a word.
+ * What a channel says a person must decide: the notice's one sentence brief, or for a notice queued before briefs existed, its full text with every log, the recommended answer and the answer line taken out, folded onto one line and cut at a word.
  * @param brief The brief, if the notice has one.
  * @param text The notice's full text.
  * @returns The shown words, escaped.
  */
 function decided(brief: string | undefined, text: string): string {
   if (brief !== undefined && brief.trim() !== '') return escaped(brief.trim());
-  const flat = text.replace(fence, ' ').replaceAll(answerWhere, ' ').replace(/\s+/g, ' ').trim();
+  const flat = text
+    .replace(fence, ' ')
+    .replace(recommendation, ' ')
+    .replaceAll(answerWhere, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   return escaped(shortened(flat, longestProse));
 }
 
@@ -40,28 +48,31 @@ function headline(card: NoticeCard): string {
   return `${link(card.url, escaped(card.id))} - ${escaped(name)}${from}`;
 }
 
-/** How a message names what it is: only a question a person is asked says it requires a human; a decline says a person must act, and an ending says how the run ended. */
+/** How a message names what it is, in the words the first version used: a question a person is asked and a card only a person can resolve say they require a human, and an ending says how the run ended. */
 export const noticeLabels = {
   question: 'Requires a human',
-  declined: 'Needs a person',
+  declined: 'Requires a human',
   finished: 'Done',
   stopped: 'Stopped',
   cancelled: 'Cancelled',
 } as const satisfies Record<string, string>;
+
+/** What a message is, as `noticeLabels` names it. */
+type NoticeLabel = (typeof noticeLabels)[keyof typeof noticeLabels];
 
 /**
  * Writes a card's message, the one shape a question, a decline and an ending share: the card's headline, then what it is and its one sentence.
  * @param card The card the notice is about.
  * @param brief The one sentence brief, if the notice has one.
  * @param text The notice's full text, shown only when it has no brief.
- * @param label What the message is; a question when not said.
+ * @param label What the message is, with who an ask is for in brackets; a question when not said.
  * @returns The message text.
  */
 export function questionText(
   card: NoticeCard,
   brief: string | undefined,
   text: string,
-  label: (typeof noticeLabels)[keyof typeof noticeLabels] = noticeLabels.question,
+  label: NoticeLabel | `${NoticeLabel} (${string})` = noticeLabels.question,
 ): string {
   return `${headline(card)}\n${label}: ${decided(brief, text)}`;
 }
@@ -80,18 +91,14 @@ function tagged(person: NoticePerson, mention: string | undefined): string {
  * Writes what became of a question, said in its thread in the words earlier versions used.
  * @param update What became of it.
  * @param mention The Slack user id of whoever answered before, for a question asked again, when Slack knows them.
- * @returns The reply text, or undefined for a question asked again of nobody.
+ * @returns The reply text.
  */
-export function updateText(
-  update: QuestionUpdate,
-  mention: string | undefined,
-): string | undefined {
+export function updateText(update: QuestionUpdate, mention: string | undefined): string {
   switch (update.kind) {
     case 'asked_again': {
       const who = update.by === undefined ? mention && `<@${mention}>` : tagged(update.by, mention);
-      return who === undefined
-        ? undefined
-        : `Requires a human again (${who}): ${decided(update.brief, update.question)}`;
+      const named = who === undefined ? '' : ` (${who})`;
+      return `Requires a human again${named}: ${decided(update.brief, update.question)}`;
     }
     case 'answered':
       return update.answer === undefined

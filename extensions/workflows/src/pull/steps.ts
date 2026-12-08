@@ -817,7 +817,8 @@ async function pushTarget(
   );
   const merge = holds.value ? {} : { merge: state.slot.base };
   const held = state.review.held ?? pull.changed;
-  return ok({ ...state, branch: pull.branch, onto, cleared, ...merge, held });
+  const kept = { globs: state.project.protected, cleared };
+  return ok({ ...state, branch: pull.branch, onto, kept, ...merge, held });
 }
 
 /**

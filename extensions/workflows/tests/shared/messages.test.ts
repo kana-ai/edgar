@@ -123,11 +123,11 @@ describe('refusedText', () => {
 });
 
 describe('heldBecause', () => {
-  test("says the verifier's reason after because, and its question as what to check", () => {
-    expect(heldBecause('No check drove the payment path.', 'Should a person test it first')).toBe(
-      'because no check drove the payment path. What to check: Should a person test it first?',
+  test("says the verifier's reason after because, as a statement with no question", () => {
+    expect(heldBecause('No check drove the payment path.')).toBe(
+      'because no check drove the payment path.',
     );
-    expect(heldBecause('API keys are read from a new place', undefined)).toBe(
+    expect(heldBecause('API keys are read from a new place')).toBe(
       'because API keys are read from a new place.',
     );
   });
@@ -162,10 +162,57 @@ describe('openedText', () => {
       test: null,
     } as const;
     expect(openedText('link', ranOf(facts), 'passed', undefined)).toBe(
-      'I opened a pull request for this: link. My checks ran on this change: unit passed; suites failed, and fails the same way on the base commit. On the base commit, suites prints `FAILED 1 of 12 suites`. CI passed. It needs a review and a merge.',
+      'Opened link. My checks ran on this change: unit passed; suites failed, and fails the same way on the base commit. On the base commit, suites prints `FAILED 1 of 12 suites`. CI passed.',
     );
   });
 
+  test('names whose request the card is, by name, when a person asked for it', () => {
+    expect(openedText('[acme/web#7](https://example.com/7)', ran, 'none', 'Ada Lovelace')).toBe(
+      'Opened [acme/web#7](https://example.com/7) on behalf of Ada Lovelace. My checks ran on this change: unit passed. This repository has no CI.',
+    );
+  });
+
+  test('says nothing tested a change no check ran on in a repository with no CI', () => {
+    expect(openedText('link', none, 'none', undefined)).toBe(
+      'Opened link. No check of mine ran on this change: the project lists none. This repository has no CI, so nothing has tested it.',
+    );
+  });
+
+  test('says no tests ran in CI when every CI check skipped', () => {
+    expect(openedText('link', ran, 'unran', undefined)).toBe(
+      'Opened link. My checks ran on this change: unit passed. No tests ran in CI: every check skipped.',
+    );
+  });
+
+  test('names a person known only by address by the part before the @, and nobody for a blank name', () => {
+    expect(openedText('link', ran, 'none', 'ada@example.com')).toStartWith(
+      'Opened link on behalf of ada.',
+    );
+    expect(openedText('link', ran, 'none', ' ')).toStartWith('Opened link.');
+  });
+
+  test('points to the images of the change at the top of the pull request when the run kept some', () => {
+    expect(openedText('link', ran, 'passed', undefined, 2)).toBe(
+      'Opened link. My checks ran on this change: unit passed. CI passed. It shows 2 images of the change at the top.',
+    );
+    expect(openedText('link', ran, 'passed', undefined, 1)).toContain(
+      'It shows 1 image of the change at the top.',
+    );
+    expect(openedText('link', ran, 'passed', undefined, 0)).not.toContain('image');
+  });
+
+  test('says what CI said once it decided, never that it is still running', () => {
+    expect(openedText('link', ran, 'passed', undefined)).toContain('CI passed.');
+    expect(openedText('link', ran, 'shown', undefined)).toContain(
+      'The pull request shows where its CI stands.',
+    );
+    expect(
+      (['passed', 'shown', 'none'] as const).map((ci) => openedText('link', ran, ci, undefined)),
+    ).not.toContainEqual(expect.stringContaining('CI is running'));
+  });
+});
+
+describe('changeOpenedText', () => {
   test('quotes the base lines in the one comment of a change across repositories too', () => {
     const lines = [
       { repository: 'acme/api', stands: 'acme/api#1' },
@@ -184,53 +231,6 @@ describe('openedText', () => {
     ).toContain(
       'In acme/api: My checks ran on this change: unit passed. On the base commit, unit prints `x`. CI passed.',
     );
-  });
-
-  test('names whose request the card is, by name, when a person asked for it', () => {
-    expect(openedText('[acme/web#7](https://example.com/7)', ran, 'none', 'Ada Lovelace')).toBe(
-      'I opened a pull request for this on behalf of Ada Lovelace: [acme/web#7](https://example.com/7). My checks ran on this change: unit passed. This repository has no CI. It needs a review and a merge.',
-    );
-  });
-
-  test('says nothing tested a change no check ran on in a repository with no CI', () => {
-    expect(openedText('link', none, 'none', undefined)).toBe(
-      'I opened a pull request for this: link. No check of mine ran on this change: the project lists none. This repository has no CI, so nothing has tested it. It needs a review and a merge.',
-    );
-  });
-
-  test('says no tests ran in CI when every CI check skipped', () => {
-    expect(openedText('link', ran, 'unran', undefined)).toBe(
-      'I opened a pull request for this: link. My checks ran on this change: unit passed. No tests ran in CI: every check skipped. It needs a review and a merge.',
-    );
-  });
-
-  test('names a person known only by address by the part before the @, and nobody for a blank name', () => {
-    expect(openedText('link', ran, 'none', 'ada@example.com')).toStartWith(
-      'I opened a pull request for this on behalf of ada: link.',
-    );
-    expect(openedText('link', ran, 'none', ' ')).toStartWith(
-      'I opened a pull request for this: link.',
-    );
-  });
-
-  test('points to the images of the change at the top of the pull request when the run kept some', () => {
-    expect(openedText('link', ran, 'passed', undefined, 2)).toBe(
-      'I opened a pull request for this: link. My checks ran on this change: unit passed. CI passed. It shows 2 images of the change at the top. It needs a review and a merge.',
-    );
-    expect(openedText('link', ran, 'passed', undefined, 1)).toContain(
-      'It shows 1 image of the change at the top.',
-    );
-    expect(openedText('link', ran, 'passed', undefined, 0)).not.toContain('image');
-  });
-
-  test('says what CI said once it decided, never that it is still running', () => {
-    expect(openedText('link', ran, 'passed', undefined)).toContain('CI passed.');
-    expect(openedText('link', ran, 'shown', undefined)).toContain(
-      'The pull request shows where its CI stands.',
-    );
-    expect(
-      (['passed', 'shown', 'none'] as const).map((ci) => openedText('link', ran, ci, undefined)),
-    ).not.toContainEqual(expect.stringContaining('CI is running'));
   });
 });
 
@@ -330,7 +330,7 @@ describe('revisedText', () => {
       }),
     ).toBe(
       [
-        'I pushed the change to the link. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.',
+        'Changed it as asked and pushed it. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. I decide again once the checks on that commit pass.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -357,9 +357,9 @@ describe('revisedText', () => {
       'I did not push my edits: The change touches paths the project marks protected: a.ts.',
     ],
     [
-      'a question the reviser still had',
-      { kind: 'asked', question: 'Which delay' } as const,
-      'I did not push my edits: I still had a question: Which delay.',
+      'a point the reviser could not settle, with no edit',
+      { kind: 'asked', unclear: 'Which delay' } as const,
+      'I made no change: the comment reads two ways that ship different code: Which delay.',
     ],
   ])('lists nothing as done when nothing was pushed: %s', (_name, outcome, head) => {
     expect(revisedText(said, outcome)).toBe(
@@ -395,10 +395,9 @@ describe('reviewDoneSummary', () => {
 
 describe('heldText', () => {
   test('says the held pull request is ready for review and names what a person decides before merge', () => {
-    expect(heldText('the link', 'No check ran', 'Is the retry safe?')).toBe(
-      'My pull request the link is ready for review. Open before merge: a person decides on it because no check ran. What to check: Is the retry safe?',
+    expect(heldText('the link', 'No check ran')).toBe(
+      'My pull request the link is ready for review. Open before merge: a person decides on it because no check ran.',
     );
-    expect(heldText('the link', 'No check ran', undefined)).not.toContain('draft');
   });
 });
 
@@ -468,16 +467,12 @@ describe('withEvidence', () => {
     );
   });
 
-  test('says what there is to see before where to answer, and leaves the brief alone', () => {
+  test('says what there is to see after the question, and leaves the brief alone', () => {
     const asked = withEvidence(asking, [
       shown,
       { ...shown, mount: 'more', files: ['b.png', 'c.png'] },
     ]);
-    const [question, where] = asked.prompt.split(
-      "The run's page has 3 files that show the change. ",
-    );
-    expect(`${question}${where}`).toBe(asking.prompt);
-    expect(where).not.toBe('');
+    expect(asked.prompt).toBe(`${asking.prompt} The run's page has 3 files that show the change.`);
     expect(asked.brief).toBe(asking.brief);
   });
 
@@ -489,7 +484,7 @@ describe('withEvidence', () => {
     const [first, second] = many;
     if (first === undefined || second === undefined) throw new Error('the list is empty');
     expect(withEvidence(asking, [first, second]).prompt).toContain(
-      `The evidence from ${first.mount}, ${second.mount} could not be collected. `,
+      `The evidence from ${first.mount}, ${second.mount} could not be collected.`,
     );
     expect(withEvidence(asking, many).prompt.length - asking.prompt.length).toBeLessThan(260);
   });

@@ -165,7 +165,7 @@ describe('cardRevise', () => {
       parentId: 'c-0',
       item: comment.item,
       text: [
-        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.',
+        'Changed it as asked and pushed it. I decide again once the checks on that commit pass.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -241,13 +241,13 @@ describe('cardRevise', () => {
     expect(await step.lookup({ runId: run, step: 'commit' }, key, signal)).toEqual(ok('absent'));
   });
 
-  test('a revision touching a protected path is refused before the push, committing nothing', async () => {
+  test('a revision touching a protected path is pushed, asking nobody, since a protected path never blocks a push', async () => {
     const state = await revisable();
     state.project = { ...state.project, protected: ['src/button.ts'] };
     const driven = await drive(flow(state), state, comment);
-    expect(driven.failure).toMatchObject({ code: 'error_protected_path', kind: 'denied' });
-    expect(driven.failure?.message).toContain('src/button.ts');
-    expect(state.log).not.toContain('forge:commit');
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:commit');
   });
 
   test('a revision whose edits leave no change pushes no empty commit and says it made none', async () => {
@@ -613,7 +613,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
     const reply = state.replied.get('reply:c-1')?.text ?? '';
     expect(reply.split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.`,
+      `Changed it as asked and pushed it. My verifier held it for a person to check before the merge, since nothing proved this: The new constant. I decide again once the checks on that commit pass.`,
     );
     expect(summaryOf(state)).toBe(
       'Applied the changes asked for in review. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
@@ -772,7 +772,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     });
     expect(replyOf(state).split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.`,
+      `Changed it as asked and pushed it. It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). I decide again once the checks on that commit pass.`,
     );
     expect(replyOf(state)).not.toContain('nothing proved');
     expect(summaryOf(state)).toContain('since my review still upholds: Double submit on Enter');
@@ -928,7 +928,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     });
     expect(replyOf(state)).toContain(
-      'It is held for a person to run what my session cannot: No live run against a real database server (src/store.ts).',
+      'A person runs these checks before the merge: No live run against a real database server (src/store.ts).',
     );
   });
 
@@ -1090,24 +1090,23 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(moves(state)).toEqual(['waiting:requester', 'working:edgar']);
   });
 
-  test('a fix that touches a protected path is refused in the thread before the verifier, never at the push', async () => {
+  test('a fix that touches a protected path goes on to the verifier and the push', async () => {
     const state = await revisable();
     state.project = { ...state.project, protected: ['src/form.ts'] };
     state.replies.review = majorFinding;
     state.replies.bounce = upheldOnce;
     state.effects.fix = [
       (next) => {
-        next.tree = { ...next.tree, changed: [...next.tree.changed, 'src/form.ts'] };
+        const changed = [...next.tree.changed, 'src/form.ts'];
+        next.tree = { ...next.tree, changed, recorded: changed };
       },
     ];
     state.replies.fix = JSON.stringify({ changed: 'Moved the guard into the form.' });
     const driven = await drive(flow(state), state, comment);
-    expect(state.log).not.toContain('agent:vet');
-    expect(state.log).not.toContain('forge:commit');
-    expect(replyOf(state).split('\n')[0]).toBe(
-      'I did not push my edits: The change touches paths the project marks protected: src/form.ts.',
-    );
-    expect(driven.failure?.code).toBe('error_protected_path');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('agent:vet');
+    expect(state.log).toContain('forge:commit');
+    expect(state.asked).toEqual([]);
   });
 
   test('the verifier reads the findings the review still upholds, and its ship cannot hand them over as clean', async () => {
@@ -1145,29 +1144,70 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(state.handed).toEqual([]);
   });
 
-  test('a reviser that keeps asking replies with nothing done once Edgar answered its questions as often as it may, with its last question', async () => {
+  test('a reviser that keeps asking, once Edgar answered it as often as it may, has what it did gated and pushed, and nobody is asked', async () => {
+    const state = await revisable();
+    const unclear = { point: 'The delay', readings: ['Two seconds', 'Five seconds?'] };
+    state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), unclear });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.log).toContain('agent:review');
+    expect(state.log).toContain('forge:commit');
+    expect(state.handed).toHaveLength(1);
+    expect(replyOf(state)).toStartWith('Changed it as asked and pushed it.');
+    expect(replyOf(state)).toContain(
+      '\nNot done:\n- The delay reads two ways that ship different code: Two seconds or Five seconds.',
+    );
+    expect(replyOf(state)).not.toContain('?');
+  });
+
+  test('a reviser that read an open point one way says so after the opening line, never as a question', async () => {
+    const state = await revisable();
+    const read = [{ point: 'The delay?', as: 'two seconds, as the card says' }];
+    state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), read, unclear: null });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(replyOf(state)).toStartWith(
+      'Changed it as asked and pushed it. I read The delay as two seconds, as the card says.',
+    );
+  });
+
+  test('a reply from before this release, with a free question, still pushes what it did and states the point', async () => {
     const state = await revisable();
     state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), question: 'Which delay?' });
     const driven = await drive(flow(state), state, comment);
     expect(driven.failure).toBeUndefined();
-    const reply = replyOf(state);
-    expect(reply.split('\n')[0]).toBe(
-      'I did not push my edits: I still had a question: Which delay?',
-    );
-    expect(reply).not.toContain('Done:');
-    expect(reply).toContain('Not done:\n- Moved the delay into a named constant, not pushed.');
+    expect(state.log).toContain('forge:commit');
+    expect(replyOf(state)).toContain('I read the open point this way: Which delay.');
+    expect(replyOf(state)).not.toContain('?');
   });
 
-  test('a change to a protected path is refused before any reviewer, by its own problem and never as a check', async () => {
+  test('a reviser that keeps asking with no edit made replies with nothing pushed, both readings stated, and nobody is asked', async () => {
+    const state = await revisable();
+    state.replies.revise = JSON.stringify({
+      done: [],
+      answered: [],
+      refused: [],
+      noticed: [],
+      unclear: { point: 'The delay', readings: ['Two seconds', 'Five seconds'] },
+    });
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.log).not.toContain('forge:commit');
+    expect(state.handed).toEqual([]);
+    expect(replyOf(state)).toStartWith(
+      'I made no change: The delay reads two ways that ship different code: Two seconds or Five seconds.',
+    );
+  });
+
+  test('a change to a protected path is reviewed and pushed like any other, never refused', async () => {
     const state = await revisable();
     state.project = { ...state.project, protected: ['src/**'] };
     const driven = await drive(flow(state), state, comment);
-    expect(state.log.filter((entry) => entry.startsWith('agent:'))).toEqual(['agent:revise']);
-    expect(replyOf(state).split('\n')[0]).toBe(
-      'I did not push my edits: The change touches paths the project marks protected: src/button.ts.',
-    );
-    expect(replyOf(state)).not.toContain('error_');
-    expect(driven.failure?.code).toBe('error_protected_path');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('agent:review');
+    expect(state.log).toContain('forge:commit');
   });
 
   test('the verifier hears what my checks ran on the revision, in the sentence the run that opened the pull request reads from the hand-over', async () => {
@@ -1235,7 +1275,7 @@ describe('the words a revision says about its pull request', () => {
     const state = await revisable();
     await drive(flow(state), state, comment);
     expect(replyOf(state).split('\n')[0]).toEndWith(
-      'The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.',
+      'I decide again once the checks on that commit pass.',
     );
   });
 

@@ -266,14 +266,15 @@ describe('the commits of the review rounds', () => {
     expect(state.log).not.toContain('forge:commit');
   });
 
-  test('a protected path only an earlier saved commit touched, which no person cleared, stops the push', async () => {
+  test('a protected path only an earlier saved commit touched is pushed, asking nobody', async () => {
     const state = world();
     state.project = { ...state.project, protected: ['ci/**'] };
     const touched = { path: 'ci/deploy.yml', contents: new TextEncoder().encode('x\n') };
     state.history = [{ message: changeMessage, files: [touched] }];
     const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toMatchObject({ code: 'error_protected_path', kind: 'denied' });
-    expect(state.log).not.toContain('forge:commit');
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:commit');
   });
 });
 

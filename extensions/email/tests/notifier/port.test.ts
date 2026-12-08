@@ -94,7 +94,7 @@ describe('emailNotifier', () => {
     expect(fake.sent[0]?.body).toMatchObject({
       personalizations: [{ to: [{ email: 'team@example.com' }, { email: 'lead@example.com' }] }],
       from: { email: 'edgar@example.com', name: 'EDGAR' },
-      subject: 'Question: ENG-1 - Fix it',
+      subject: 'Requires a human: ENG-1 - Fix it',
       content: [{ type: 'text/plain' }, { type: 'text/html' }],
       custom_args: { edgar_operation: 'op-1' },
     });

@@ -194,7 +194,7 @@ export type DropKind = NonNullable<DroppedFinding['kind']>;
  * @param finding The finding.
  * @returns Whether it drives the loop.
  */
-function drives(finding: Finding): boolean {
+export function drives(finding: Finding): boolean {
   return (
     finding.severity === undefined || finding.severity === 'blocker' || finding.severity === 'major'
   );

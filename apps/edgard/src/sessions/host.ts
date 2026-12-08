@@ -114,7 +114,7 @@ function goModulesOf(dependencies: HostDependencies, slot: string, token: string
 }
 
 /**
- * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600, and in a slot the session home's login profiles at mode 644, as `profilesOf` says, which hold no secret; the project's protected paths that exist in the slot as the unit starts are made read-only in it; the variables of the run's slot environment go under the session's own, which they never replace.
+ * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600, and in a slot the session home's login profiles at mode 644, as `profilesOf` says, which hold no secret; the project's never_edit paths that exist in the slot as the unit starts are made read-only in it; the variables of the run's slot environment go under the session's own, which they never replace.
  * @param dependencies The proxy, the session root, the limits and the effects.
  * @param runtime The session's runtime.
  * @param properties The unit properties this host enforces.
@@ -151,7 +151,7 @@ function preparedUnit(
   });
   const searchPath =
     slot === '' ? dependencies.searchPath : `${toolchainFolder(slot)}:${dependencies.searchPath}`;
-  const readOnly = readOnlyPaths(slot, slot === '' ? [] : (spec.protected ?? []));
+  const readOnly = readOnlyPaths(slot, slot === '' ? [] : (spec.neverEdit ?? []));
   if (!readOnly.ok) return readOnly;
   const unit = sessionUnit(
     {

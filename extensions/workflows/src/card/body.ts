@@ -67,7 +67,7 @@ export interface BodyInput {
     readonly answer: string;
     readonly by?: 'edgar';
   }[];
-  readonly held: string | null;
+  readonly held: readonly string[];
   readonly left: string | null;
   readonly reopens?: string;
   readonly touched?: string;
@@ -135,9 +135,6 @@ function paragraphList(text: string): string[] {
     .filter((paragraph) => paragraph !== '');
 }
 
-/** What the body says after a CI outcome that leaves the change unproved, in place of keeping the pull request a draft. */
-const draftStays = 'This is open before merge.';
-
 /**
  * Describes the forge's CI in sentences that stay true until the body is updated once with CI's outcome.
  * @param ci The CI state.
@@ -150,9 +147,7 @@ function ciLines(ci: CiState, checked: boolean): string[] {
     case 'none':
       return [none];
     case 'running':
-      return [
-        "Edgar marks this pull request ready for review only after the repository's CI passes.",
-      ];
+      return [];
     case 'ready':
       if (ci.basis === 'edgar_verify' && ci.baseFailing.length > 0)
         return [
@@ -173,11 +168,21 @@ function ciLines(ci: CiState, checked: boolean): string[] {
         ),
       ];
     case 'stopped':
-      return [stoppedLine(ci.reason, ci.checks.map(code).join(', '))];
+      return [];
     default:
       ci satisfies never;
       throw new Error('unreachable');
   }
+}
+
+/**
+ * What the repository's CI leaves open before merge, as one statement for the body's Open before merge list: why it stopped; nothing while it runs, which the forge shows, once it passed, or when there is none.
+ * @param ci The CI state.
+ * @returns The statements.
+ */
+function ciOpen(ci: CiState): string[] {
+  if (ci.kind !== 'stopped') return [];
+  return [stoppedLine(ci.reason, ci.checks.map(code).join(', '))];
 }
 
 /**
@@ -192,7 +197,7 @@ function skippedOf(ci: Extract<CiState, { readonly kind: 'ready' }>): string[] {
 }
 
 /**
- * Says why CI stopped and that this is open before merge.
+ * Says why CI stopped, as a statement the Open before merge list carries.
  * @param reason Why CI stopped.
  * @param checks The checks it names, as code spans joined by commas, or empty.
  * @returns The line.
@@ -204,13 +209,13 @@ function stoppedLine(
   const named = checks === '' ? '' : `: ${checks}`;
   switch (reason) {
     case 'real_failures':
-      return `The repository's CI failed on the head commit${named}. ${draftStays}`;
+      return `The repository's CI failed on the head commit${named}.`;
     case 'unverified':
-      return `This repository has no CI and Edgar ran no checks, so nothing tested this change. ${draftStays}`;
+      return 'This repository has no CI and Edgar ran no checks, so nothing tested this change.';
     case 'unproved':
-      return `Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too. ${draftStays}`;
+      return "Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too.";
     case 'timed_out':
-      return `The repository's CI did not finish in the time this workspace allows${named === '' ? '' : `${named} still ran`}. ${draftStays}`;
+      return `The repository's CI did not finish in the time this workspace allows${named === '' ? '' : `${named} still ran`}.`;
     default:
       reason satisfies never;
       throw new Error('unreachable');
@@ -281,7 +286,8 @@ function gapItems(input: BodyInput): string[] {
  */
 function checkedLines(input: BodyInput): string[] {
   const { text, any, onBase = '' } = input.ran;
-  return [onBase === '' ? text : `${text} ${onBase}`, '', ...ciLines(input.ci, any)];
+  const ci = ciLines(input.ci, any);
+  return [onBase === '' ? text : `${text} ${onBase}`, ...(ci.length === 0 ? [] : ['', ...ci])];
 }
 
 /**
@@ -670,19 +676,13 @@ function headLine(card: CardReference | undefined, type: Plan['type']): string {
 }
 
 /**
- * The risk the plan gave, and the verifier's when it differs.
- * @param input The plan and the verifier's risk.
+ * The merge risk in the first version's shape, a level and its reason: the judgment of the finished change, which is the plan's until a later check rated it otherwise.
+ * @param input The plan and the later check's risk.
  * @returns The lines of the section.
  */
 function riskLines(input: BodyInput): string[] {
-  const { plan, vetting } = input;
-  const line = `${riskNames[plan.risk]}: ${sentence(plain(plan.riskReason))}`;
-  if (vetting.risk === plan.risk && vetting.riskReason === plan.riskReason) return [line];
-  return [
-    line,
-    '',
-    `The verifier rated it ${riskNames[vetting.risk]}: ${sentence(plain(vetting.riskReason))}`,
-  ];
+  const { risk, riskReason } = input.vetting;
+  return [`- Level: ${riskNames[risk]}`, `- ${sentence(plain(riskReason))}`];
 }
 
 /**
@@ -749,14 +749,14 @@ function partLines(parts: BodyInput['parts']): string[] {
 }
 
 /**
- * One line per question the planner asked before the plan, with its answer and who gave it.
+ * One plain line per decision taken before the plan, and who took it.
  * @param decisions The decisions, oldest first.
- * @returns The lines, none when nothing was asked.
+ * @returns The lines, none when nothing was decided.
  */
 function decisionLines(decisions: BodyInput['decisions']): string[] {
   return decisions.map(
     (decision) =>
-      `- ${plain(decision.question)} ${plain(decision.answer)} (${decision.by === 'edgar' ? "Edgar's own recommendation; nobody was asked" : 'a person decided'})`,
+      `- ${plain(decision.answer)}${decision.by === 'edgar' ? '' : ' A person decided this.'}`,
   );
 }
 
@@ -771,6 +771,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
   const changed = input.rounds.at(-1)?.changedPaths ?? plan.paths;
   const files = changed.map((path) => `- ${code(path)}`);
   const cause = paragraphs(input.cause);
+  const notes = input.notes === null ? '' : paragraphs(input.notes);
   return [
     ...section('Why', [`This change answers the request ${code(input.cardTitle)}.`]),
     ...section('Cause', cause === '' ? [] : [cause]),
@@ -785,8 +786,8 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
     ...section('Large change', largeLines(input, changed.length)),
     ...section('What changed', [...rest.flatMap((line) => [line, '']), ...files]),
     ...section('How it was checked', checkedLines(input)),
-    ...section('Notes from the implementer', input.notes === null ? [] : [paragraphs(input.notes)]),
-    ...section('Risk', riskLines(input)),
+    ...(notes === '' ? [] : [notes, '']),
+    ...section('Merge risk', riskLines(input)),
     ...section(
       'What a reviewer should look at',
       plan.tests.map((test) => `- The new test: ${plain(test)}`),
@@ -795,7 +796,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
 }
 
 /**
- * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, what is open before merge when the verifier held it, each check a person must run before the merge, in the open, each choice between behaviours Edgar decided itself with why, the issue it closes, the closed pull request it makes again, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of the code review whose summary says what it did, a fold of what was verified, a fold of what was not, and a fold with the rest.
+ * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, what is open before merge, one statement each: the protected paths it edits, why a person decides on a held change, and each check a person must run, each choice between behaviours Edgar decided itself with why, the issue it closes, the closed pull request it makes again, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of the code review whose summary says what it did, a fold of what was verified, a fold of what was not, and a fold with the rest.
  * @param input The plan, the card, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters after the card's key, and the markdown body.
  */
@@ -806,11 +807,12 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     headLine(input.card, plan.type),
     '',
     ...(gist === undefined ? [] : [gist, '']),
-    ...(input.held === null ? [] : [input.held, '']),
     ...(input.left === null ? [] : [input.left, '']),
     ...section(
-      'Checks a person must run',
-      (input.vetting.personChecks ?? []).map((check) => `- ${plain(check)}`),
+      'Open before merge',
+      [...ciOpen(input.ci), ...input.held, ...(input.vetting.personChecks ?? []).map(plain)].map(
+        (line) => `- ${line}`,
+      ),
     ),
     ...section(
       'Decisions EDGAR made',

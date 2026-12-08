@@ -107,7 +107,7 @@ async function runSlot(
  * Borrows the slot a session reads: for an analysis agent of a run whose item names the commit it was seen on, the run's pinned checkout at that commit; otherwise, or when the pinned checkout cannot be made, which is logged with its code, the run's slot at the repository and base commit the workflow chose, which for a retry from the checks is the slot of the run it retried, refused with `error_retry_checkout_gone` once that slot is gone, since a fresh one would hold none of the work. The run owns the slot, so a failed open leaves it.
  * @param dependencies The repository resolver, the slots, git and the logger.
  * @param request The step's request.
- * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project, its protected globs, its check commands and its stages, or why the slot could not be made.
+ * @returns The slot path, the commit of the pinned checkout or undefined for the run's slot, the run's project, its never_edit globs, its check commands and its stages, or why the slot could not be made.
  */
 export async function slotFor(
   dependencies: PortDependencies,
@@ -118,7 +118,7 @@ export async function slotFor(
       readonly path: string;
       readonly project: string;
       readonly pinned: string | undefined;
-      readonly protected: readonly string[];
+      readonly neverEdit: readonly string[];
       readonly checks: readonly DeclaredCheck[];
       readonly allowInstalls: boolean;
       readonly stages: Stages;
@@ -132,7 +132,7 @@ export async function slotFor(
   const { repository, base, project, checks, stages, seenCommit } = target.value;
   const facts = {
     project,
-    protected: target.value.protected ?? [],
+    neverEdit: target.value.neverEdit ?? [],
     checks,
     allowInstalls: target.value.allowInstalls ?? false,
     stages,

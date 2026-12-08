@@ -10,8 +10,8 @@ export const errors = {
   error_plan_drifted: {
     kind: 'conflict',
     description:
-      'The project now protects a path this change touches, or asks for an approval before the branch the run has not passed, which the plan did not freeze: digest #{found}, frozen #{expected}.',
-    fix: 'Start a new run from the card, so the new protected paths or approvals apply from its plan.',
+      'The project now asks for an approval before the branch, which the run has not passed and the plan did not freeze: digest #{found}, frozen #{expected}.',
+    fix: 'Start a new run from the card, so the new approvals apply from its plan.',
   },
   error_flow_declined: {
     kind: 'rejected',
@@ -205,8 +205,15 @@ export const errors = {
   },
   error_protected_path: {
     kind: 'denied',
-    description: 'The change touches paths the project marks protected: #{paths}.',
-    fix: 'Only a person can clear a protected path: answer the question about it when the run asks one; otherwise make the change by hand.',
+    description:
+      "A review's fix changes a protected or forge configuration file of the pull request: #{paths}.",
+    fix: "Edgar never changes those files in a pull request it reviews; make that change by hand. A card's change or a revision is never stopped by a protected path.",
+  },
+  error_never_edit_path: {
+    kind: 'denied',
+    description:
+      'The change also edits #{paths}, which the project marks never_edit, so Edgar pushed nothing',
+    fix: 'A person makes that edit to #{paths} by hand, as part of this change: #{change}',
   },
   error_forge_unknown: {
     kind: 'not_found',

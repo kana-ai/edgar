@@ -76,15 +76,28 @@ export function card(state: Pick<z.infer<typeof Seen>, 'input'>): string {
 }
 
 /**
- * Names the paths of the project only a person changes, with what the agent does about them, since a change that touches one waits for a person and an agent session cannot edit one.
+ * Names the protected paths of the project: an agent changes one when the card needs it, and the person who merges approves it, as the pull request names it under Open before merge.
  * @param state Any state with the run's project.
- * @param ask What the agent does when the card needs one of them changed.
  * @returns The note, or nothing when the project protects no path.
  */
-function protectedNote(state: Pick<z.infer<typeof Seen>, 'project'>, ask: string): string[] {
+function protectedNote(state: Pick<z.infer<typeof Seen>, 'project'>): string[] {
   const globs = state.project.protected;
   if (globs.length === 0) return [];
-  return [`Only a person changes these paths of this project: ${globs.join(', ')}. ${ask}`];
+  return [
+    `This project marks these paths protected: ${globs.join(', ')}. Change one when the card needs it; the pull request names each one the change touches, and the person who merges approves it.`,
+  ];
+}
+
+/**
+ * Names the never_edit paths of the project, with what the agent does about them, since an agent session can neither read nor edit one and a push that touches one is refused.
+ * @param state Any state with the run's project.
+ * @param ask What the agent does when the card needs one of them changed.
+ * @returns The note, or nothing when the project lists none.
+ */
+function neverEditNote(state: Pick<z.infer<typeof Seen>, 'project'>, ask: string): string[] {
+  const globs = state.project.neverEdit;
+  if (globs.length === 0) return [];
+  return [`Agents never read or edit these paths of this project: ${globs.join(', ')}. ${ask}`];
 }
 
 /** What the last refusal means to a prompt after the change got past it. */
@@ -586,7 +599,8 @@ export function triagePrompt(state: z.infer<typeof Seen>): string {
     ...closeNote(state.input, 'triage'),
     ...retriageNote(state),
     ...moveNote(state),
-    ...protectedNote(
+    ...protectedNote(state),
+    ...neverEditNote(
       state,
       'When the card asks only for a change to one of them, decide "person" and say which file a person must change.',
     ),
@@ -901,13 +915,14 @@ export function planPrompt(state: z.infer<typeof Triaged>): string {
     voice,
     'Reply with one JSON object: {"title": string, "type": "bug-fix" | "improvement" | "security-fix" | "performance-fix", "paths": [repository paths], "tests": [tests to add], "risk": "low" | "medium" | "high", "riskReason": string, "summary": string, "breaking": boolean, "migration"?: string}. If the card should get no code change after all, reply {"decline": string} with the reason instead.',
     `When the only thing that keeps the change from being made now is a known clock time, such as a release that must be some days old, a cooldown or window with a stated end, or a stated date or hour, never decline: reply {"wait": string, "until": string} instead, with the reason, and in until the ISO 8601 time, with its offset, from which you can plan. Edgar waits until then without telling anyone, and asks you to plan again. A time more than ${planWaitDays} days after the run's first wait ends the run declined. Reply "wait" only for such a clock time, never for an event, such as a build, a deploy, a merge or a person: for those, follow the other rules here, so a fix already on the default branch still declines citing its commit.`,
-    `When a person must decide before you can plan, such as ${decisionExample(state.input)}, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. Edgar never asks a person: it takes the option you recommend when it needs "nothing", else another option that needs "nothing", and you plan with it; when no option needs "nothing", the run ends without a change. So weigh every option, including a smaller change that still fixes the card, and recommend the wisest one Edgar can carry out itself. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.`,
+    `When a person must decide before you can plan, such as ${decisionExample(state.input)}, reply {"ask": string, "options": [{"id": string, "label": string, "needs": "nothing" | "input" | "money" | "access" | "production" | "risk" | "irreversible"}], "recommended": string} instead: the question in plain words, 2 to 6 options, each id lowercase letters, digits and dashes, each label a short choice a person picks, and in recommended the id of the option you recommend. needs says what carrying an option out takes beyond your own work: "nothing" when Edgar can do it in this change with no further fact, "input" when a person must type, name or choose a value, or the one authority only a person holds: spending money, granting access, changing production, accepting a risk, or an act that cannot be undone. Edgar never asks a person: it takes the option you recommend when it needs "nothing", else another option that needs "nothing", and you plan with it; when no option needs "nothing", the run ends without a change. So weigh every option, including a smaller change that still fixes the card, and recommend the wisest one Edgar can carry out itself. Avoid "input" options: look a value such as a version or a tag up with your tools, or plan without it. A tool, a service, a database or a credential your checkout lacks is never what an option needs, and never a reason to ask: plan the change without it, and the project's checks and its CI prove it. Say which option you recommend in the question by its label, never by its place, such as "the first", since chat shows the question without the list. Do not say where or how to answer; Edgar says that. Use "decline" only when the card needs no code change at all, never to ask a question.`,
     ...closeNote(state.input, 'plan'),
     ...declineNote(state),
     ...planMoveNote(state),
     ...planProofNote(state),
     ...neighbourLines(state),
-    ...protectedNote(
+    ...protectedNote(state),
+    ...neverEditNote(
       state,
       'Never list one in paths. When the change cannot be made without one, reply with a decline that says which file a person must change.',
     ),
@@ -945,6 +960,11 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
     ...analysed(state),
     ...refused(state, 'Your last attempt was refused; fix that first.'),
     ...instructed(state.instructions),
+    ...protectedNote(state),
+    ...neverEditNote(
+      state,
+      'When the plan cannot be carried out without one, change nothing and reply with a replan that says which file a person must change.',
+    ),
     dependencyVersions,
     `${installsOf(state.project)} ${tryFirst}`.trim(),
     ownChoices,
@@ -1076,7 +1096,7 @@ function upholdRule(person: boolean): string {
 
 /** The only kinds the bouncer may drop a finding with, each said in plain words, and what a drop without one does. */
 const dropRule =
-  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with the id of a finding you upheld or found yourself in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, never in a file the change touches, which is listed apart and not fixed here; "preexisting" when the base commit already has the defect the same way, also in a file the change touches, naming in the reason the base commit and the command you ran on it, which is listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
+  'Drop a finding only with one of these kinds: "disproved" when the code or a run shows it is not a defect; "unreproduced" when you tried and could not show it, saying in the reason what you ran; "taste" when it asks for a matter of taste, not a defect; "duplicate" when another finding has the same root cause, with the id of a finding you upheld or found yourself in "of"; "unrelated" when it is a real defect in code the change neither touches nor calls, never in a file the change touches; "preexisting" when the base commit already has the defect the same way, also in a file the change touches. Either is taken only when a check listed below fails the same way on the base commit and its failing lines there name the file of the finding, since a change can break a file it does not touch; it is then listed apart and not fixed here. A drop with no kind, or any other kind, comes back to you once, and after that the finding is upheld.';
 
 /** How a reply marks a finding only a person can check, as card.to-pr's reviewer and the bouncer name it. */
 const personField = '"personCheck"?: true, "personNeeds"?: "access" | "environment"';
@@ -1359,7 +1379,7 @@ function budgetText(state: z.infer<typeof Reviewed>): string {
   const { growthRatio, extraFiles } = state.project.knobs;
   const limits = { maxGrowthRatio: growthRatio, maxExtraFiles: extraFiles };
   const budget = budgetOf(state.rounds, limits, state.plan.paths);
-  return `Budget: the whole change may still grow by ${budget.lines} diff lines and ${budget.files} files beyond the plan, not counting tests, before the review loop stops for growth. Make the smallest fix that removes each finding. When a finding does not fit that budget, or needs a change to the approved design, leave it: name it in "left" with cause "budget" or "design" and why in one sentence, and fix the rest. Leaving a finding for any other cause, such as it being hard or risky, is a refusal. A blocker or a major you leave is named under Open before merge on the pull request, a blocker first.`;
+  return `Budget: the whole change may still grow by ${budget.lines} diff lines, tests included, and by ${budget.files} files beyond the plan, test files aside, before the review loop stops for growth. Make the smallest fix that removes each finding. The budget covers minor findings only: fix every blocker and major, also beyond the plan's files. When a minor finding does not fit the budget, leave it: name it in "left" with cause "budget" and why in one sentence, and fix the rest. When a finding needs a change to the approved design, name it in "left" with cause "design"; a blocker or a major left for the design sends the change back to the planner. A blocker or a major left for the budget is sent back to you once to fix, then counts as a refusal. Leaving a finding for any other cause, such as it being hard or risky, is a refusal.`;
 }
 
 /**
@@ -1515,7 +1535,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>, sameTree: boolean): s
     ...liftLines(state, recordedRuns(state, sameTree)),
     `A dependency version the change writes must be a release that exists in its registry, and an open range such as >1.2.3 written over a pin is never a fix: list either as untested and choose "hold", unless a passing check's report shows it installed that exact version.`,
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
-    'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
+    'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": in one plain sentence, what a reviewer checks before the merge, written as a statement and never as a question, and "recommendation": "ship" or "stop", what you would do.',
     decisionRule,
     ...(state.project.ci === 'none'
       ? [

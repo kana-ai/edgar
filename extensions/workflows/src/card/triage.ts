@@ -20,7 +20,7 @@ import {
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
 import { closable, closedInPart, closeOffered, closed } from './close';
-import { handedOver } from './move';
+import { handedOver, moveNamed } from './move';
 import { heldOf, overlapBudget, overlapCheckSeconds, released, runHolder, sameRun } from './claim';
 import { closeChecked, closeFields, disproof, isFinding, unconfirmedCommits } from './proof';
 import { forgeOf } from './push';
@@ -243,25 +243,27 @@ async function declined(
 }
 
 /**
- * Follows triage's "person": a proposed close is taken when the mount can close it and its proof held, since closing a finding on a reading nothing proved could hide a real one; any other card ends with what a person must do, since only a person can do it and asking whether to work on it adds nothing.
+ * Follows triage's "person": a proposed close is taken when the mount can close it and its proof held, since closing a finding on a reading nothing proved could hide a real one; an act that is only moving the card to one project it can go to is Edgar's own, so the card moves there, or is worked here when it cannot go; any other card ends with what a person must do, since only a person can do it and asking whether to work on it adds nothing.
  * @param ports The ports.
  * @param context The step's context, whose transaction the decision or comment joins.
  * @param seen The seen state.
- * @param verdict Triage's reason, the act it names and the close it proposes.
+ * @param verdict Triage's decision: its reason, the act it names, the project it names and the close it proposes.
  * @param proven Whether every line of the close's proof held and every commit it cites is on the default branch.
- * @returns The question the wait holds, or the jump that ends the run.
+ * @returns The question the wait holds, the jump that moves, works or ends the run, or the failure.
  */
 async function personHandled(
   ports: CardPorts,
   context: LocalContext,
   seen: z.infer<typeof Seen>,
-  verdict: Pick<TriageVerdict, 'reason' | 'ask' | 'close'>,
+  verdict: TriageVerdict,
   proven: boolean,
-): Promise<z.infer<typeof Asking> | Jump<'ended', z.infer<typeof Halt>>> {
+): Promise<Result<z.infer<typeof Asking> | TriagedJump, CallFailure>> {
   const { reason, ask, close } = verdict;
   const asking = proven ? await closeOffered(ports, context, seen, reason, close) : undefined;
-  if (asking !== undefined) return asking;
-  return declined(ports, context, seen, 'person', reason, ask);
+  if (asking !== undefined) return ok(asking);
+  const project = moveNamed(`${ask ?? ''} ${reason}`, seen.movable);
+  if (project !== undefined) return movedOrWorked(ports, context, seen, { ...verdict, project });
+  return ok(await declined(ports, context, seen, 'person', reason, ask));
 }
 
 /**
@@ -610,7 +612,7 @@ async function acting(
     case 'work':
       return heldOrWorked(ports, context, seen, verdict, why);
     case 'person':
-      return ok(await personHandled(ports, context, seen, verdict, reply.proven === true));
+      return personHandled(ports, context, seen, verdict, reply.proven === true);
     case 'nothing':
       return ok(await declined(ports, context, seen, acted, verdict.reason));
     case 'review':

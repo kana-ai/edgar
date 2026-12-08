@@ -5,7 +5,6 @@ import {
   decidedComment,
   questionComment,
   questionNotice,
-  recommended,
   type Asking,
   type NoticeItem,
 } from '../shared/messages';
@@ -42,17 +41,16 @@ type Question = {
 } & (Decided | Consented);
 
 /**
- * Says Edgar's recommended answer in a question, and keeps it beside the question, so the web app marks it; the brief a chat channel shows stays as it was.
+ * Keeps Edgar's recommended answer beside a question, so the web app marks it, without saying it in the question's words, which the first version never did.
  * @param question The question and its brief.
  * @param recommendation The answer Edgar recommends.
- * @returns The question that says the recommendation, its brief, and the recommendation.
+ * @returns The question, its brief, and the recommendation.
  */
 export function advised(
   question: Asking,
   recommendation: keyof typeof answerLabels,
 ): Required<Pick<Question, 'prompt' | 'brief' | 'recommendation'>> {
-  const prompt = recommended(question.prompt, answerLabels[recommendation]);
-  return { prompt, brief: question.brief, recommendation };
+  return { prompt: question.prompt, brief: question.brief, recommendation };
 }
 
 /**

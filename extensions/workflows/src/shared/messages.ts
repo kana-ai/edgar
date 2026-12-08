@@ -1,10 +1,4 @@
-import {
-  answerWhere,
-  type ChangeKind,
-  type NoticeCard,
-  type NoticePerson,
-  type NoticePull,
-} from '@edgar/core';
+import { type ChangeKind, type NoticeCard, type NoticePerson, type NoticePull } from '@edgar/core';
 import type { QueuedNotice } from '@edgar/engine';
 import { z } from 'zod';
 import type { Plan } from '../card/plan';
@@ -14,27 +8,6 @@ import { advisoryText, failsOnBaseText } from '../verdicts/verify';
 
 /** Every notice but the ready notice, which only an announcement carries. */
 type OtherNotice = Exclude<QueuedNotice, { readonly kind: 'pulls_ready' }>;
-
-/**
- * Adds sentences to a question, just before where to answer.
- * @param prompt The question.
- * @param said The sentences.
- * @returns The question with the sentences.
- */
-function added(prompt: string, said: string): string {
-  const at = prompt.lastIndexOf(answerWhere);
-  return at === -1 ? `${prompt} ${said}` : `${prompt.slice(0, at)}${said} ${prompt.slice(at)}`;
-}
-
-/**
- * Adds Edgar's recommended answer to a question, just before where to answer.
- * @param prompt The question.
- * @param label The recommended answer's label.
- * @returns The question with the recommendation.
- */
-export function recommended(prompt: string, label: string): string {
-  return added(prompt, `I recommend: ${label}.`);
-}
 
 /** A question a person is asked: the full text the card and the web app show, and the one sentence a chat channel shows instead. */
 export interface Asking {
@@ -291,7 +264,7 @@ function onBaseOf(facts: RanFacts): string {
 }
 
 /**
- * The comment a card gets once its pull request is ready for review, never while it is a draft: what Edgar's checks ran, in the words the body and the verifier read, with the lines a check failing on the base commit too fails with there, then what CI said, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
+ * The comment a card gets once its pull request is ready for review, opening as the first version did with the pull request, then what Edgar's checks ran, in the words the body and the verifier read, with the lines a check failing on the base commit too fails with there, then what CI said, naming the images it shows at the top, on behalf of whoever the card is a request of, by name and never by address, since a card comment cannot tag a chat user.
  * @param link The pull request's link.
  * @param ran What Edgar's checks ran, from `ranOf`.
  * @param ci What CI said: passed, shown on the pull request, unran when every CI check skipped, or none for a repository with no CI.
@@ -323,7 +296,7 @@ export function openedText(
       ? ''
       : ` It shows ${images} ${images === 1 ? 'image' : 'images'} of the change at the top.`;
   const onBase = ran.onBase === undefined || ran.onBase === '' ? '' : ` ${ran.onBase}`;
-  return `I opened a pull request for this${forWhom}: ${link}. ${ran.text}${onBase} ${after}${shows} It needs a review and a merge.`;
+  return `Opened ${link}${forWhom}. ${ran.text}${onBase} ${after}${shows}`;
 }
 
 /** One repository of a change across repositories as its card's comments list it: the repository, how it stands in a few words, such as its pull request's link, and what it changes there, when the plan says. */
@@ -449,7 +422,7 @@ export function partsLeftText(pulls: readonly ChangeLine[]): string {
 }
 
 /** The heading under which a card and a pull request name what a person must settle before the merge, in place of keeping the pull request a draft. */
-export const openBeforeMerge = 'Open before merge:';
+const openBeforeMerge = 'Open before merge:';
 
 /**
  * The comment a card gets when CI stopped its pull request, which stays ready for review and names what is open before merge.
@@ -480,23 +453,10 @@ export function ciStoppedText(
  * The comment a card gets when the verifier held the change: its pull request is ready for review, and what a person must decide is named as open before merge.
  * @param link The pull request's link.
  * @param riskReason The verifier's reason for the risk.
- * @param question What the verifier said a person must judge, when it said.
  * @returns The comment, one line.
  */
-export function heldText(link: string, riskReason: string, question: string | undefined): string {
-  return `My pull request ${link} is ready for review. ${openBeforeMerge} a person decides on it ${heldBecause(riskReason, question)}`;
-}
-
-/**
- * The comment a card gets when Edgar's fresh decision on a new head changed a draft or ready a person had set on an earlier one.
- * @param link The pull request's link.
- * @param person What the person had left the pull request as.
- * @returns The comment, one line.
- */
-export function overrodeText(link: string, person: 'draft' | 'ready'): string {
-  return person === 'draft'
-    ? `A person had made my pull request ${link} a draft. A new push reached it since, and I decided again on that push: it is ready for review now.`
-    : `A person had marked my pull request ${link} ready for review. A new push reached it since, and I decided again on that push: it is a draft again, as a comment asked.`;
+export function heldText(link: string, riskReason: string): string {
+  return `My pull request ${link} is ready for review. ${openBeforeMerge} a person decides on it ${heldBecause(riskReason)}`;
 }
 
 /**
@@ -531,7 +491,7 @@ export function partEndedText(
   done: string,
 ): string {
   const why = cutAtWord(ended.reason, 600);
-  return `Another part of this change, in ${ended.project}, ended ${ended.ending} without a pull request: ${sentence(why)} ${sentence(done)} Check whether this change is still needed before you merge it, or close it.`;
+  return `Another part of this change, in ${ended.project}, ended ${ended.ending} without a pull request: ${sentence(why)} ${sentence(done)} This change may no longer be needed.`;
 }
 
 /**
@@ -556,7 +516,7 @@ export function liveText(
  * @returns The comment.
  */
 export function overdueText(environment: string, days: number): string {
-  return `This was merged ${days} days ago, but ${environment} still does not run a build with it. Please check the deploy.`;
+  return `This was merged ${days} days ago, but ${environment} still does not run a build with it.`;
 }
 
 /**
@@ -587,9 +547,8 @@ export function followingText(other: {
   const { title, key, url, pull } = other;
   const named = [key, url].filter((part) => part !== undefined);
   const card = named.length === 0 ? '' : ` (${named.join(', ')})`;
-  const where =
-    pull === undefined ? 'Its pull request is not open yet.' : `Its pull request is ${pull}.`;
-  return `Another change already makes this one: "${plain(title)}"${card}. ${where} I won't open a second pull request. I'll keep this card in step with it: in review while its pull request is open, and in testing once it merges. If it closes without merging, I'll make the change myself.`;
+  const where = pull === undefined ? '' : `, ${pull}`;
+  return `Duplicate of "${plain(title)}"${card}${where}. I open no second pull request: this card moves with that change, and if it closes without merging, I make the change myself.`;
 }
 
 /**
@@ -600,7 +559,7 @@ export function followingText(other: {
 export function landedText(pull: LandedPull): string {
   const title = plain(pull.title);
   if (pull.state === 'merged')
-    return `I stopped before pushing anything: this change is already merged in ${pull.url} ("${title}"), so a new pull request would only repeat it. If anything is left to do, ask again on this card and say what.`;
+    return `Duplicate of ${pull.url} ("${title}"), already merged. If anything is left to do, ask again on this card and say what.`;
   const by = pull.closedBy === undefined ? '' : ` by \`${pull.closedBy}\``;
   return `I stopped before pushing anything: the same change was closed without merging${by} in ${pull.url} ("${title}"). If it is still needed, reply on this card naming that pull request, by its link or its number, and say why, and I will open it again.`;
 }
@@ -779,23 +738,18 @@ function listed(names: readonly string[]): string {
 }
 
 /**
- * Says why the verifier held a change, and what a person reviewing it should check, to follow "as a draft", or what a reviewer must check when the hold asks only for proof.
+ * Says why the verifier held a change, as a statement: never the verifier's question, since nobody is asked.
  * @param riskReason The verifier's reason for the risk.
- * @param question What the verifier said a person must judge, when it said.
  * @returns The words, from "because" on.
  */
-export function heldBecause(riskReason: string, question: string | undefined): string {
+export function heldBecause(riskReason: string): string {
   const reason = plain(clip(riskReason, 300))
     .trim()
     .replace(/[.!?]+$/, '');
   const lower = /^[A-Z][a-z]/.test(reason)
     ? reason.charAt(0).toLowerCase() + reason.slice(1)
     : reason;
-  const check =
-    question === undefined
-      ? ''
-      : ` What to check: ${sentence(plain(question)).replace(/[.!]$/, '?')}`;
-  return `because ${lower}.${check}`;
+  return `because ${lower}.`;
 }
 
 /**
@@ -837,7 +791,7 @@ export function holdQuestion(riskReason: string): Asking {
   const opening = 'Before opening a pull request, I found a risk a person should judge';
   const risk = briefOf(choice, `${opening}: ${riskReason}`, opening);
   return {
-    prompt: `${opening}. ${sentence(clip(riskReason, 160))} ${choice} ${answerWhere}`,
+    prompt: `${opening}. ${sentence(clip(riskReason, 160))} ${choice}`,
     brief: risk,
   };
 }
@@ -870,7 +824,7 @@ export function withEvidence(asking: Asking, evidence: readonly EvidenceEntry[] 
       ? []
       : [`The evidence from ${clip(missing.join(', '), 200)} could not be collected.`]),
   ];
-  return said.length === 0 ? asking : { ...asking, prompt: added(asking.prompt, said.join(' ')) };
+  return said.length === 0 ? asking : { ...asking, prompt: `${asking.prompt} ${said.join(' ')}` };
 }
 
 /**
@@ -881,7 +835,7 @@ export function withEvidence(asking: Asking, evidence: readonly EvidenceEntry[] 
 export function approveQuestion(stage: string): Asking {
   const opening = `This project asks a person to approve before I start the ${stage} stage.`;
   const choice = 'Should I go on, or stop?';
-  return { prompt: `${opening} ${choice} ${answerWhere}`, brief: briefOf(choice, opening) };
+  return { prompt: `${opening} ${choice}`, brief: briefOf(choice, opening) };
 }
 
 /** Triage's reason on a run whose project turns triage off: every card is worked. */
@@ -895,7 +849,7 @@ export const triageOffReason =
  */
 export function approvalQuestion(ran: string): Asking {
   return {
-    prompt: `My change is ready and the review is done. ${ran} This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop? ${answerWhere}`,
+    prompt: `My change is ready and the review is done. ${ran} This project asks a person to approve before I push a branch or open a pull request. Should I open the pull request, or stop?`,
     brief: briefOf(
       'Should I open the pull request, or stop?',
       'My change is ready, and this project asks a person to approve before I open a pull request',
@@ -910,7 +864,13 @@ export interface RevisedSaid {
   readonly refused: readonly { readonly reason: string; readonly point?: string }[];
   readonly noticed: readonly { readonly what: string; readonly where: string }[];
   readonly left?: readonly LeftPoint[];
+  readonly read?: readonly { readonly point: string; readonly as: string }[];
 }
+
+/** A point of a comment that reads two ways that would ship different code, with both readings, or, as a state from before this release keeps it, the reviser's question. */
+type UnclearPoint =
+  | { readonly point: string; readonly readings: readonly [string, string] }
+  | string;
 
 /** A point the reviser left to Edgar, as what it asks Edgar to do: mark ready or back to a draft, ask for a review, run the checks again, or move the card to a stage. */
 type LeftPoint =
@@ -940,7 +900,7 @@ function leftLine(point: LeftPoint): string {
   }
 }
 
-/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check, how the pull request stands after the push, and why none of Edgar's own checks ran on the edits when none did, or that those that ran proved nothing; nothing to push; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
+/** What happened to the reviser's edits: pushed to the pull request, with what the verifier held for a person to check, how the pull request stands after the push, and why none of Edgar's own checks ran on the edits when none did, or that those that ran proved nothing; nothing to push; a point the reviser could not settle, with no edit; held back by failing checks, with those that fail on the base commit too apart; or held back for another reason, such as a protected path or a broken check environment. */
 export type RevisedOutcome =
   | {
       readonly kind: 'pushed';
@@ -949,9 +909,11 @@ export type RevisedOutcome =
       readonly standing: PullStanding;
       readonly noneRan?: string;
       readonly unproved?: true;
+      readonly assumed?: string;
+      readonly unclear?: UnclearPoint;
     }
   | { readonly kind: 'unchanged' }
-  | { readonly kind: 'asked'; readonly question: string }
+  | { readonly kind: 'asked'; readonly unclear: UnclearPoint }
   | {
       readonly kind: 'failed';
       readonly checks: readonly string[];
@@ -986,9 +948,7 @@ function heldSentences(held: HeldFor): string[] {
         : [];
   const checks = held.personChecks ?? [];
   const person =
-    checks.length === 0
-      ? []
-      : [`It is held for a person to run what my session cannot: ${list(checks)}.`];
+    checks.length === 0 ? [] : [`A person runs these checks before the merge: ${list(checks)}.`];
   if (held.untested.length === 0) return [...upheld, ...person];
   const verifier =
     upheld.length === 0
@@ -996,10 +956,6 @@ function heldSentences(held: HeldFor): string[] {
       : 'My verifier also held it';
   return [...upheld, ...person, `${verifier}, since nothing proved this: ${list(held.untested)}.`];
 }
-
-/** What a pushed revision's reply says of a pull request that is a draft: a person's draft stays one, and a draft Edgar left before this release turns ready when it decides again; the checks are CI's, or Edgar's own in a repository with none. */
-const stillDraft =
-  'The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.';
 
 /** What a pushed revision's reply says when how the pull request stands could not be read: only when it is decided again. */
 const decidesAgain = 'I decide again once the checks on that commit pass.';
@@ -1013,21 +969,50 @@ export type PullStanding = 'draft' | 'ready' | 'unknown';
 
 /** What a pushed revision's reply says for each way the pull request can stand. */
 const standingText = {
-  draft: stillDraft,
+  draft: decidesAgain,
   ready: decidedAgain,
   unknown: decidesAgain,
 } as const satisfies Record<PullStanding, string>;
 
 /**
- * The first line of a revise run's reply: what happened to the edits, and, once pushed, that no check of Edgar's ran on them when none did, and that the pull request is decided again only once the checks pass on the pushed commit.
- * @param outcome What happened to the edits.
- * @returns The line.
+ * Says a point that reads two ways, as a statement: the point, then both readings; a question kept from before this release reads as the comment's two ways, without its question mark.
+ * @param unclear The point and its readings, or the old question.
+ * @returns The clause, without a closing stop.
  */
-function revisedHead(outcome: RevisedOutcome): string {
+function twoWays(unclear: UnclearPoint): string {
+  if (typeof unclear === 'string')
+    return `the comment reads two ways that ship different code: ${withoutStop(unclear)}`;
+  const [first, second] = unclear.readings;
+  return `${withoutStop(unclear.point)} reads two ways that ship different code: ${withoutStop(first)} or ${withoutStop(second)}`;
+}
+
+/**
+ * The readings the reviser took of open points, one statement each, with the old free note a state from before this release keeps.
+ * @param said The reviser's lists.
+ * @param outcome What happened to the edits.
+ * @returns The sentences.
+ */
+function readSentences(said: RevisedSaid, outcome: RevisedOutcome): string[] {
+  if (outcome.kind !== 'pushed') return [];
+  const read = (said.read ?? []).map(
+    (entry) => `I read ${withoutStop(entry.point)} as ${withoutStop(entry.as)}.`,
+  );
+  return outcome.assumed === undefined
+    ? read
+    : [...read, `I read the open point this way: ${withoutStop(outcome.assumed)}.`];
+}
+
+/**
+ * The first line of a revise run's reply: what happened to the edits, as the first version said it once pushed, then each reading the reviser took of an open point, that no check of Edgar's ran on them when none did, why a person holds them, and that the pull request is decided again only once the checks pass on the pushed commit.
+ * @param outcome What happened to the edits.
+ * @param said The reviser's lists, with its readings.
+ * @returns The line. */
+function revisedHead(outcome: RevisedOutcome, said: RevisedSaid): string {
   switch (outcome.kind) {
     case 'pushed':
       return [
-        `I pushed the change to ${outcome.link}.`,
+        'Changed it as asked and pushed it.',
+        ...readSentences(said, outcome),
         ...(outcome.noneRan === undefined
           ? []
           : [`No check of mine ran on these edits: ${outcome.noneRan}.`]),
@@ -1038,7 +1023,7 @@ function revisedHead(outcome: RevisedOutcome): string {
     case 'unchanged':
       return 'I made no change to the code.';
     case 'asked':
-      return `I did not push my edits: I still had a question: ${sentence(outcome.question)}`;
+      return `I made no change: ${twoWays(outcome.unclear)}.`;
     case 'failed':
       return `I made the change but did not push it, because these checks did not pass: ${outcome.checks.join(', ')}.${outcome.onBase.length === 0 ? '' : ` ${outcome.onBase.join(', ')} also fail on the base commit, so they did not count against it.`}`;
     case 'refused':
@@ -1069,7 +1054,9 @@ function notDoneLines(said: RevisedSaid, outcome: RevisedOutcome): string[] {
   const refused = said.refused.map((entry) =>
     entry.point === undefined ? entry.reason : `${withoutStop(entry.point)}: ${entry.reason}`,
   );
-  if (pushed) return refused;
+  const unsettled =
+    outcome.kind === 'pushed' && outcome.unclear !== undefined ? [twoWays(outcome.unclear)] : [];
+  if (pushed) return [...refused, ...unsettled];
   const left =
     outcome.kind === 'unchanged'
       ? []
@@ -1092,7 +1079,7 @@ export function revisedText(said: RevisedSaid, outcome: RevisedOutcome): string 
   const list = (title: string, lines: readonly string[]) =>
     lines.length === 0 ? [] : ['', title, ...lines.map((line) => `- ${sentence(line)}`)];
   return [
-    revisedHead(outcome),
+    revisedHead(outcome, said),
     ...list('Done:', pushed ? said.done.map((entry) => entry.change) : []),
     ...list(
       'Answers:',
@@ -1257,7 +1244,7 @@ const closeChoice = 'Should I close it in the scanner, work on it, or stop?';
 export function closeQuestion(reason: string, note: string): Asking {
   const keeps = `If you close it, the scanner keeps this note, or your own words when you add some: "${plain(note)}"`;
   return {
-    prompt: `${sentence(plain(reason))} ${keeps} ${closeChoice} ${answerWhere}`,
+    prompt: `${sentence(plain(reason))} ${keeps} ${closeChoice}`,
     brief: briefOf(closeChoice, note, 'I think this finding needs no code change'),
   };
 }
@@ -1360,7 +1347,7 @@ export function ciFailingQuestion(check: string, fixes: number, refusal?: string
   const opening =
     refusal === undefined ? `${failed}.` : `${failed}. ${sentence(clip(refusal, 120))}`;
   return {
-    prompt: `${opening} ${onceMoreChoice} ${answerWhere}`,
+    prompt: `${opening} ${onceMoreChoice}`,
     brief: briefOf(onceMoreChoice, failed, 'CI still fails on my pull request'),
   };
 }
@@ -1383,7 +1370,7 @@ export function ciStoppedAskedText(link: string): string {
  */
 export function catchUpQuestion(link: string, branch: string, reason: string): Asking {
   return {
-    prompt: `My pull request ${link} conflicts with ${branch}, and I could not merge ${branch} into it twice. ${sentence(clip(reason, 200))} ${onceMoreChoice} ${answerWhere}`,
+    prompt: `My pull request ${link} conflicts with ${branch}, and I could not merge ${branch} into it twice. ${sentence(clip(reason, 200))} ${onceMoreChoice}`,
     brief: briefOf(
       onceMoreChoice,
       `My pull request conflicts with ${branch}, and I could not merge ${branch} into it twice`,

@@ -13,7 +13,6 @@ import {
   cutAtWord,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { touchedProtected } from './push';
 import {
   type Finding,
   HoldOption,
@@ -201,19 +200,13 @@ export async function cleared(
   const replay = await ports.replay(context);
   if (!replay.ok) return replay;
   if (replay.value) return ok(new Jump('ended', held));
-  const touched = touchedProtected(next);
-  const approval = next.project.approvals.length > 0;
-  if (touched.length === 0 && !approval) return ok(new Jump('evidence', held));
-  const reason =
-    touched.length === 0
-      ? vetting.riskReason
-      : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
+  if (next.project.approvals.length === 0) return ok(new Jump('evidence', held));
   const shown = (asking: Asking): Asking => withEvidence(asking, next.evidence);
-  const approves = touched.length === 0 && vetting.verdict !== 'hold';
-  const advice = advised(
-    shown(approves ? approvalQuestion(ranOf(next).text) : holdQuestion(reason)),
-    'ship',
-  );
+  const asking =
+    vetting.verdict === 'hold'
+      ? holdQuestion(vetting.riskReason)
+      : approvalQuestion(ranOf(next).text);
+  const advice = advised(shown(asking), 'ship');
   const options = optionsOf(HoldOption.options);
   return ok(
     await ask(ports, context, held, {
@@ -245,8 +238,7 @@ export async function released(
 > {
   const state = await carried(ports, context, 'hold', Vetted);
   if (!state.ok) return state;
-  const guarded =
-    touchedProtected(state.value).length > 0 || state.value.project.approvals.length > 0;
+  const guarded = state.value.project.approvals.length > 0;
   if (answer === null && guarded) return ok(new Jump('hold', state.value));
   if (answer?.answer !== 'stop') {
     await moved(ports, context, state.value, 'working', 'edgar');
@@ -309,6 +301,9 @@ export function heldOpen(
 /** Why a change is held for findings its review still upholds. */
 const upheldReason = 'My review still upholds findings in this change.';
 
+/** What a reviewer checks when Edgar holds a change for what its review left open. */
+const leftQuestion = 'A person checks what the review left open before the merge.';
+
 /**
  * Holds a verdict for what a review left open: each entry is kept apart and listed as untested, before what the verdict lists, at a risk of at least medium, with the reason given, and the verdict's own question and recommendation when it has them.
  * @param vetting The verdict.
@@ -329,8 +324,7 @@ function leftHeld(
     risk: leftRisks[vetting.risk],
     riskReason,
     verdict: 'hold',
-    question:
-      vetting.question ?? 'Should a person check what my review left open before the merge?',
+    question: vetting.question ?? leftQuestion,
     recommendation: vetting.recommendation ?? 'stop',
     leftOpen,
   };
@@ -424,12 +418,35 @@ export function onlyEdgarHolds(vetting: z.infer<typeof Vetting>): boolean {
     partEndings.length === 0
       ? checked
       : endingsHeld(checked, partEndings, checked.verdict === 'hold');
-  return own.riskReason === vetting.riskReason && own.question === vetting.question;
+  const stored = vetting.question === undefined ? undefined : spoken(vetting.question);
+  return own.riskReason === vetting.riskReason && own.question === stored;
+}
+
+/** Edgar's own hold wordings from before they were statements, each with the words that replaced it. */
+const askedBefore: readonly (readonly [RegExp, string])[] = [
+  [/Should a person check what my review left open before the merge\?/g, leftQuestion],
+  [
+    /Can a person run (this check|these \d+ checks) before the merge(, which my session cannot run)?: /g,
+    'A person runs $1 before the merge: ',
+  ],
+  [/: is this pull request still needed\?$/, ', so this pull request may no longer be needed.'],
+  [/\? (?=A person runs|Another part ended)/g, '. '],
+  [/(A person runs [^]*)\?$/, '$1.'],
+];
+
+/**
+ * Reads a verdict's stored question in today's words, so a hold Edgar wrote as a question before its texts became statements still reads as Edgar's own.
+ * shortcut: kept for verdicts stored before this release, remove once no unfinished run holds one.
+ * @param question The stored question.
+ * @returns The same text in today's words.
+ */
+function spoken(question: string): string {
+  return askedBefore.reduce((text, [was, now]) => text.replace(was, now), question);
 }
 
 /** Why a change is held when nothing else holds it but checks only a person can run. */
-const personReason =
-  "My review found checks that my session could not run, since they need a person's access or an environment it failed to set up when it tried, so a person must run them before the merge.";
+export const personReason =
+  "Some checks need a person's access or an environment that could not be set up, so a person runs them before the merge.";
 
 /**
  * Names a check only a person can run as a verdict lists it: what it asks, with the path it is about.
@@ -442,15 +459,15 @@ function personLine(finding: z.infer<typeof Finding>): string {
 }
 
 /**
- * Asks a person to run the checks the session cannot, naming each, after the question a hold from elsewhere already asks, within the length a verdict's question keeps.
+ * Says, as a statement, that a person runs the checks only a person can run, naming each, after what a hold from elsewhere already says a reviewer checks, within the length a verdict's question keeps.
  * @param checks The checks.
- * @param asked The question a hold from elsewhere asks, if any.
- * @returns The question.
+ * @param asked What a hold from elsewhere says a reviewer checks, if any.
+ * @returns The statement.
  */
 function personQuestion(checks: readonly string[], asked: string | undefined): string {
-  const own = asked === undefined ? '' : `${cutAtWord(asked.trim(), 140).replace(/[.!?]*$/, '?')} `;
-  const opening = `${own}Can a person run ${checks.length === 1 ? 'this check' : `these ${checks.length} checks`} before the merge, which my session cannot run: `;
-  return `${opening}${cutAtWord(checks.join('; '), 299 - opening.length)}?`;
+  const own = asked === undefined ? '' : `${cutAtWord(asked.trim(), 140).replace(/[.!?]*$/, '.')} `;
+  const opening = `${own}A person runs ${checks.length === 1 ? 'this check' : `these ${checks.length} checks`} before the merge: `;
+  return `${opening}${cutAtWord(checks.join('; '), 299 - opening.length)}.`;
 }
 
 /**
@@ -507,14 +524,14 @@ const partReason =
   'Another part of this change across repositories was declined, which often means the premise this change shares with it is wrong, already fixed, or no longer needed.';
 
 /**
- * Asks whether the pull request is still needed, naming each part that ended without one, after the question a hold from elsewhere already asks, within the length a verdict's question keeps.
+ * Says, as a statement, that the pull request may no longer be needed, naming each part that ended without one, after what a hold from elsewhere already says a reviewer checks, within the length a verdict's question keeps.
  * @param endings Each part's repository, ending and reason.
- * @param asked The question a hold from elsewhere asks, if any.
- * @returns The question.
+ * @param asked What a hold from elsewhere says a reviewer checks, if any.
+ * @returns The statement.
  */
 function partQuestion(endings: readonly string[], asked: string | undefined): string {
-  const own = asked === undefined ? '' : `${cutAtWord(asked.trim(), 120).replace(/[.!?]*$/, '?')} `;
-  const closing = ': is this pull request still needed?';
+  const own = asked === undefined ? '' : `${cutAtWord(asked.trim(), 120).replace(/[.!?]*$/, '.')} `;
+  const closing = ', so this pull request may no longer be needed.';
   const room = 300 - own.length - closing.length - 'Another part ended ()'.length;
   return `${own}Another part ended (${cutAtWord(endings.join('; '), room)})${closing}`;
 }

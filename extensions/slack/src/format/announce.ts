@@ -34,17 +34,16 @@ function changeLine(notice: Announced): string {
 }
 
 /**
- * Writes an announcement: whose request, the card and the change, every pull request, marked a draft when it stays one, then the merge risk; a review done ends with what the review did.
+ * Writes an announcement: whose request, the card and the change, every pull request, then the merge risk; a review done ends with what the review did.
  * @param notice The pulls ready or review done notice.
  * @param mention The Slack user id of whoever asked, when Slack knows them.
  * @returns The message text.
  */
 export function announcement(notice: Announced, mention: string | undefined): string {
-  const draft = notice.kind === 'pulls_ready' && notice.draft === true;
   const done = notice.kind === 'review_done' ? escaped(notice.summary.trim()) : '';
   const parts = [
     headline(notice.card, changeLine(notice)),
-    pullBullets(notice.pulls, draft),
+    pullBullets(notice.pulls),
     riskBlock(notice.risk).trimStart(),
     done,
   ];

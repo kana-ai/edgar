@@ -4,14 +4,14 @@ import { askBlocks, askText, buttons } from '../../src/format/ask';
 const card = { id: 'ENG-1', url: undefined, title: 'Fix it', source: undefined };
 
 describe('buttons', () => {
-  test('offers at most five answers, marking the recommended one', () => {
+  test('offers at most five answers by their plain labels, styling the recommended one', () => {
     const options = ['a', 'b', 'c', 'd', 'e', 'f'].map((id) => ({ id, label: id.toUpperCase() }));
     const shown = buttons({ kind: 'question', questionId: 'q-1', options, recommended: 'b' });
     expect(shown).toHaveLength(5);
     expect(shown[1]).toEqual({
       type: 'button',
       action_id: 'edgar_1',
-      text: { type: 'plain_text', text: 'B (recommended)' },
+      text: { type: 'plain_text', text: 'B' },
       value: '{"k":"answer","q":"q-1","o":"b"}',
       style: 'primary',
     });
@@ -27,28 +27,21 @@ describe('buttons', () => {
 });
 
 describe('askText and askBlocks', () => {
-  test('tags who can act, then shows the card and the question', () => {
-    const people = [
-      [{ name: 'Ada', email: 'ada@example.com' }, 'U0ADA00001'],
-      [{ name: 'bob@example.com', email: undefined }, undefined],
-    ] as const;
-    expect(askText(card, 'Ship <it>?', 'The long question.', people)).toBe(
-      'For <@U0ADA00001>, *bob*:\nENG-1 - Fix it\nRequires a human: Ship &lt;it&gt;?',
+  test('shows the card, then one line that requires a human, tagging nobody, and the question', () => {
+    expect(askText(card, 'Ship <it>?', 'The long question.')).toBe(
+      'ENG-1 - Fix it\nRequires a human: Ship &lt;it&gt;?',
     );
   });
 
-  test('says any other answer goes in the thread, for a question only', () => {
+  test('lays out the text and the buttons only, for a question and an approval alike', () => {
     const question = {
       kind: 'question',
       questionId: 'q',
       options: [],
       recommended: undefined,
     } as const;
-    expect(askBlocks('text', question)).toMatchObject([
-      { type: 'section' },
-      { type: 'actions' },
-      { type: 'context' },
-    ]);
+    expect(askBlocks('text', question)).toMatchObject([{ type: 'section' }, { type: 'actions' }]);
+    expect(askBlocks('text', question)).toHaveLength(2);
     expect(askBlocks('text', { kind: 'approval', approvalId: 'a', version: 1 })).toHaveLength(2);
   });
 });

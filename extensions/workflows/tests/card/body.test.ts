@@ -73,7 +73,7 @@ const input: BodyInput = {
   publicAddress: null,
   reviewOff: false,
   decisions: [],
-  held: null,
+  held: [],
   left: null,
 };
 
@@ -117,9 +117,10 @@ const rendered = [
   '',
   '**How it was checked.** My checks ran on this change: test passed.',
   '',
-  "Edgar marks this pull request ready for review only after the repository's CI passes.",
+  '**Merge risk.**',
   '',
-  "**Risk.** Low: Only the button's click handler changes.",
+  '- Level: Low',
+  "- Only the button's click handler changes.",
   '',
   '**What a reviewer should look at.**',
   '',
@@ -210,16 +211,16 @@ describe('pullText', () => {
       '<summary>Not verified - 1 thing</summary>\n\n- **The retry after a timeout.**\n  No test makes the request time out.\n\n</details>\n\n<details>\n<summary>More details</summary>',
     );
     expect(pullText(input).body).not.toContain('Not verified');
-    expect(pullText(input).body).not.toContain('Notes from the implementer');
+    expect(pullText(input).body).not.toContain('Notes from');
   });
 
   test('lists each check a person must run under its own heading, in the open, after why it stays a draft, and leaves it out when there is none', () => {
     const personChecks = ['No live run against a real database server (src/store.ts)'];
     const { body } = pullText({ ...input, vetting: { ...input.vetting, personChecks } });
     expect(body).toContain(
-      'Stop the button from submitting twice.\n\n**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)\n\n',
+      'Stop the button from submitting twice.\n\n**Open before merge.**\n\n- No live run against a real database server (src/store.ts)\n\n',
     );
-    expect(pullText(input).body).not.toContain('Checks a person must run');
+    expect(pullText(input).body).not.toContain('Open before merge');
   });
 
   test('lists each choice between behaviours Edgar decided itself, with why, under its own heading', () => {
@@ -370,7 +371,7 @@ describe('pullText', () => {
       ],
     });
     expect(body).toContain(
-      "**Decisions before the plan.**\n\n- Which tar should the image keep? Remove npm from the image (Edgar's own recommendation; nobody was asked)\n- Ship before the release? Ship it (a person decided)",
+      '**Decisions before the plan.**\n\n- Remove npm from the image\n- Ship it A person decided this.',
     );
     expect(pullText(input).body).not.toContain('Decisions before the plan');
   });
@@ -651,7 +652,9 @@ describe('pullText', () => {
   test('a plan with no tests has no reviewer section', () => {
     const { body } = pullText({ ...input, plan: { ...input.plan, tests: [] } });
     expect(
-      body.endsWith("**Risk.** Low: Only the button's click handler changes.\n\n</details>"),
+      body.endsWith(
+        "**Merge risk.**\n\n- Level: Low\n- Only the button's click handler changes.\n\n</details>",
+      ),
     ).toBe(true);
   });
 });
@@ -668,15 +671,14 @@ describe('the deeper body', () => {
     expect(pullText({ ...input, cause: ' ' }).body).not.toContain('**Cause.**');
   });
 
-  test("shows the verifier's risk when it differs from the plan's, and only then", () => {
+  test("gives the later check's risk in place of the plan's when it differs", () => {
     const vetting = { risk: 'medium', riskReason: 'The retry path has no test' } as const;
     const { body } = pullText({ ...input, plan: { ...input.plan, tests: [] }, vetting });
     expect(
       body.endsWith(
-        "**Risk.** Low: Only the button's click handler changes.\n\nThe verifier rated it Medium: The retry path has no test.\n\n</details>",
+        '**Merge risk.**\n\n- Level: Medium\n- The retry path has no test.\n\n</details>',
       ),
     ).toBe(true);
-    expect(pullText(input).body).not.toContain('The verifier rated it');
   });
 
   test('gives no account of rounds when no review read the change', () => {
@@ -695,28 +697,28 @@ describe('the deeper body', () => {
       ci: { kind: 'stopped', reason: 'timed_out', checks: ['e2e'] },
     });
     expect(late.body).toContain(
-      "The repository's CI did not finish in the time this workspace allows: `e2e` still ran. This is open before merge.",
+      "The repository's CI did not finish in the time this workspace allows: `e2e` still ran.",
     );
     const failed = pullText({
       ...input,
       ci: { kind: 'stopped', reason: 'real_failures', checks: ['build', 'lint'] },
     });
     expect(failed.body).toContain(
-      "The repository's CI failed on the head commit: `build`, `lint`. This is open before merge.",
+      "The repository's CI failed on the head commit: `build`, `lint`.",
     );
     const unverified = pullText({
       ...input,
       ci: { kind: 'stopped', reason: 'unverified', checks: [] },
     });
     expect(unverified.body).toContain(
-      'This repository has no CI and Edgar ran no checks, so nothing tested this change. This is open before merge.',
+      'This repository has no CI and Edgar ran no checks, so nothing tested this change.',
     );
     const unproved = pullText({
       ...input,
       ci: { kind: 'stopped', reason: 'unproved', checks: [] },
     });
     expect(unproved.body).toContain(
-      "Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too. This is open before merge.",
+      "Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too.",
     );
   });
 

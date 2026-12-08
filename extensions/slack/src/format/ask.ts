@@ -1,7 +1,7 @@
-import type { ChatAsk, NoticeCard, NoticePerson } from '@edgar/core';
+import type { ChatAsk, NoticeCard } from '@edgar/core';
 import { z } from 'zod';
-import { questionText } from './question';
-import { escaped, shortened, shownName } from './markup';
+import { noticeLabels, questionText } from './question';
+import { shortened } from './markup';
 
 /** The most answers shown as buttons; a person can always reply in the thread instead. */
 const maximumOptions = 5;
@@ -45,7 +45,7 @@ function button(
 }
 
 /**
- * Builds the buttons of an ask: one per answer with the recommended one marked, or Approve and Deny.
+ * Builds the buttons of an ask: one per answer, each with its plain label and the recommended one styled to stand out, or Approve and Deny.
  * @param ask What is asked.
  * @returns The buttons.
  */
@@ -58,47 +58,36 @@ export function buttons(ask: ChatAsk): object[] {
     ];
   }
   return ask.options.slice(0, maximumOptions).map((option, index) => {
-    const recommended = option.id === ask.recommended;
-    const label = recommended ? `${option.label} (recommended)` : option.label;
     const value = { k: 'answer', q: ask.questionId, o: option.id } as const;
-    return button(index, label, value, recommended ? 'primary' : undefined);
+    return button(
+      index,
+      option.label,
+      value,
+      option.id === ask.recommended ? 'primary' : undefined,
+    );
   });
 }
 
 /**
- * Writes an ask's text: who it is for, then the card and what a person must decide.
+ * Writes an ask's text in the first version's shape: the card, then one line that it requires a human, and the question; a first ask tags nobody, and only an ask made again in its thread names who answered last.
  * @param card The card it is about.
  * @param brief The question in one sentence, if the ask has one.
  * @param question The full question, shown only when there is no brief.
- * @param people Who can act, each with their Slack user id when Slack knows them.
  * @returns The text, also the fallback of the blocks.
  */
-export function askText(
-  card: NoticeCard,
-  brief: string | undefined,
-  question: string,
-  people: readonly (readonly [NoticePerson, string | undefined])[],
-): string {
-  const names = people.map(([person, id]) =>
-    id === undefined ? `*${shownName(person)}*` : `<@${id}>`,
-  );
-  const head = names.length === 0 ? '' : `For ${names.join(', ')}:\n`;
-  return `${head}${questionText(card, brief, question)}`;
+export function askText(card: NoticeCard, brief: string | undefined, question: string): string {
+  return questionText(card, brief, question, noticeLabels.question);
 }
 
 /**
- * Lays out an ask: its text, its buttons, and for a question a line saying any other answer goes in the thread.
+ * Lays out an ask: its text, then its buttons.
  * @param text The ask's text, already escaped.
  * @param ask What is asked.
  * @returns The Block Kit blocks.
  */
 export function askBlocks(text: string, ask: ChatAsk): object[] {
-  const other = escaped('Something else? Reply in this thread.');
   return [
     { type: 'section', text: { type: 'mrkdwn', text: shortened(text, 2900) } },
     { type: 'actions', block_id: 'edgar_ask', elements: buttons(ask) },
-    ...(ask.kind === 'question'
-      ? [{ type: 'context', elements: [{ type: 'mrkdwn', text: other }] }]
-      : []),
   ];
 }

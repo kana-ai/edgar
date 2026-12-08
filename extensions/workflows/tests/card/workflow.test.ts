@@ -24,7 +24,7 @@ import {
 } from '@edgar/engine';
 import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
-import { approvalQuestion, overrodeText, recommended } from '../../src/shared/messages';
+import { approvalQuestion } from '../../src/shared/messages';
 import { Committed, Drafted, Reviewed, Seen, Triaged, Vetted } from '../../src/shared/state';
 import {
   cardAgents,
@@ -123,6 +123,17 @@ const unreadable: ProviderError = {
 function failingCi(): World['checks'] {
   const passed = { ...failedBuild, verdict: 'passed' } as const;
   return [[failedBuild], [failedBuild], [failedBuild], [passed], [failedBuild]];
+}
+
+/**
+ * Makes the project's check fail the same way on the change and on the base commit, with a failing line that names a file, so the base commit shows a defect there.
+ * @param state The world.
+ * @param path The file the failing line names.
+ */
+function failsOnBaseIn(state: World, path: string): void {
+  const red = { exitCode: 1, timedOut: false, output: `Error: ${path}:3 fails to parse` };
+  state.verifyExit = red;
+  state.baseline = red;
 }
 
 /**
@@ -348,9 +359,7 @@ describe('cardToPr', () => {
     expect(state.notified).toMatchObject([
       { key: 'pulls_ready', notice: { kind: 'pulls_ready', behalf: requestedBy } },
     ]);
-    expect(comments(state)[0]?.[1]).toStartWith(
-      `I opened a pull request for this on behalf of Ada Lovelace: ${pullLink}.`,
-    );
+    expect(comments(state)[0]?.[1]).toStartWith(`Opened ${pullLink} on behalf of Ada Lovelace.`);
   });
 
   test('tells the card when the pull request opens and when it is merged, and queues the ready notice', async () => {
@@ -359,7 +368,7 @@ describe('cardToPr', () => {
     expect(comments(state)).toEqual([
       [
         `comment:opened:${run}`,
-        `I opened a pull request for this: ${pullLink}. My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must. CI passed. It needs a review and a merge.`,
+        `Opened ${pullLink}. My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must. CI passed.`,
       ],
       [`comment:merged:${run}`, `Merged in ${pullLink}.`],
     ]);
@@ -400,15 +409,15 @@ describe('cardToPr', () => {
       { ci: 'none' } as const,
       'My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must. This repository has no CI.',
     ],
-  ])('the opened comment fits %s', async (_name, project, said) => {
+  ])('with %s, the opened comment and the body say what ran', async (_name, project, said) => {
     const state = world();
     state.project = { ...state.project, ...project };
     state.checks = project.ci === 'none' ? [[]] : state.checks;
     await drive(flow(state), state, team);
-    expect(comments(state)[0]).toEqual([
-      `comment:opened:${run}`,
-      `I opened a pull request for this: ${pullLink}. ${said} It needs a review and a merge.`,
-    ]);
+    expect(comments(state)[0]).toEqual([`comment:opened:${run}`, `Opened ${pullLink}. ${said}`]);
+    expect(state.drafts[0]?.body ?? '').toContain(
+      said.replace(/ (CI passed|This repository has no CI)\.$/, ''),
+    );
   });
 
   test('records the bouncer dropping a finding it could not reproduce', async () => {
@@ -480,7 +489,7 @@ describe('cardToPr', () => {
     ]);
   });
 
-  test('an overdue deploy wait asks the team to check the deploy, and the run still succeeds', async () => {
+  test('an overdue deploy wait says the build still lacks the change, and the run still succeeds', async () => {
     const state = world();
     state.project = { ...state.project, releases };
     state.closed = { ...state.closed, mergeCommit: mergedAs };
@@ -490,7 +499,7 @@ describe('cardToPr', () => {
     expect(driven.reached.slice(-2)).toEqual(['deployed', 'ended']);
     expect(comments(state).at(-1)).toEqual([
       `comment:overdue:${run}`,
-      'This was merged 14 days ago, but production still does not run a build with it. Please check the deploy.',
+      'This was merged 14 days ago, but production still does not run a build with it.',
     ]);
   });
 
@@ -1426,12 +1435,13 @@ describe('frozen inputs', () => {
     expect(state.log).toContain('forge:branch');
   });
 
-  test('a protected path added after the plan stops the run before anything is pushed', async () => {
+  test('a protected path added after the plan that the change touches leaves the run going, since a protected path never blocks a push', async () => {
     const state = world();
     state.drift = { from: 'slot', configuration: { checks: [] }, protected: ['src/**'] };
     const driven = await drive(flow(state), state, team);
-    expect(driven.failure?.code).toBe('error_plan_drifted');
-    expect(state.log).not.toContain('forge:branch');
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:open');
   });
 
   test('a protected path the change does not touch, added after the plan with a new check, leaves the run going', async () => {
@@ -1472,6 +1482,28 @@ describe('push', () => {
     expect(driven.reached.at(-1)).toBe('round');
     expect(driven.failure?.code).toBe('error_scan_refused');
     expect(state.saves).toEqual([]);
+    expect(state.log).not.toContain('forge:commit');
+  });
+
+  test('a change to a never_edit path the guard missed is never pushed: the run stops with error_never_edit_path, and asks nobody', async () => {
+    const state = world();
+    state.project = { ...state.project, neverEdit: ['config/**'] };
+    state.effects.vet = [
+      (next) => {
+        const changed = [...next.tree.changed, 'config/override.toml'];
+        next.tree = { ...next.tree, recorded: changed, changed };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_never_edit_path');
+    expect(driven.failure?.message).toContain('config/override.toml');
+    const failure = driven.failure;
+    const fix = failure !== undefined && 'fix' in failure ? failure.fix : undefined;
+    expect(fix).toBe(
+      'A person makes that edit to config/override.toml by hand, as part of this change: Submit the form once per click',
+    );
+    expect([failure?.message, fix].join(' ')).not.toContain('?');
+    expect(state.asked).toEqual([]);
     expect(state.log).not.toContain('forge:commit');
   });
 
@@ -1579,7 +1611,7 @@ describe('card status', () => {
 
   test('moves the card to waiting, handed to the person who asked, while they are asked, and back to working and to Edgar when the run goes on', async () => {
     const state = world();
-    state.project = { ...state.project, protected: ['src/**'] };
+    state.project = { ...state.project, approvals: ['open_pr'] };
     state.answers.push({ answer: 'ship' });
     await drive(flow(state), state, team);
     expect(moves(state)).toEqual([
@@ -1646,7 +1678,7 @@ describe('card status', () => {
 
   test('moves the card to waiting, handed to the person who asked or to nobody, when a person stops the run', async () => {
     const state = world();
-    state.project = { ...state.project, protected: ['src/**'] };
+    state.project = { ...state.project, approvals: ['open_pr'] };
     state.answers.push({ answer: 'stop' });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure?.code).toBe('error_flow_stopped');
@@ -1903,7 +1935,7 @@ describe('review loop', () => {
     expect(state.log.filter((entry) => entry === 'forge:commit')).toHaveLength(1);
   });
 
-  test('a major the fixer leaves for the budget is never sent to it again, and the pull request opens ready with it open before merge', async () => {
+  test('a major the fixer leaves for the budget goes back to the fixer once to fix it, and leaving it again plans again, so the loop never ends clean with it', async () => {
     const state = world();
     state.replies.bounce = JSON.stringify({
       upheld: [{ id: 'f1', evidence: 'Pressing Enter twice submits twice.', severity: 'major' }],
@@ -1916,10 +1948,82 @@ describe('review loop', () => {
     });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
+    const fixes = state.prompts.filter((prompt) =>
+      prompt.includes('never left for the growth budget'),
+    );
+    const plans = state.log.filter((entry) => entry === 'agent:plan').length;
+    expect(plans).toBeGreaterThan(1);
+    expect(fixes).toHaveLength(plans);
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(plans * 2);
+  });
+
+  test('a blocker the fixer leaves for the design sends the plan back to the planner, never asked again of the fixer', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({
+      upheld: [{ id: 'f1', evidence: 'Pressing Enter twice submits twice.', severity: 'blocker' }],
+      dropped: [],
+      ...rated,
+    });
+    state.replies.fix = JSON.stringify({
+      changed: 'Nothing.',
+      left: [{ id: 'f1', cause: 'design', reason: 'The submit path needs a queue.' }],
+    });
+    state.effects.plan = [() => undefined, (next) => fixTo('tree-2', clean)(next)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(
+      state.prompts.some((prompt) => prompt.includes('never left for the growth budget')),
+    ).toBe(false);
+    expect(state.log.filter((entry) => entry === 'agent:plan').length).toBeGreaterThan(1);
+  });
+
+  test('a minor the fixer leaves for the budget is taken: the loop goes on without it, and the pull request names it', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' },
+        { id: 'f2', path: 'src/button.ts', summary: 'The label is cut short.' },
+      ],
+    });
+    state.replies.bounce = JSON.stringify({
+      upheld: [
+        { id: 'f1', evidence: 'Pressing Enter twice submits twice.', severity: 'major' },
+        { id: 'f2', evidence: 'The label shows four letters.', severity: 'minor' },
+      ],
+      dropped: [],
+      ...rated,
+    });
+    state.replies.fix = JSON.stringify({
+      changed: 'Submit once.',
+      left: [{ id: 'f2', cause: 'budget', reason: 'A label fix does not fit the budget.' }],
+    });
+    state.effects.fix = [
+      (next) => {
+        fixTo('tree-2', clean)(next);
+        next.replies.review = JSON.stringify({
+          findings: [{ id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' }],
+        });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
     expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
-    expect(state.log).not.toContain('forge:toDraft');
-    expect(state.open?.draft).toBe(false);
-    expect(state.drafts[0]?.body).toContain('Double submit on Enter');
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
+    expect(state.drafts[0]?.body).toContain('The label is cut short');
+  });
+
+  test('a fixer reply whose left list holds an entry that does not read keeps the rest, and the run never stops on its shape', async () => {
+    const state = world();
+    state.replies.bounce = upheld;
+    state.replies.fix = JSON.stringify({
+      changed: 'Submit once.',
+      left: [42, { id: 'f9', cause: 'budget', reason: 'x'.repeat(900), extra: true }],
+    });
+    state.effects.fix = [fixTo('tree-2', clean)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(1);
   });
 
   test('a fixer that leaves findings for any cause but the budget or the design is refused, and the run plans again rather than ending clean', async () => {
@@ -2029,7 +2133,7 @@ describe('review loop', () => {
     expect(after).toContain('forge:open');
     expect(after.some((entry) => entry.includes(':held:'))).toBe(false);
     leftReady(state);
-    expect(state.drafts[0]?.body).toContain('Open before merge: a person decides on this change');
+    expect(state.drafts[0]?.body).toContain('- A person decides on this change');
     expect(comments(state)[0]?.[1]).toStartWith(
       `My pull request ${pullLink} is ready for review. Open before merge: a person decides on it`,
     );
@@ -2199,13 +2303,10 @@ describe('a check only a person can run', () => {
     });
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
-      '**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)',
+      '**Open before merge.**\n\n- No live run against a real database server (src/store.ts)',
     );
-    expect(body).toContain('A reviewer must check what no check here could prove, because');
-    expect(body).not.toContain('Open before merge:');
-    expect(body).toContain(
-      'which my session cannot run: No live run against a real database server',
-    );
+    expect(body).not.toContain('?');
+    expect(body.split('No live run against a real database server')).toHaveLength(2);
     expect(state.stored.get('branch')).toMatchObject({
       vetting: {
         verdict: 'hold',
@@ -2294,7 +2395,7 @@ describe('a check only a person can run', () => {
       .parse(state.stored.get('branch')).vetting;
     expect(vetting.recommendation).toBe('ship');
     expect(state.log).toContain('agent:revet');
-    expect(vetting.question).toStartWith('Is the new index right? Can a person run this check');
+    expect(vetting.question).toStartWith('Is the new index right. A person runs this check');
     expect(vetting.question).toContain('No live run against a real database server');
   });
 
@@ -2315,7 +2416,7 @@ describe('a check only a person can run', () => {
     const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding')) ?? '';
     expect(fix).toContain('Double submit.');
     expect(fix).not.toContain('database server');
-    expect(state.drafts[0]?.body).toContain('**Checks a person must run.**');
+    expect(state.drafts[0]?.body).toContain('**Open before merge.**');
   });
 
   test('a check upheld in an earlier round stays named after a later round that does not raise it', async () => {
@@ -2401,9 +2502,7 @@ describe('a check only a person can run', () => {
     expect(driven.reached).not.toContain('held');
     expect(state.asked).toEqual([]);
     leftReady(state);
-    expect(state.edits.at(-1)?.body).toContain(
-      'Open before merge: a person decides on this change',
-    );
+    expect(state.edits.at(-1)?.body).toContain('- A person decides on this change');
     const told = `My pull request ${pullLink} is ready for review. Open before merge: a person decides on it`;
     expect(comments(state).some(([, text]) => text.startsWith(told))).toBe(true);
   });
@@ -2764,6 +2863,7 @@ describe('the bouncer', () => {
 
   test('a real defect outside the change is kept with its kind, never fixed, and named on the card and in the body under its own heading', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/legacy/date.ts');
     state.replies.review = JSON.stringify({
       findings: [{ id: 'f1', path: 'src/legacy/date.ts', summary: 'Double submit on Enter.' }],
     });
@@ -2794,6 +2894,7 @@ describe('the bouncer', () => {
 
   test('a defect the base commit already has is dropped as preexisting in a file the change touches, never fixed, and named as not caused by the change', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/button.ts');
     const before = {
       id: 'f1',
       kind: 'preexisting',
@@ -2812,9 +2913,14 @@ describe('the bouncer', () => {
     );
   });
 
-  test('a preexisting drop that does not name the base commit goes back to the bouncer once, then the finding is upheld and fixed', async () => {
+  test('a preexisting drop that names the base commit while no check fails there the same way in its file goes back to the bouncer once, then the finding is upheld and fixed', async () => {
     const state = world();
-    const before = { id: 'f1', kind: 'preexisting', reason: 'It was already broken.' };
+    failsOnBaseIn(state, 'src/other.ts');
+    const before = {
+      id: 'f1',
+      kind: 'preexisting',
+      reason: `\`bun test button\` fails the same way on ${base.slice(0, 7)}.`,
+    };
     state.replies.bounce = JSON.stringify({ upheld: [], dropped: [before], ...rated });
     state.effects.fix = [
       (next) => {
@@ -2831,8 +2937,55 @@ describe('the bouncer', () => {
     expect(fix).toContain('src/button.ts: Double submit on Enter.');
   });
 
+  test('a check failing on the base commit in a longer file name, such as src/button.tsx, is no proof for src/button.ts: the drop goes back once, then the finding is upheld and fixed', async () => {
+    const state = world();
+    failsOnBaseIn(state, 'src/button.tsx');
+    const before = { id: 'f1', kind: 'preexisting', reason: 'It fails the same way on the base.' };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [before], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(
+      state.prompts.filter((prompt) => prompt.includes('did not match the format')),
+    ).toHaveLength(1);
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain('src/button.ts: Double submit on Enter.');
+  });
+
+  test('a finding in a file the change does not touch is never dropped as unrelated while no check fails the same way there on the base commit: it goes back to the bouncer once, then is upheld and fixed', async () => {
+    const state = world();
+    failsOnBaseIn(state, 'src/other.ts');
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/legacy/date.ts', summary: 'The caller passes one argument.' },
+      ],
+    });
+    const elsewhere = { id: 'f1', kind: 'unrelated', reason: 'Code the change never calls.' };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [elsewhere], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const asked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('f1 is dropped without a kind');
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain('src/legacy/date.ts: The caller passes one argument.');
+    expect(comments(state)[0]?.[1] ?? '').not.toContain('outside this change');
+  });
+
   test('a finding in a file the change touches is never dropped as unrelated: it goes back to the bouncer once, then is upheld and fixed', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/button.ts');
     const elsewhere = { id: 'f1', kind: 'unrelated', reason: 'An older bug in this file.' };
     state.replies.bounce = JSON.stringify({ upheld: [], dropped: [elsewhere], ...rated });
     state.effects.fix = [
@@ -2853,6 +3006,7 @@ describe('the bouncer', () => {
 
   test('a finding whose path is written another way than a path the change touches is never dropped as unrelated', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/button.ts');
     state.replies.review = JSON.stringify({
       findings: [{ id: 'f1', path: './src//button.ts', summary: 'Double submit on Enter.' }],
     });
@@ -2887,8 +3041,9 @@ describe('the bouncer', () => {
     expect(fix).toContain('bouncer-f1 src/button.ts: The form resets before the submit ends.');
   });
 
-  test('a problem the bouncer found itself in a file the change does not touch is named as outside the change, never fixed', async () => {
+  test('a problem the bouncer found itself in a file the change does not touch, where a check fails the same way on the base commit, is named as outside the change, never fixed', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/legacy/date.ts');
     state.replies.bounce = JSON.stringify({
       upheld: ['f1'],
       dropped: [],
@@ -2916,6 +3071,37 @@ describe('the bouncer', () => {
     expect(state.drafts[0]?.body ?? '').toContain(
       'Real defects this change did not cause, not fixed here:\n- `src/legacy/date.ts`: The date is parsed in the wrong zone.',
     );
+  });
+
+  test('a problem the bouncer found itself in a file the change does not touch, with no check failing the same way there on the base commit, is upheld and reaches the fixer', async () => {
+    const state = world();
+    failsOnBaseIn(state, 'src/other.ts');
+    state.replies.bounce = JSON.stringify({
+      upheld: ['f1'],
+      dropped: [],
+      own: [
+        {
+          id: 'o1',
+          path: 'src/legacy/caller.ts',
+          severity: 'major',
+          summary: 'The caller still passes the old argument.',
+        },
+      ],
+      ...rated,
+    });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain(
+      'o1 src/legacy/caller.ts [major]: The caller still passes the old argument.',
+    );
+    expect(state.drafts[0]?.body ?? '').not.toContain('Real defects this change did not cause');
   });
 
   test('the bouncer upholds by id or by id with its evidence, and the evidence reaches the fixer', async () => {
@@ -3180,7 +3366,7 @@ describe('implementer accounting', () => {
       );
     expect(state.commits[0]?.message).toBe('Submit the form once per click');
     expect(state.drafts[0]?.body).toContain(
-      '**Notes from the implementer.** The Enter key now goes through the same guard.',
+      '\n\nThe Enter key now goes through the same guard.\n\n',
     );
   });
 
@@ -3200,9 +3386,7 @@ describe('implementer accounting', () => {
     expect(state.commits[0]?.message).toBe(
       'Submit the form once per click and guard the Enter key through the same',
     );
-    expect(state.drafts[0]?.body).toContain(
-      `**Notes from the implementer.** ${notes.slice(0, 1999)}\n`,
-    );
+    expect(state.drafts[0]?.body).toContain(`\n\n${notes.slice(0, 1999)}\n`);
   });
 
   test('the same work left undone twice ends the run declined instead of trying again', async () => {
@@ -4310,7 +4494,7 @@ describe('CI', () => {
     await drive(flow(state), state, team);
     expect(state.edits).toHaveLength(1);
     expect(state.edits[0]?.body).toContain(
-      "The repository's CI did not finish in the time this workspace allows. This is open before merge.",
+      "The repository's CI did not finish in the time this workspace allows.",
     );
     leftReady(state);
   });
@@ -4333,7 +4517,7 @@ describe('pull request body', () => {
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain('**Cause.** The button submits twice.\n\n');
     expect(body).toContain(
-      'The verifier rated it Low: The new test covers the only path that changed.',
+      '**Merge risk.**\n\n- Level: Low\n- The new test covers the only path that changed.',
     );
     expect(body).toContain(
       '<summary>Code review - 1 round: 0 fixed, 1 dropped</summary>\n\n1 review round: 0 findings upheld, 0 fixed, 1 dropped.',
@@ -4531,9 +4715,8 @@ describe('verify', () => {
     expect(reasked[0]).toContain('- question:');
     expect(reasked[0]).toContain('- recommendation:');
     expect(state.asked).toEqual([]);
-    expect(state.drafts[0]?.body).toContain(
-      'What to check: Is a charge sent again after a timeout',
-    );
+    expect(state.drafts[0]?.body).toContain('- A reviewer checks this change because');
+    expect(state.drafts[0]?.body).not.toContain('Is a charge sent again');
   });
 
   test('a change waiting for approval opens its pull request when a person answers ship, and ends when they answer stop', async () => {
@@ -4565,31 +4748,7 @@ describe('verify', () => {
     expect(state.asked[0]?.recommendation).toBe('ship');
   });
 
-  test('a change to a protected path parks on a person before any branch, naming the path', async () => {
-    const state = world();
-    state.project = { ...state.project, protected: ['src/**'] };
-    const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('hold');
-    expect(state.log).not.toContain('forge:branch');
-    expect(state.asked.map((entry) => entry.waitStep)).toEqual(['hold']);
-    expect(state.asked[0]?.prompt).toContain('protected');
-    expect(state.asked[0]?.prompt).toContain('src/button.ts');
-    expect(state.asked[0]?.prompt).not.toContain('tests/button.test.ts');
-    expect(state.asked[0]?.recommendation).toBe('ship');
-    expect(state.asked[0]?.prompt).toContain('I recommend: Open the pull request.');
-  });
-
-  test('a change to a protected path opens its pull request once a person answers ship', async () => {
-    const state = world();
-    state.project = { ...state.project, protected: ['src/**'] };
-    state.answers.push({ answer: 'ship' });
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(driven.reached).toContain('released');
-    expect(state.log).toContain('forge:open');
-  });
-
-  test('a protected path the question never showed is refused at the push, named alone', async () => {
+  test('a change to a protected path asks nobody: it pushes, opens its pull request ready for review, and names each protected path under Open before merge', async () => {
     const state = world();
     state.project = { ...state.project, protected: ['src/**', 'config/**'] };
     state.effects.vet = [
@@ -4598,14 +4757,35 @@ describe('verify', () => {
         next.tree = { ...next.tree, recorded: changed, changed };
       },
     ];
-    state.answers.push({ answer: 'ship' });
     const driven = await drive(flow(state), state, team);
-    expect(state.asked[0]?.prompt).toContain('src/button.ts');
-    expect(state.asked[0]?.prompt).not.toContain('config/override.toml');
-    expect(driven.failure).toMatchObject({ code: 'error_protected_path', kind: 'denied' });
-    expect(driven.failure?.message).toContain('config/override.toml');
-    expect(driven.failure?.message).not.toContain('src/button.ts');
-    expect(state.log).not.toContain('forge:commit');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).not.toContain('hold');
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:commit');
+    expect(state.open?.draft).toBe(false);
+    const body = state.edits.at(-1)?.body ?? '';
+    expect(body).toContain('- This change edits paths the project marks protected');
+    expect(body).toContain('src/button.ts');
+    expect(body).not.toContain('tests/button.test.ts,');
+  });
+
+  test('a plan that lists a protected path gets it edited and pushed, names it under Open before merge, and asks nobody', async () => {
+    const state = world();
+    state.project = { ...state.project, protected: ['src/**'] };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(state.commits.at(-1)?.files.map((file) => file.path)).toContain('src/button.ts');
+    const told = state.prompts.filter((prompt) =>
+      prompt.includes(
+        'This project marks these paths protected: src/**. Change one when the card needs it',
+      ),
+    );
+    expect(told.length).toBeGreaterThanOrEqual(3);
+    expect(state.prompts.some((prompt) => prompt.includes('Only a person changes'))).toBe(false);
+    const body = state.edits.at(-1)?.body ?? '';
+    expect(body).toContain('- This change edits paths the project marks protected');
+    expect(body).toContain('src/button.ts');
   });
 
   test('a project whose approvals ask for open_pr parks on a person before any branch, even when the verifier ships', async () => {
@@ -4616,9 +4796,7 @@ describe('verify', () => {
     expect(state.log).not.toContain('forge:branch');
     const said =
       'My checks ran on this change: unit passed. The test written for the fault, button, failed on the base commit, as it must.';
-    expect(state.asked.map((entry) => entry.prompt)).toEqual([
-      recommended(approvalQuestion(said).prompt, 'Open the pull request'),
-    ]);
+    expect(state.asked.map((entry) => entry.prompt)).toEqual([approvalQuestion(said).prompt]);
     expect(state.asked.map((entry) => entry.recommendation)).toEqual(['ship']);
   });
 
@@ -5415,7 +5593,7 @@ describe('evidence', () => {
     expect(state.drafts[0]?.body).toContain(section);
     expect(state.kept).toHaveLength(1);
     expect(state.asked.find((entry) => entry.waitStep === 'hold')?.prompt).toContain(
-      "The run's page has 1 file that shows the change. I recommend:",
+      "The run's page has 1 file that shows the change.",
     );
   });
 
@@ -5461,7 +5639,7 @@ describe('evidence', () => {
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     expect(state.asked.find((entry) => entry.waitStep === 'hold')?.prompt).toContain(
-      'The evidence from screens could not be collected. I recommend:',
+      'The evidence from screens could not be collected.',
     );
   });
 
@@ -5739,8 +5917,7 @@ describe('no question after implementation', () => {
     question: 'Is a charge sent again after a timeout safe for the payments service',
     recommendation: 'stop',
   });
-  const heldWhy =
-    'because the submit path also writes payments, and no check drove it. What to check: Is a charge sent again after a timeout safe for the payments service?';
+  const heldWhy = 'because the submit path also writes payments, and no check drove it.';
 
   test('a change held only for proof opens ready for review, says what a reviewer must check, asks nobody, and waits for the merge', async () => {
     const state = world();
@@ -5751,7 +5928,7 @@ describe('no question after implementation', () => {
     expect(state.asked).toEqual([]);
     leftReady(state);
     expect(driven.reached).toContain('merge');
-    const check = `A reviewer must check what no check here could prove, ${heldWhy}`;
+    const check = `- A reviewer checks this change ${heldWhy}`;
     expect(state.drafts[0]?.body).toContain(check);
     expect(state.edits.at(-1)?.body).toContain(check);
     expect(state.edits.at(-1)?.body).not.toContain('Open before merge:');
@@ -5891,7 +6068,7 @@ describe('no question after implementation', () => {
       leftReady(state);
       expect(state.asked).toEqual([]);
       expect(comments(state)[0]?.[0]).toBe(`comment:draft:${run}`);
-      expect(state.drafts[0]?.body).toContain('Open before merge: a person decides on this change');
+      expect(state.drafts[0]?.body).toContain('- A person decides on this change');
       expect(state.drafts[0]?.body).toContain('Double submit on Enter (src/button.ts)');
       expect(state.drafts[0]?.body).toContain(
         'Still open when the review stopped, not fixed:\n- `src/button.ts`: Double submit on Enter.',
@@ -5976,7 +6153,7 @@ describe('no question after implementation', () => {
     leftReady(state);
     expect(driven.reached).toContain('merge');
     expect(state.edits.at(-1)?.body).toContain(
-      'This repository has no CI and Edgar ran no checks, so nothing tested this change. This is open before merge.',
+      'This repository has no CI and Edgar ran no checks, so nothing tested this change.',
     );
     expect(comments(state).slice(0, -1)).toEqual([
       [
@@ -5985,7 +6162,7 @@ describe('no question after implementation', () => {
       ],
       [
         `comment:opened:${run}`,
-        `I opened a pull request for this: ${pullLink}. No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must. This repository has no CI, so nothing has tested it. It needs a review and a merge.`,
+        `Opened ${pullLink}. No check of mine ran on this change: the project lists none. The test written for the fault, button, failed on the base commit, as it must. This repository has no CI, so nothing has tested it.`,
       ],
     ]);
     expect(state.notified.map((entry) => entry.key)).toEqual(['pulls_ready']);
@@ -6023,23 +6200,18 @@ describe('no question after implementation', () => {
   });
 
   test('no question a run can still ask offers "Ship as it is"', async () => {
-    const protectedPath = world();
-    protectedPath.project = { ...protectedPath.project, protected: ['src/**'] };
     const approval = world();
     approval.project = { ...approval.project, approvals: ['open_pr'] };
-    const labels = [];
-    for (const state of [protectedPath, approval]) {
-      await drive(flow(state), state, team);
-      labels.push(...state.asked.flatMap((entry) => entry.options.map((option) => option.label)));
-    }
-    expect(labels).toEqual(['Open the pull request', 'Stop', 'Open the pull request', 'Stop']);
+    await drive(flow(approval), approval, team);
+    const labels = approval.asked.flatMap((entry) => entry.options.map((option) => option.label));
+    expect(labels).toEqual(['Open the pull request', 'Stop']);
   });
 
   test('the waits a run asked at before this release close when a deploy adopts it, and the rest still wait for a person', () => {
     const closing = flow(world()).steps.flatMap((step) =>
       step.kind === 'wait' && step.closesOnAdoption === true ? [step.name] : [],
     );
-    expect(closing).toEqual(['blocked', 'park', 'hold']);
+    expect(closing).toEqual(['plan-ask', 'blocked', 'park', 'hold']);
   });
 
   test('a run that waited at park before this release takes its one more round without a person', async () => {
@@ -6072,7 +6244,7 @@ describe('no question after implementation', () => {
     expect(stopped.failure?.code).toBe('error_flow_stopped');
   });
 
-  test('a run that waited at hold before this release opens its pull request without a person, unless a protected path or an approval still needs one', async () => {
+  test('a run that waited at hold before this release opens its pull request without a person, even for a protected path, unless an approval still needs one', async () => {
     const before = world();
     before.replies.vet = holding;
     await drive(flow(before), before, team);
@@ -6089,8 +6261,16 @@ describe('no question after implementation', () => {
     leftReady(state);
     const guarded = world();
     guarded.answers.push(null);
-    const protectedPath = { ...vetted, project: { ...vetted.project, protected: ['src/**'] } };
-    const still = await drive(flow(guarded), guarded, protectedPath, 'hold');
+    const protectedPath = world();
+    protectedPath.answers.push(null);
+    const touched = { ...vetted, project: { ...vetted.project, protected: ['src/**'] } };
+    expect(
+      (await drive(flow(protectedPath), protectedPath, touched, 'hold')).failure,
+    ).toBeUndefined();
+    expect(protectedPath.asked).toEqual([]);
+    expect(protectedPath.log).toContain('forge:open');
+    const approval = { ...vetted, project: { ...vetted.project, approvals: ['open_pr'] } };
+    const still = await drive(flow(guarded), guarded, approval, 'hold');
     expect(still.reached).toEqual(['hold', 'released', 'hold']);
     expect(still.waiting).toBe('hold');
     expect(guarded.asked).toEqual([]);
@@ -6332,6 +6512,7 @@ describe('every obstacle in the review loop leads on', () => {
 
   test('a real defect outside the change that the first plan found is still named on the card and in the body after the run plans again', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/legacy/date.ts');
     const legacy = {
       id: 'f2',
       path: 'src/legacy/date.ts',
@@ -6581,7 +6762,7 @@ describe('the verifier judges a held change again once CI passed', () => {
     leftReady(state);
     const body = state.edits[0]?.body ?? '';
     expect(body).toContain('nothing builds the image');
-    expect(body).toContain('Should a person build the image first');
+    expect(body).not.toContain('Should a person build the image first');
     expect(body).not.toContain('No check ran on this change');
   });
 
@@ -6839,7 +7020,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(driven.failure).toBeUndefined();
     expect(state.log).not.toContain('forge:toDraft');
     expect(state.edits.at(-1)?.body).toContain(
-      'A reviewer must check what no check here could prove, because the revision touches the payment retry',
+      '- A reviewer checks this change because the revision touches the payment retry',
     );
     expect(comments(state).some(([slot]) => slot.startsWith('comment:draft'))).toBe(false);
     expect(Drafted.parse(state.stored.get('watch')).marked).toBe('ready');
@@ -7155,9 +7336,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     leftReady(state);
-    expect(state.edits.at(-1)?.body).toContain(
-      'Open before merge: a person decides on this change',
-    );
+    expect(state.edits.at(-1)?.body).toContain('- A person decides on this change');
     const judged = Drafted.parse(state.stored.get('watch'));
     expect([judged.vetting.verdict, judged.unchecked, judged.marked]).toEqual([
       'hold',
@@ -7194,9 +7373,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
       leftOpen: [leftOpen],
     });
     expect(state.edits.at(-1)?.body).toContain('Double submit on Enter (src/button.ts)');
-    expect(state.edits.at(-1)?.body).toContain(
-      'Open before merge: a person decides on this change',
-    );
+    expect(state.edits.at(-1)?.body).toContain('- A person decides on this change');
     leftReady(state);
   });
 
@@ -7383,10 +7560,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(driven.failure).toBeUndefined();
     expect(state.log).not.toContain('forge:ready');
     expect(state.open?.draft).toBe(true);
-    expect(comments(state)).not.toContainEqual([
-      `comment:overrode-1:${run}`,
-      overrodeText(pullLink, 'draft'),
-    ]);
+    expect(comments(state).map(([slot]) => slot)).not.toContain(`comment:overrode-1:${run}`);
   });
 
   test("a run adopted from before Edgar kept its decision still sees a person's draft as theirs, from the decision its state reads, and leaves it a draft", async () => {
@@ -7449,7 +7623,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(state.log).not.toContain('forge:ready');
     expect(state.open?.draft).toBe(true);
     expect(state.edits.at(-1)?.body).toContain(
-      'A person made this pull request a draft after my last decision, so I left it as it is',
+      'A person changed how this pull request stands after my last decision, so I left it as it is',
     );
     expect(comments(state).map(([slot]) => slot)).not.toContain(`comment:overrode-2:${run}`);
   });
@@ -7568,11 +7742,7 @@ describe("one truth for Edgar's words about what ran", () => {
         opened: opened.includes(said),
         body: body.includes(said),
         vet: vet.includes(said),
-      }).toEqual({
-        opened: true,
-        body: true,
-        vet: true,
-      });
+      }).toEqual({ opened: true, body: true, vet: true });
       expect([opened, body, vet].some((text) => text.includes('My checks passed'))).toBe(false);
       expect(body).not.toContain('is gone after it');
     },
@@ -7944,8 +8114,8 @@ describe('the verifier judges the pushed head, with what CI reported on it', () 
     expect(kept).toHaveLength(1);
     const text = kept[0]?.[1] ?? '';
     expect(text).toContain(`My pull request ${pullLink} is ready for review. Open before merge:`);
-    expect(text).toContain('What to check: Did the transcript reader tests run?');
-    expect(state.edits.at(-1)?.body).toContain('Did the transcript reader tests run');
+    expect(text).not.toContain('?');
+    expect(state.edits.at(-1)?.body).not.toContain('Did the transcript reader tests run');
   });
 });
 
@@ -8447,9 +8617,7 @@ describe('what a comment asked Edgar to do itself, the run does once its gates p
     const state = await asked(held, { mark: 'ready' }, { ...held, leftOpen });
     leftReady(state);
     expect(Drafted.parse(state.stored.get('watch')).marked).toBe('ready');
-    expect(state.edits.at(-1)?.body).toContain(
-      'Open before merge: a person decides on this change',
-    );
+    expect(state.edits.at(-1)?.body).toContain('- A person decides on this change');
   });
 
   test("a person's ask to mark ready never lifts CI that stopped", async () => {

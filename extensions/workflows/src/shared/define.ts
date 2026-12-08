@@ -157,8 +157,8 @@ export function personWait<I, O>(
 }
 
 /**
- * Builds a person wait a deploy closes: adopting a run that waits in it ends the wait with no answer, so the step after it gets null and goes on by the rules of the release that adopted it, which asks nobody at `blocked` or `park`, and at `hold` only for a protected path or an approval.
- * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one: then drop `blocked` and `park`, and make `hold` a plain person wait again.
+ * Builds a person wait a deploy closes: adopting a run that waits in it ends the wait with no answer, so the step after it gets null and goes on by the rules of the release that adopted it, which asks nobody at `plan-ask`, `blocked` or `park`, and at `hold` only for an approval.
+ * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one: then drop `plan-ask`, `blocked` and `park`, and make `hold` a plain person wait again.
  * @param name The step name.
  * @param stage The stage.
  * @param input The state the run waits with.

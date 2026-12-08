@@ -1,0 +1,3 @@
+### Fixed
+
+- A review no longer sets aside a defect as "not caused by this change" only because it is in a file the change does not touch, or because the reason names the base commit. A change can break a file it does not touch, for example a caller of a function whose signature it changed. A defect now counts as not caused by the change only when one of the project's checks fails the same way on the base commit and names that file among its failing lines there. Without that proof the defect stays open and is fixed in the run, or, on a person's pull request, reported to its author. See [the card stages](docs/concepts/workflows.md).

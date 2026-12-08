@@ -4,7 +4,7 @@ import { commandName, shellTools } from './wrappers';
 /** What a rule does with a call that matches it. */
 export type Effect = 'allow' | 'ask' | 'deny';
 
-/** Path globs relative to a root, such as a project's protected paths in its slot. */
+/** Path globs relative to a root, such as a project's never_edit paths in its slot. */
 export interface PathGlobs {
   readonly root: string;
   readonly globs: readonly string[];

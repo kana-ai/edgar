@@ -37,7 +37,6 @@ import {
   ciStoppedText,
   closedText,
   heldText,
-  overrodeText,
   openedText,
   partEndedText,
   pullLink,
@@ -421,7 +420,7 @@ export async function cycled(
   key: CallKey,
 ): Promise<Result<DraftedState, CallFailure>> {
   if (settled(state.ci)) return ok(state);
-  const project = await current(ports, context, state, signal);
+  const project = await current(ports, context, state);
   if (!project.ok) return project;
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
@@ -1221,15 +1220,7 @@ export async function watched(
       context,
       state,
       event,
-      [heldText(link, vetting.riskReason, vetting.question), ...outside].join('\n\n'),
-    );
-  if (state.overrode !== undefined)
-    await comment(
-      ports,
-      context,
-      state,
-      `overrode-${state.handed ?? 0}` as const,
-      overrodeText(link, state.overrode),
+      [heldText(link, vetting.riskReason), ...outside].join('\n\n'),
     );
   const kept = await adopted(ports, context, state, undefined);
   const told = await announce(ports, context, kept, kept.marked ?? decisionOf(kept));
