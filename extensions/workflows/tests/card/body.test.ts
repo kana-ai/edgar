@@ -370,7 +370,7 @@ describe('pullText', () => {
       ],
     });
     expect(body).toContain(
-      "**Decisions before the plan.**\n\n- Which tar should the image keep? Remove npm from the image (Edgar's own recommendation; nobody was asked)\n- Ship before the release? Ship it (a person decided)",
+      '**Decisions before the plan.**\n\n- Remove npm from the image\n- Ship it A person decided this.',
     );
     expect(pullText(input).body).not.toContain('Decisions before the plan');
   });

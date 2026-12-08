@@ -1535,7 +1535,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>, sameTree: boolean): s
     ...liftLines(state, recordedRuns(state, sameTree)),
     `A dependency version the change writes must be a release that exists in its registry, and an open range such as >1.2.3 written over a pin is never a fix: list either as untested and choose "hold", unless a passing check's report shows it installed that exact version.`,
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
-    'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
+    'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": in one plain sentence, what a reviewer checks before the merge, written as a statement and never as a question, and "recommendation": "ship" or "stop", what you would do.',
     decisionRule,
     ...(state.project.ci === 'none'
       ? [

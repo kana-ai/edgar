@@ -749,14 +749,14 @@ function partLines(parts: BodyInput['parts']): string[] {
 }
 
 /**
- * One line per question the planner asked before the plan, with its answer and who gave it.
+ * One plain line per decision taken before the plan, and who took it.
  * @param decisions The decisions, oldest first.
- * @returns The lines, none when nothing was asked.
+ * @returns The lines, none when nothing was decided.
  */
 function decisionLines(decisions: BodyInput['decisions']): string[] {
   return decisions.map(
     (decision) =>
-      `- ${plain(decision.question)} ${plain(decision.answer)} (${decision.by === 'edgar' ? "Edgar's own recommendation; nobody was asked" : 'a person decided'})`,
+      `- ${plain(decision.answer)}${decision.by === 'edgar' ? '' : ' A person decided this.'}`,
   );
 }
 

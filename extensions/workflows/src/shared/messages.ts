@@ -530,7 +530,7 @@ export function partEndedText(
   done: string,
 ): string {
   const why = cutAtWord(ended.reason, 600);
-  return `Another part of this change, in ${ended.project}, ended ${ended.ending} without a pull request: ${sentence(why)} ${sentence(done)} Check whether this change is still needed before you merge it, or close it.`;
+  return `Another part of this change, in ${ended.project}, ended ${ended.ending} without a pull request: ${sentence(why)} ${sentence(done)} This change may no longer be needed.`;
 }
 
 /**

@@ -169,9 +169,8 @@ describe("the planner's question is settled by Edgar, never asked", () => {
     expect(replanned).toContain(
       'Question: The newest npm cannot run the fixed tar. Which should I do? I recommend removing npm from the image.\nDecision: Remove npm from the image (Edgar took its own recommendation; no person was asked)',
     );
-    expect(state.drafts[0]?.body).toContain(
-      "Remove npm from the image (Edgar's own recommendation; nobody was asked)",
-    );
+    expect(state.drafts[0]?.body).toContain('- Remove npm from the image\n');
+    expect(state.drafts[0]?.body).not.toContain('nobody was asked');
     const vet = state.prompts.find((prompt) => prompt.includes('list what no check proved')) ?? '';
     expect(vet).toContain('Edgar took these options itself, without asking a person');
     expect(vet).toContain('Remove npm from the image');

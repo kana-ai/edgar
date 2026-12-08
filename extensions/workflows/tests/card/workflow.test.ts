@@ -2380,7 +2380,7 @@ describe('a check only a person can run', () => {
       .parse(state.stored.get('branch')).vetting;
     expect(vetting.recommendation).toBe('ship');
     expect(state.log).toContain('agent:revet');
-    expect(vetting.question).toStartWith('Is the new index right? Can a person run this check');
+    expect(vetting.question).toStartWith('Is the new index right. A person runs this check');
     expect(vetting.question).toContain('No live run against a real database server');
   });
 
