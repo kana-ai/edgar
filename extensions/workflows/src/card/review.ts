@@ -194,6 +194,24 @@ interface Scope {
 }
 
 /**
+ * Lists a defect the bouncer found itself in a file a card's change does not touch as outside the change, so it is named and never fixed in the run; a person's pull request keeps every one.
+ * shortcut: judged by file, not by line, since stored hunks count base lines and a finding's line is on the new side; judge by line once rounds keep the new side's ranges.
+ * @param finding The bouncer's own finding.
+ * @returns The drop.
+ */
+function untouchedOwn(finding: z.infer<typeof Finding>): {
+  finding: z.infer<typeof Finding>;
+  reason: string;
+  kind: 'unrelated';
+} {
+  return {
+    finding,
+    reason: 'The bouncer found it in a file the change does not touch.',
+    kind: 'unrelated',
+  };
+}
+
+/**
  * Names the bouncer's own findings apart from the reviewer's: one whose id a reviewer finding has is renamed `bouncer-<id>`.
  * @param state The state with the reviewer's findings.
  * @param verdicts The bouncer's verdicts.
@@ -422,7 +440,10 @@ export async function bounced(
   const { value: verdicts, state } = read.value;
   const scope = scopeOf(state, verdicts, evidenced);
   const { kept, evidence, drops } = sortedVerdicts(verdicts, evidenced, scope);
-  const own = ownFindings(state, verdicts);
+  const found = ownFindings(state, verdicts);
+  const own = found.filter(
+    (finding) => state.context !== undefined || scope.touched.has(segments(finding.path)),
+  );
   const marked = new Map(verdicts.upheld.flatMap(upheldPersonCheck));
   const severities = new Map(verdicts.upheld.flatMap(upheldSeverity));
   const confirmed = [
@@ -439,7 +460,8 @@ export async function bounced(
   ];
   const dropped = state.findings
     .filter((finding) => !kept.has(finding.id))
-    .map((finding) => ({ finding, ...(drops.get(finding.id) ?? { reason: unjudged }) }));
+    .map((finding) => ({ finding, ...(drops.get(finding.id) ?? { reason: unjudged }) }))
+    .concat(found.filter((finding) => !own.includes(finding)).map(untouchedOwn));
   const risk = { level: verdicts.risk, reason: verdicts.riskReason };
   return ok({ ...state, ...apart(confirmed), dropped, unreviewed: null, risk });
 }

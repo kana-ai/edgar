@@ -2858,7 +2858,7 @@ describe('the bouncer', () => {
     });
     const disproved = { id: 'f1', kind: 'disproved', reason: 'The guard stops it.' };
     const twin = { id: 'f2', kind: 'duplicate', reason: 'Same root cause.', of: 'f1' };
-    const own = [{ id: 'f1', path: 'src/form.ts', summary: 'The form resets early.' }];
+    const own = [{ id: 'f1', path: 'src/button.ts', summary: 'The form resets early.' }];
     state.replies.bounce = JSON.stringify({
       upheld: [],
       dropped: [disproved, twin],
@@ -3001,12 +3001,45 @@ describe('the bouncer', () => {
     state.replies.bounce = JSON.stringify({
       upheld: [],
       dropped: [{ id: 'f1', kind: 'unreproduced', reason: 'Could not reproduce.' }],
-      own: [{ id: 'f1', path: 'src/form.ts', summary: 'The form resets before the submit ends.' }],
+      own: [
+        { id: 'f1', path: 'src/button.ts', summary: 'The form resets before the submit ends.' },
+      ],
       ...rated,
     });
     await drive(flow(state), state, team);
     const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
-    expect(fix).toContain('bouncer-f1 src/form.ts: The form resets before the submit ends.');
+    expect(fix).toContain('bouncer-f1 src/button.ts: The form resets before the submit ends.');
+  });
+
+  test('a problem the bouncer found itself in a file the change does not touch is named as outside the change, never fixed', async () => {
+    const state = world();
+    state.replies.bounce = JSON.stringify({
+      upheld: ['f1'],
+      dropped: [],
+      own: [
+        {
+          id: 'o1',
+          path: 'src/legacy/date.ts',
+          severity: 'major',
+          summary: 'The date is parsed in the wrong zone.',
+        },
+      ],
+      ...rated,
+    });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain('src/button.ts: Double submit on Enter.');
+    expect(fix).not.toContain('wrong zone');
+    expect(state.drafts[0]?.body ?? '').toContain(
+      'Real defects this change did not cause, not fixed here:\n- `src/legacy/date.ts`: The date is parsed in the wrong zone.',
+    );
   });
 
   test('the bouncer upholds by id or by id with its evidence, and the evidence reaches the fixer', async () => {
