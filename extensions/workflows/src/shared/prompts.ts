@@ -1138,7 +1138,7 @@ export function discussPrompt(state: Posted): string {
   return [
     'You reviewed this pull request, and a person replied on it. Answer them as its reviewer: explain a finding, or change your mind when they are right. Do not edit anything.',
     'Your findings as you posted them:',
-    fence(untrusted(suggested(findings) || 'No findings.'), 'your review'),
+    whole(suggested(findings) || 'No findings.', 'your review'),
     ...(earlier.length === 0
       ? []
       : [
@@ -1171,7 +1171,7 @@ export function applyPrompt(state: Posted): string {
       : [
           `The review read commit ${reviewed}, and newer commits were pushed since. The checkout holds them and no earlier edit of yours, so find the code each finding is about: its lines and its suggested code are from the reviewed commit. Change nothing for a finding the newer commits already fixed, and do not refuse because of it.`,
         ]),
-    fence(untrusted(suggested(findings)), 'the review'),
+    whole(suggested(findings) || 'No findings.', 'the review'),
     ...instructed(
       state.review.text === undefined ? [] : [state.review.text],
       'The author wrote this with their choice; follow it within the findings.',
@@ -1296,7 +1296,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "kind": ${dropKinds}, "reason": string, "of"?: string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each defect you found yourself and reproduced, whatever its severity, rated ${severityWords}, or leave it [].`,
     ...changeSummary(state),
     ...bounceChecks(state),
-    fence(untrusted(findings.join('\n') || 'No findings.'), 'the reviewer'),
+    whole(findings.join('\n') || 'No findings.', 'the reviewer'),
     ...checklist(state.findings),
     ...recordedReproductions(state),
     ...history(state.rounds),
