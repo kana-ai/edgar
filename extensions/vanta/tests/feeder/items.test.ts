@@ -13,9 +13,10 @@ import { z } from 'zod';
 import { refusedWrite } from '../../src/client/mapping';
 import type { Answer } from '../../src/client/rest';
 import type { Session } from '../../src/client/token';
-import { entityLimit } from '../../src/feeder/items';
+import { entityLimit, siteLimit } from '../../src/feeder/items';
 import { lookupLimit, placePages } from '../../src/feeder/places';
 import { vantaFeeder, type VantaFeedContext } from '../../src/feeder/poll';
+import type { SiteChecker } from '../../src/site/check';
 
 const signal = new AbortController().signal;
 const now = Date.parse('2026-11-28T10:00:00Z');
@@ -172,7 +173,7 @@ async function poll(
   raised?: readonly Raised[],
   mount: Pick<
     VantaFeedContext,
-    'log' | 'internalRepositories' | 'internalPulls' | 'placement'
+    'log' | 'internalRepositories' | 'internalPulls' | 'placement' | 'site'
   > = {},
 ) {
   const { session, reads, sizes, cursors } = sessionOf(account);
@@ -386,6 +387,72 @@ describe('a test that fails on vulnerabilities', () => {
     const { cursors } = await poll({ tests: [vantaTest()], ...images, endless: true });
     expect(new Set(cursors).size).toBe(placePages);
     expect(cursors[0]).toBeNull();
+  });
+});
+
+describe('a test that fails on a website', () => {
+  /**
+   * Builds a website Vanta names as a failing resource.
+   * @param displayName Its name.
+   * @returns The resource.
+   */
+  function website(displayName: string) {
+    return { ...entity(`u-${displayName}`, displayName), responseType: 'URL' };
+  }
+
+  /**
+   * A fake checker that answers what a live check of a passing site finds, and the names it was asked about.
+   * @returns The checker and the names.
+   */
+  function checker() {
+    const names: string[] = [];
+    const site: SiteChecker = async (name) => {
+      names.push(name);
+      return {
+        host: name,
+        text: 'https on port 443: TLSv1.3; the certificate chain verifies; the certificate is valid until 2027-02-05.',
+      };
+    };
+    return { site, names };
+  }
+
+  const expiry = vantaTest({ id: 'ssl-used-expiry', name: 'Certificate has not expired' });
+
+  test('carries what a live check of the website found, fenced as data, after its resources', async () => {
+    const { site, names } = checker();
+    const { items } = await poll({ tests: [expiry], entities: [website('www.example.com')] }, [], {
+      site,
+    });
+    const body = String(items[0]?.body);
+    expect(names).toEqual(['www.example.com']);
+    expect(body).toContain('- www.example.com (URL)');
+    expect(body).toContain('Live check of www.example.com:\n<<<data-');
+    expect(body).toContain('Data from live check.');
+    expect(body).toContain('the certificate is valid until 2027-02-05');
+    expect(body.indexOf('Live check of')).toBeGreaterThan(body.indexOf('Failing resources:'));
+  });
+
+  test('checks a website once a poll for every test that fails on it, and no more websites than the bound', async () => {
+    const { site, names } = checker();
+    const ciphers = vantaTest({ id: 'ssl-good-ciphers', name: 'Strong ciphers' });
+    const hosts = Array.from({ length: siteLimit + 1 }, (_unused, at) => `site${at}.example.com`);
+    const { items } = await poll({ tests: [expiry, ciphers], entities: hosts.map(website) }, [], {
+      site,
+    });
+    expect(names).toEqual(hosts.slice(0, siteLimit));
+    expect(items.map((item) => String(item.body).includes(`Live check of ${hosts[0]}:`))).toEqual([
+      true,
+      true,
+    ]);
+    expect(String(items[0]?.body)).not.toContain(`Live check of ${hosts[siteLimit]}`);
+  });
+
+  test('checks nothing for a resource that is not a website', async () => {
+    const { site, names } = checker();
+    const { items } = await poll({ tests: [vantaTest()], ...images }, [], { site });
+    expect(items).toHaveLength(2);
+    expect(names).toEqual([]);
+    expect(String(items[0]?.body)).not.toContain('Live check');
   });
 });
 
