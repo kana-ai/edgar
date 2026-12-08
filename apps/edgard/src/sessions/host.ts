@@ -165,10 +165,31 @@ function preparedUnit(
     properties,
   );
   if (!unit.ok) return unit;
-  const { write, share } = dependencies.effects;
+  const written = writtenFiles(dependencies.effects, unit.value.environmentFile, {
+    slot,
+    searchPath,
+  });
+  return written.ok ? unit : written;
+}
+
+/**
+ * Writes a session's environment file, private, and in a slot the session home's login profiles, shared, as `profilesOf` says; the first write that fails stops the rest.
+ * @param effects The host effects.
+ * @param environmentFile The environment file.
+ * @param session The slot, empty for none, and the session's PATH.
+ * @returns Nothing, or `error_session_environment_unwritable`.
+ */
+function writtenFiles(
+  effects: Pick<HostEffects, 'write' | 'share'>,
+  environmentFile: { readonly path: string; readonly text: string },
+  session: { readonly slot: string; readonly searchPath: string },
+): Result<void, Problem> {
+  const { slot, searchPath } = session;
   const files = [
-    { ...unit.value.environmentFile, put: write },
-    ...(slot === '' ? [] : profilesOf(slot, searchPath).map((file) => ({ ...file, put: share }))),
+    { ...environmentFile, put: effects.write },
+    ...(slot === ''
+      ? []
+      : profilesOf(slot, searchPath).map((file) => ({ ...file, put: effects.share }))),
   ];
   for (const { path, text, put } of files) {
     const written = put(path, text);
@@ -177,7 +198,7 @@ function preparedUnit(
         problem(errors, 'error_session_environment_unwritable', { path, reason: written.error }),
       );
   }
-  return unit;
+  return ok(undefined);
 }
 
 /**
