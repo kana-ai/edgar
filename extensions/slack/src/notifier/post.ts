@@ -88,7 +88,7 @@ async function updateOf(
 }
 
 /**
- * Writes an ask's text: one that asks again says so in one line naming whoever answered last, and a first ask names at most the first twenty people it is for, before the card.
+ * Writes an ask's text: one that asks again says so in one line naming whoever answered last, and a first ask tags at most the first twenty people it is for in the line that asks.
  * @param notice The ask.
  * @param people The mount's accounts.
  * @param signal Cancels the lookups.

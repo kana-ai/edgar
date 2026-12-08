@@ -14,7 +14,10 @@ import { rendered, webLink, type Mail, type MailLink } from './html';
 
 /** What a question mail says in place of where to answer, since a reply to a mail is not read. */
 export const mailAnswer =
-  'A reply to this mail is not read. Answer on the card, the pull request, chat or the run page; I use the first answer.';
+  'Replies to this mail are not read. The card, the pull request, chat and the run page take answers.';
+
+/** The recommended answer a question's full text names, which a mail never shows. */
+const recommendation = /I recommend: [^.]*\./g;
 
 /** What a mail says before its links: its subject and its paragraphs. */
 interface Content {
@@ -154,18 +157,17 @@ function updateLine(update: QuestionUpdate): string {
 }
 
 /**
- * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review leads with the same headline, says on whose behalf, by name, and a pull request that stays a draft says so, and a done review shows its merge risk and ends with what the review did.
+ * Picks a mail's subject and paragraphs for each kind of notice; a ready pull request or a done review leads with the same headline, says on whose behalf, by name, and a done review shows its merge risk and ends with what the review did.
  * @param notice The notice.
  * @returns The subject and paragraphs.
  */
 function contentOf(notice: Notice): Content {
   switch (notice.kind) {
     case 'pulls_ready': {
-      const head = notice.draft === true ? 'Draft' : 'Ready for review';
       const name = headline(notice.card, readyWords(notice));
       const asker = notice.behalf === undefined ? 'somebody' : personName(notice.behalf);
       const behalf = asker === 'somebody' ? '' : `On behalf of ${asker}.`;
-      return { subject: `${head}: ${name}`, paragraphs: [name, behalf] };
+      return { subject: `Ready for review: ${name}`, paragraphs: [name, behalf] };
     }
     case 'review_done': {
       const name = headline(notice.card, readyWords(notice));
@@ -179,16 +181,16 @@ function contentOf(notice: Notice): Content {
     case 'question':
     case 'ask':
       return {
-        subject: `Question: ${headline(notice.card, titled(notice.card))}`,
+        subject: `Requires a human: ${headline(notice.card, titled(notice.card))}`,
         paragraphs: [
           headline(notice.card, titled(notice.card)),
-          notice.question.replaceAll(answerWhere, '').trim(),
+          notice.question.replaceAll(answerWhere, '').replace(recommendation, '').trim(),
           mailAnswer,
         ],
       };
     case 'declined':
       return {
-        subject: `Needs a person: ${cardName(notice.card)}`,
+        subject: `Requires a human: ${cardName(notice.card)}`,
         paragraphs: [cardName(notice.card), notice.reason],
       };
     case 'ended':
@@ -199,7 +201,10 @@ function contentOf(notice: Notice): Content {
     case 'question_update':
       return { subject: 'Update on a question', paragraphs: [updateLine(notice.update)] };
     case 'health':
-      return { subject: `EDGAR: ${healthWords[notice.state]}`, paragraphs: [notice.summary] };
+      return {
+        subject: `EDGAR needs a look: ${healthWords[notice.state]}`,
+        paragraphs: [notice.summary],
+      };
     default:
       notice satisfies never;
       throw new Error('unreachable');

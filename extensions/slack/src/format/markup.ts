@@ -80,14 +80,12 @@ function pullLabel(url: string): string {
 }
 
 /**
- * Lists the pull requests one bullet each, in merge order, each marked a draft when it stays one.
+ * Lists the pull requests one bullet each, in merge order.
  * @param pulls The pull requests.
- * @param draft Whether they stay drafts.
  * @returns The bullets, one per line.
  */
-export function pullBullets(pulls: readonly NoticePull[], draft = false): string {
-  const mark = draft ? ' (draft)' : '';
-  return pulls.map((pull) => `• ${link(pull.url, escaped(pullLabel(pull.url)))}${mark}`).join('\n');
+export function pullBullets(pulls: readonly NoticePull[]): string {
+  return pulls.map((pull) => `• ${link(pull.url, escaped(pullLabel(pull.url)))}`).join('\n');
 }
 
 /**

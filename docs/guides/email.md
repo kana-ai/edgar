@@ -9,17 +9,17 @@ The `email` extension sends EDGAR's notices by email, through SendGrid, and fill
 - Each mail has the same headline as the chat message, as its subject after the state and as its first line: the card's key, then the kind of change and the summary for a ready pull request or a review done, whose summary is its pull request's title, or the title for a question, then the source in lower case. It also has the summary, question or reason, and a review done shows its merge risk, as the chat message does, and ends with what the review did. It has a line "On behalf of" with the person's name when a person asked for the card, and the pull request links, and a link to the original finding when a feeder wrote one. A title that arrived as JSON is read as [Titles that arrive as JSON](../concepts/work-items-and-runs.md#titles-that-arrive-as-json) says. It links the run's page when `edgard` has `EDGAR_WEB_URL` set. See [Environment variables](../reference/environment.md#edgard).
 - It sends plain text and html, with every value escaped in the html.
 - With Slack mounted too, each notice goes where the reporting table sends it, each mount with its own retries, so one failing never sends the other twice.
-- It only sends. Answers by email are not heard, and a question mail says so in its last line: answer on the card or the pull request, in chat such as Slack, with `edgar answer`, or in the web console. The first answer counts.
+- It only sends. Answers by email are not heard, and a question mail says so in its last line: "Replies to this mail are not read. The card, the pull request, chat and the run page take answers." `edgar answer` works too. A question mail's subject starts with `Requires a human:`, as does a card only a person can resolve, and its text leaves out the recommended answer. A pull request that stays a draft is mailed as any other ready pull request, under `Ready for review:`.
 
 ### Health notices
 
 Some states nobody notices by watching a queue. With `health` in `on`, the default, EDGAR mails the ones a person must fix. Slack never posts them in a channel.
 
-| State       | Subject                                             |
-| ----------- | --------------------------------------------------- |
-| `unhealthy` | `EDGAR: Unhealthy`                                  |
-| `test`      | `EDGAR: Test email`                                 |
-| `key`       | `EDGAR: A model key of yours is refused or limited` |
+| State       | Subject                                                          |
+| ----------- | ---------------------------------------------------------------- |
+| `unhealthy` | `EDGAR needs a look: Unhealthy`                                  |
+| `test`      | `EDGAR needs a look: Test email`                                 |
+| `key`       | `EDGAR needs a look: A model key of yours is refused or limited` |
 
 When each is sent:
 
