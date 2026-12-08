@@ -59,7 +59,7 @@ async function journal(
 /**
  * Reads why a run was cancelled.
  * @param run The run.
- * @returns Whether its card was closed, and whether quietly.
+ * @returns Who cancelled it, and whether quietly.
  */
 async function why(run: RunId): Promise<Cancelled> {
   const read = await transaction(fresh.database, async (open) => ok(await cancelledOf(open, run)));
@@ -76,7 +76,7 @@ async function aRun(): Promise<RunId> {
 }
 
 describe('cancelledOf', () => {
-  test('a step that declined the run is no closed card, whoever is in its journal', async () => {
+  test('a step that declined the run cancelled it, whoever is in its journal', async () => {
     const run = await aRun();
     await fresh.database
       .updateTable('runs')
@@ -86,10 +86,10 @@ describe('cancelledOf', () => {
       .where('id', '=', run)
       .execute();
     await journal(run, { n: 900, type: 'run_cancelled', kind: 'feeder', id: 'tracker', data: {} });
-    expect(await why(run)).toEqual({ closed: false, quiet: false });
+    expect(await why(run)).toEqual({ by: 'step', quiet: false });
   });
 
-  test('a member who cancelled the run is no closed card', async () => {
+  test('a member who cancelled the run is its canceller', async () => {
     const ed = await personNamed('Ed');
     const run = await aRun();
     await journal(run, {
@@ -99,7 +99,7 @@ describe('cancelledOf', () => {
       id: ed,
       data: { reason: 'no longer needed' },
     });
-    expect(await why(run)).toEqual({ closed: false, quiet: false });
+    expect(await why(run)).toEqual({ by: 'member', quiet: false });
   });
 
   test('a member who stopped a running run is the canceller, not the worker that stopped it after', async () => {
@@ -113,10 +113,10 @@ describe('cancelledOf', () => {
       id: 'worker-1',
       data: { step: 'plan' },
     });
-    expect(await why(run)).toEqual({ closed: false, quiet: false });
+    expect(await why(run)).toEqual({ by: 'member', quiet: false });
   });
 
-  test('a feeder that cancelled the run closed its card where it came from', async () => {
+  test('a feeder that cancelled the run did so because its card was closed where it came from', async () => {
     const run = await aRun();
     await journal(run, {
       n: 900,
@@ -125,7 +125,7 @@ describe('cancelledOf', () => {
       id: 'tracker',
       data: { reason: 'The card was closed upstream.' },
     });
-    expect(await why(run)).toEqual({ closed: true, quiet: false });
+    expect(await why(run)).toEqual({ by: 'feeder', quiet: false });
   });
 
   test('a member who asked to stop a running run quietly is read as quiet, whoever stopped it after', async () => {
@@ -148,7 +148,7 @@ describe('cancelledOf', () => {
     expect((await why(run)).quiet).toBe(true);
   });
 
-  test('a run with no canceller is no closed card', async () => {
-    expect(await why(await aRun())).toEqual({ closed: false, quiet: false });
+  test('a run with no member or feeder in its journal was cancelled by the engine', async () => {
+    expect(await why(await aRun())).toEqual({ by: 'engine', quiet: false });
   });
 });

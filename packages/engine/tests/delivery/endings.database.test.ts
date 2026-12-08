@@ -4,7 +4,7 @@ import { jsonb, transaction } from '@edgar/database';
 import { freshDatabase, type FreshDatabase } from '@edgar/database/harness';
 import { sql } from 'kysely';
 import { z } from 'zod';
-import { endedText, tellEnded } from '../../src/delivery/endings';
+import { endedText, tellCancelled, tellEnded } from '../../src/delivery/endings';
 import { cancelRun } from '../../src/store/cancel';
 import { append } from '../../src/store/guard';
 import type { Fence } from '../../src/store/leases';
@@ -542,7 +542,12 @@ describe('tellEnded on a team card whose feed moves its cards', () => {
       .select('project_id')
       .where('id', '=', fence.runId)
       .executeTakeFirstOrThrow();
-    const statuses = { working: 'In Progress', waiting: 'Waiting', done: 'Done' };
+    const statuses = {
+      working: 'In Progress',
+      review: 'In Review',
+      waiting: 'Waiting',
+      done: 'Done',
+    };
     const card = `card-${crypto.randomUUID()}`;
     await database()
       .insertInto('feeds')
@@ -642,6 +647,61 @@ describe('tellEnded on a team card whose feed moves its cards', () => {
       return ok(undefined);
     });
     expect(await movedOf(run)).toBeUndefined();
+  });
+
+  /**
+   * Asks for a running run's cancel as the canceller does, then stops it as its holder does, which tells the cancel.
+   * @param run The run.
+   * @param by Who asked for the cancel.
+   * @param quiet Whether the canceller asked that no one be told.
+   * @returns Once told.
+   */
+  async function cancelled(
+    run: RunId,
+    by: { readonly kind: 'member' | 'feeder'; readonly id: string },
+    quiet: boolean,
+  ): Promise<void> {
+    const asked = await transaction(database(), (open) =>
+      cancelRun(open, run, by, release, { reason: 'stopped', ...(quiet ? { quiet } : {}) }),
+    );
+    expect(asked.ok).toBe(true);
+    await transaction(database(), async (open) => {
+      await tellCancelled(open, run);
+      return ok(undefined);
+    });
+  }
+
+  test('moves the card of a run a member cancelled quietly from review back to working, with no word to anyone', async () => {
+    const run = await onBoard('team', true, 'review');
+    await cancelled(run, { kind: 'member', id: 'gil' }, true);
+    expect(await movedOf(run)).toEqual({ state: 'In Progress', assignee: undefined });
+    expect(await toldOf(database(), run)).toEqual({ comments: [], notices: [] });
+  });
+
+  test('moves the card of a run a member cancelled to waiting, with the member who asked for it, as a stopped run does', async () => {
+    const run = await onBoard('team', true, 'review');
+    await cancelled(run, { kind: 'member', id: 'gil' }, false);
+    expect(await movedOf(run)).toEqual({ state: 'Waiting', assignee: 'person' });
+  });
+
+  test('leaves alone the card of a run a feeder cancelled because its card was closed where it came from', async () => {
+    const run = await onBoard('team', true, 'review');
+    await cancelled(run, { kind: 'feeder', id: 'tracker' }, false);
+    expect(await movedOf(run)).toEqual({ state: 'In Review', assignee: undefined });
+  });
+
+  test('leaves alone the card of a run a step declined, whose step moved the card itself', async () => {
+    const run = await onBoard('team', true, 'review');
+    await database()
+      .updateTable('runs')
+      .set({ failure: jsonb({ code: 'error_flow_declined' }) })
+      .where('id', '=', run)
+      .execute();
+    await transaction(database(), async (open) => {
+      await tellCancelled(open, run);
+      return ok(undefined);
+    });
+    expect(await movedOf(run)).toEqual({ state: 'In Review', assignee: undefined });
   });
 });
 
