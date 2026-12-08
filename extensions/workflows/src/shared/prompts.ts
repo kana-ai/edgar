@@ -1456,9 +1456,10 @@ function partOutcomeLines(state: z.infer<typeof Reviewed>): string[] {
 /**
  * The verify prompt, with the card, the plan, the diff stat, the sentence that says what Edgar's checks ran, each check with its command and verdict, the implementer's test with its base result, the bouncer's risk, every review round with the bouncer's evidence and why it dropped what it dropped, the evidence collected, how the other parts of a change across repositories stand, and, with no CI, the rule to hold code no check reaches.
  * @param state The reviewed state.
+ * @param sameTree Whether the checkout is the tree the last review round and Edgar's checks read, so runs recorded there can lift a check only a person can run.
  * @returns The prompt.
  */
-export function vetPrompt(state: z.infer<typeof Reviewed>): string {
+export function vetPrompt(state: z.infer<typeof Reviewed>, sameTree: boolean): string {
   const round = state.rounds.at(-1);
   const commands = new Map(state.project.checks.map((check) => [check.name, check.run]));
   const checks = state.verify.checks.map(
@@ -1480,7 +1481,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     ...refused(state, earlierRefusal),
     ...instructed(state.instructions),
     ...ownDecisions(state),
-    ...liftLines(state, recordedRuns(state, state.stopped === undefined)),
+    ...liftLines(state, recordedRuns(state, sameTree)),
     'A dependency version the change writes must be a release that exists in its registry, and an open range such as >1.2.3 written over a pin is never a fix: list either as untested and choose "hold".',
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
     'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',

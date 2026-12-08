@@ -118,43 +118,21 @@ export async function vetted(
   if (!read.ok) return read;
   if (read.value instanceof Jump) return ok(read.value);
   const { value: answer, state } = read.value;
-  const vetting = vouched(answer, recordedRuns(state, state.stopped === undefined));
+  const vetting = vouched(answer, recordedRuns(state, true));
   return cleared(ports, context, { ...state, vetting: stoppedHeld(vetting, state) });
 }
 
 /**
- * Holds a card run's verdict for what its review left open when the loop stopped short of clean with no blocker left, as heldOpen says, so the pull request stays a draft that names each finding; a run whose loop came out clean keeps its verdict.
+ * Holds a card run's verdict for what its review left open when the loop stopped short of clean with no blocker left, as heldOpen says, so the pull request stays a draft that names each finding: the verdict keeps what is left open, so the hold is never read as one only for proof; a run whose loop came out clean keeps its verdict.
  * @param vetting The verifier's verdict, or the one with the vet stage off.
  * @param state The reviewed state.
  * @returns The verdict.
  */
 export function stoppedHeld(
-  vetting: z.infer<typeof VetReply>,
+  vetting: z.infer<typeof Vetting>,
   state: z.infer<typeof Reviewed>,
-): z.infer<typeof VetReply> {
-  return state.stopped === undefined ? vetting : replyOf(heldOpen(vetting, state, state.stopped));
-}
-
-/**
- * The verdict as the gate before the branch reads it: a hold always names its question and the answer recommended.
- * @param vetting The verdict.
- * @returns The verdict as a verifier's reply.
- */
-export function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
-  const { leftOpen: _leftOpen, question, recommendation, ...rest } = vetting;
-  if (rest.verdict === 'ship')
-    return {
-      ...rest,
-      verdict: 'ship',
-      ...(question === undefined ? {} : { question }),
-      ...(recommendation === undefined ? {} : { recommendation }),
-    };
-  return {
-    ...rest,
-    verdict: 'hold',
-    question: question ?? 'Should a person check this change before the merge?',
-    recommendation: recommendation ?? 'stop',
-  };
+): z.infer<typeof Vetting> {
+  return state.stopped === undefined ? vetting : heldOpen(vetting, state, state.stopped);
 }
 
 /**
@@ -167,7 +145,7 @@ export function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetRep
 export async function cleared(
   ports: CardPorts,
   context: LocalContext,
-  next: z.infer<typeof Vetted> & { readonly vetting: z.infer<typeof VetReply> },
+  next: z.infer<typeof Vetted>,
 ): Promise<
   Result<z.infer<typeof Vetted> | Jump<'evidence' | 'ended', z.infer<typeof Vetted>>, CallFailure>
 > {

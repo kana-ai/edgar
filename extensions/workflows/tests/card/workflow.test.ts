@@ -5398,6 +5398,7 @@ describe('no question after implementation', () => {
       expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(3);
       expect(state.drafts).toHaveLength(1);
       expect(state.log).not.toContain('forge:ready');
+      expect(state.asked.filter((question) => question.waitStep === 'held')).toHaveLength(1);
       expect(comments(state)[0]?.[0]).toBe(`comment:draft:${run}`);
       expect(state.drafts[0]?.body).toContain('Double submit on Enter (src/button.ts)');
       expect(state.drafts[0]?.body).toContain(

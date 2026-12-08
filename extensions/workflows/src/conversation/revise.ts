@@ -81,7 +81,7 @@ import { runChecks } from '../verdicts/verify';
 import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
 import { cardAgents, cardAnswers } from '../card/catalog';
 import { afterFix, afterRound, FixAnswer } from '../card/loop';
-import { cleared, heldOpen, replyOf, unvetted, VetReply, vouched } from '../card/vetting';
+import { cleared, heldOpen, unvetted, VetReply, vouched } from '../card/vetting';
 import { blocking, recordedRuns } from '../verdicts/review';
 import { gate, type ApprovableStage } from '../card/settings';
 import { refused } from '../card/implement';
@@ -849,6 +849,37 @@ async function clearedRevision(
   return ok(new Jump(next.value.goto === 'ended' ? 'replied' : 'commit', revised.value));
 }
 
+/**
+ * The verdict as card.to-pr's clearance reads it: a hold always names its question and the answer recommended.
+ * @param vetting The verdict.
+ * @returns The verdict as a verifier's reply.
+ */
+function replyOf(vetting: z.infer<typeof Vetting>): z.infer<typeof VetReply> {
+  const { leftOpen: _leftOpen, question, recommendation, ...rest } = vetting;
+  if (rest.verdict === 'ship')
+    return {
+      ...rest,
+      verdict: 'ship',
+      ...(question === undefined ? {} : { question }),
+      ...(recommendation === undefined ? {} : { recommendation }),
+    };
+  return {
+    ...rest,
+    verdict: 'hold',
+    question: question ?? 'Should a person check this change before the merge?',
+    recommendation: recommendation ?? 'stop',
+  };
+}
+
+/**
+ * The verify prompt of a revision: a loop that stopped short of clean keeps the fixer's edits, so the tree the push sends is not the one its last round read, and runs recorded there lift nothing.
+ * @param state The reviewed state.
+ * @returns The prompt.
+ */
+function revisionVetPrompt(state: z.infer<typeof Reviewed>): string {
+  return vetPrompt(state, state.stopped === undefined);
+}
+
 /** What card.revise reads of whether anybody was told of the revised run's pull request yet; a run from before this was kept was told when it opened. */
 const ToldParent = z.object({ unannounced: z.boolean().exactOptional() });
 
@@ -1274,7 +1305,7 @@ function loopEndSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
       jumps: ['vet', 'commit', 'replied', 'hold'],
       run: (context, state) => vetStarted(ports, context, state),
     }),
-    agentStep('vet', pushStage, cardAgents.verify, Reviewed, vetPrompt),
+    agentStep('vet', pushStage, cardAgents.verify, Reviewed, revisionVetPrompt),
     carry(
       'vetted',
       pushStage,

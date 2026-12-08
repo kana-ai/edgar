@@ -617,7 +617,7 @@ function vetSteps(ports: CardPorts): readonly Step<unknown, unknown>[] {
       evidenceSeconds,
     ),
     ...gateSteps(ports, 'vet'),
-    agentStep('vet', 6, cardAgents.verify, Reviewed, vetPrompt),
+    agentStep('vet', 6, cardAgents.verify, Reviewed, (state) => vetPrompt(state, true)),
     carry(
       'vetted',
       6,

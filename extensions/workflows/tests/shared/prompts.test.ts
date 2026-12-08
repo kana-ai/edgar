@@ -700,7 +700,7 @@ describe('every judge reads the whole review history', () => {
     const first = { ...rounds[0], upheld: [], dropped: [disproved] };
     const evidence = 'Pressed Enter twice: two requests.';
     const second = { ...rounds[0], round: 2, upheld: [{ ...plain, evidence }], dropped: [] };
-    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: [first, second] }));
+    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: [first, second] }), true);
     expect(prompt).toContain(
       `Round 1:\n- dropped f9 go.sum: Hashes written without a download. Why: ${disproved.reason}`,
     );
@@ -723,7 +723,7 @@ describe('every judge reads the whole review history', () => {
         evidence: evidenceOf(round),
       })),
     }));
-    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: [first, ...upholding] }));
+    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: [first, ...upholding] }), true);
     expect(prompt).toContain(
       `- dropped f9 go.sum: Hashes written without a download. Why: ${disproved.reason}`,
     );
@@ -737,7 +737,7 @@ describe('every judge reads the whole review history', () => {
 
   test('each round lists what it dropped and what waits for a person before what it upheld', () => {
     const { diff: _diff, rounds, ...verified } = reviewable();
-    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds }));
+    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds }), true);
     const dropped = prompt.indexOf('- dropped f2 ');
     expect([dropped > 0, dropped < prompt.indexOf('- upheld f1 ')]).toEqual([true, true]);
   });
@@ -750,7 +750,7 @@ describe('every judge reads the whole review history', () => {
       upheld: [{ ...plain, evidence: long }],
       dropped: [{ finding: { ...plain, id: 'f2' }, reason: long }],
     };
-    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: [round] }));
+    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: [round] }), true);
     const why = /Why: (word[ a-z]*)/.exec(prompt)?.[1] ?? '';
     const said = /Evidence: (word[ a-z]*)/.exec(prompt)?.[1] ?? '';
     expect([why.length > 900, why.length <= 1000]).toEqual([true, true]);
@@ -760,7 +760,7 @@ describe('every judge reads the whole review history', () => {
   test('the note says only what the rounds hold: no evidence or drop rule when nothing carried evidence or was dropped', () => {
     const { diff: _diff, rounds, ...verified } = reviewable();
     const round = { ...rounds[0], dropped: [] };
-    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: [round] }));
+    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: [round] }), true);
     expect(prompt).toContain(
       'The review rounds so far, oldest first. An upheld finding went to the fixer.',
     );
@@ -780,7 +780,7 @@ describe('every judge reads the whole review history', () => {
         reason,
       })),
     }));
-    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: many }));
+    const prompt = vetPrompt(Reviewed.parse({ ...verified, rounds: many }), true);
     expect(prompt).toContain('- dropped r6f4 ');
     expect(prompt).not.toContain('- dropped r1f1 ');
     expect(prompt).toMatch(/Older rounds left out: \d+\./);
@@ -881,7 +881,7 @@ describe('what people said reaches every agent of card.to-pr', () => {
       review: reviewPrompt(state),
       bounce: bouncePrompt(Findings.parse({ ...verified, findings: [plain] })),
       fix: fixPrompt(Reviewed.parse(verified)),
-      vet: vetPrompt(Reviewed.parse(verified)),
+      vet: vetPrompt(Reviewed.parse(verified), true),
       revet: revetPrompt(drafted(verified)),
       repair: repairPrompt(drafted(verified)),
       'catch-up': catchUpPrompt(drafted(verified)),

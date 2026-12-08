@@ -91,18 +91,16 @@ type RunSources = {
 };
 
 /**
- * Tells whether a pull request's head is still the tree the last review round and Edgar's checks read: no CI fix, catch-up or hand-over pushed since, and the review loop ended clean.
- * @param state The CI fixes, catch-ups and hand-overs pushed, and why the review loop stopped short, if it did.
+ * Tells whether a card run's pull request head is still the tree the last review round and Edgar's checks read: no CI fix, catch-up or hand-over pushed since. A card run whose review loop stopped short of clean ships the tree its last round read, as `restored` puts back after a fixer's refusal, so the stop changes nothing here.
+ * @param state The CI fixes, catch-ups and hand-overs pushed.
  * @returns Whether runs recorded there still speak for the head.
  */
 export function reviewedTree(state: {
   readonly repairs: number;
   readonly catchUp: { readonly count: number };
   readonly handed?: number | undefined;
-  readonly stopped?: string | undefined;
 }): boolean {
-  const pushed = state.repairs > 0 || state.catchUp.count > 0 || state.handed !== undefined;
-  return !pushed && state.stopped === undefined;
+  return state.repairs === 0 && state.catchUp.count === 0 && state.handed === undefined;
 }
 
 /**

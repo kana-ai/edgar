@@ -1148,7 +1148,8 @@ export async function watched(
   }
   const { vetting } = state;
   const event = state.handed === undefined ? 'draft' : (`draft-${state.handed}` as const);
-  if (stopped !== null) await comment(ports, context, state, event, stoppedText(state, link, stopped));
+  if (stopped !== null)
+    await comment(ports, context, state, event, stoppedText(state, link, stopped));
   else if (vetting.verdict === 'hold' && decisionOf(state) === 'draft')
     await comment(
       ports,
