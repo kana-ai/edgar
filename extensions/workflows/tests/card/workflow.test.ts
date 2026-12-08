@@ -3411,7 +3411,7 @@ describe('implementer retry', () => {
     });
   });
 
-  test('a check whose command is missing ends the run at once with no repair round', async () => {
+  test('a check whose program the host lacks neither ends the run nor asks for a repair: the change goes on unproved', async () => {
     const state = world();
     state.verifyExit = {
       exitCode: 127,
@@ -3419,11 +3419,12 @@ describe('implementer retry', () => {
       output: 'bash: line 1: bun: command not found',
     };
     const driven = await drive(flow(state), state, team);
-    expect(driven.failure?.code).toBe('error_check_command_missing');
-    expect(driven.reached.slice(-3)).toEqual(['verify', 'checked', 'ended']);
+    const after = driven.reached.indexOf('checked');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached[after + 1]).not.toBe('hear-implement');
+    expect(driven.reached.slice(after)).toContain('opened');
     expect(state.log.filter((entry) => entry === 'agent:implement')).toHaveLength(1);
-    expect(state.asked).toEqual([]);
-    expect(comments(state).map(([slot]) => slot)).toEqual([`comment:ended:${run}`]);
+    expect(state.stored.get('checked')).not.toHaveProperty('refusal');
   });
 
   test('a run that gets no slot environment fails its verify with that problem, not with the checks it could not run', async () => {
@@ -3465,14 +3466,13 @@ describe('implementer retry', () => {
     expect(state.asked).toEqual([]);
   });
 
-  test("a check whose command is missing keeps each check's verdict, exit code and seconds in verify's output", async () => {
+  test("a check whose command is missing keeps each check's verdict, exit code and seconds in verify's output, under an unproved whole", async () => {
     const state = world();
     state.verifyExit = { exitCode: 127, timedOut: false, seconds: 0 };
     await drive(flow(state), state, team);
     expect(state.stored.get('checked')).toMatchObject({
-      refusal: { code: 'error_check_command_missing' },
       verify: {
-        verdict: 'unavailable',
+        verdict: 'unproved',
         checks: [{ name: 'unit', verdict: 'unavailable', exitCode: 127, seconds: 0 }],
       },
     });
