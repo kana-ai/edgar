@@ -29,7 +29,7 @@ export type CiState =
       readonly checks: readonly string[];
     };
 
-/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran with the lines a check failing on the base commit too fails with there, the base proof, the review rounds, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk with the checks only a person can run, which a verdict from before them lacks, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, the pull request's head with the newest head the pictures are known to show, absent before the pull request opened, whether the project turns review off, the decisions before the plan, why the pull request stays a draft and what to check when the verifier held it, or null, and the other pull requests a reviewer reads beside it: the one closed without merging that made the same change, when a person asked for it again after it closed, one closed without merging that changed some of the same lines differently, one the run waited for that merged first, and the open ones that change some of the same lines differently, which the run waited for until the wait ran out. */
+/** What a pull request's title and body are built from: the plan, the card's title, the checks, the CI, the sentence that says what Edgar's checks ran with the lines a check failing on the base commit too fails with there, the base proof, the review rounds, the real defects outside the change carried across a plan sent back, what the verifier found no check proved, the issue it closes in its own repository, or null, the other cards of its batch, the diff lines past which the body calls it a large change, off at 0, the implementer's notes, or null, why no test fails on the base commit, or null, triage's reason as the cause, the verifier's risk with the checks only a person can run, which a verdict from before them lacks, the card the title and the first line name, when the repository is private, the other parts of a change across repositories, what the evidence providers gave, and the address their kept images are linked under, or null, the pull request's head with the newest head the pictures are known to show, absent before the pull request opened, whether the project turns review off, the decisions before the plan, why the pull request stays a draft and what to check when the verifier held it, or null, and the other pull requests a reviewer reads beside it: the one closed without merging that made the same change, when a person asked for it again after it closed, one closed without merging that changed some of the same lines differently, one the run waited for that merged first, and the open ones that change some of the same lines differently, which the run waited for until the wait ran out. */
 export interface BodyInput {
   readonly plan: Plan;
   readonly cardTitle: UntrustedText;
@@ -39,6 +39,7 @@ export interface BodyInput {
   readonly test: { readonly name: string } | null;
   readonly proof: 'fails_on_base' | 'not_a_bug';
   readonly rounds: readonly RoundFacts[];
+  readonly outsideDefects?: readonly Finding[];
   readonly untested: readonly { readonly what: string; readonly why: string }[];
   readonly closes: number | null;
   readonly alsoFixes: readonly { readonly title: UntrustedText; readonly url?: string }[];
@@ -363,15 +364,16 @@ function fixedOf(rounds: readonly RoundFacts[]): Finding[] {
 
 /**
  * Reads what the review rounds did: the findings fixed, the ones still open, the ones the bouncer dropped with their kinds, the real defects found outside the change, the line for a review that did not read the final version, and how many rounds read the change.
- * @param rounds The review rounds, oldest first.
+ * @param input The review rounds, oldest first, and the real defects outside the change carried across a plan sent back.
  * @returns The facts.
  */
-function reviewFacts(rounds: readonly RoundFacts[]): ReviewFacts {
+function reviewFacts(input: Pick<BodyInput, 'rounds' | 'outsideDefects'>): ReviewFacts {
+  const { rounds } = input;
   return {
     fixed: fixedOf(rounds),
     open: rounds.at(-1)?.upheld ?? [],
     dropped: rounds.flatMap((round) => round.dropped).filter((entry) => entry.kind !== 'unrelated'),
-    outside: outsideFindings(rounds),
+    outside: outsideFindings(input),
     unread: unreadLines(rounds),
     read: rounds.filter((round) => round.unreviewed === null).length,
   };
@@ -457,7 +459,7 @@ function reviewSummary(facts: ReviewFacts, off: boolean): string {
 }
 
 /** What the review rounds of a change were, and whether its project turns review off. */
-type ReviewInput = Pick<BodyInput, 'rounds' | 'reviewOff'>;
+type ReviewInput = Pick<BodyInput, 'rounds' | 'reviewOff' | 'outsideDefects'>;
 
 /**
  * The review's summary and its lines, which its fold in the body and its comment on the pull request both show, so the two never tell a reviewer different things.
@@ -468,7 +470,7 @@ function reviewParts(input: ReviewInput): {
   readonly summary: string;
   readonly lines: string[];
 } {
-  const facts = reviewFacts(input.rounds);
+  const facts = reviewFacts(input);
   return {
     summary: `Code review - ${reviewSummary(facts, input.reviewOff)}`,
     lines: reviewLines(facts, input.reviewOff),

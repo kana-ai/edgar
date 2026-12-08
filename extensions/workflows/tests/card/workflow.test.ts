@@ -5934,6 +5934,33 @@ describe('every obstacle in the review loop leads on', () => {
     expect(replanned).toContain('My last fix brought the code back to an earlier version');
   });
 
+  test('a real defect outside the change that the first plan found is still named on the card and in the body after the run plans again', async () => {
+    const state = world();
+    const legacy = {
+      id: 'f2',
+      path: 'src/legacy/date.ts',
+      summary: 'The date is parsed in local time.',
+    };
+    state.replies.review = JSON.stringify({
+      findings: [{ id: 'f1', path: 'src/button.ts', summary: 'Double submit on Enter.' }, legacy],
+    });
+    const elsewhere = { id: 'f2', kind: 'unrelated', reason: 'Code the change never calls.' };
+    const bounce = JSON.stringify({ upheld: ['f1'], dropped: [elsewhere], ...rated });
+    state.replies.bounce = bounce;
+    state.effects.fix = [fixTo('tree-1', bounce)];
+    state.effects.plan = [() => undefined, replansClean()];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:plan')).toHaveLength(2);
+    expect(state.log).toContain('forge:ready');
+    const opened = comments(state)[0]?.[1] ?? '';
+    expect(opened).toContain('- The date is parsed in local time (src/legacy/date.ts)');
+    const body = state.drafts[0]?.body ?? '';
+    expect(body).toContain(
+      'Real defects found outside this change, not fixed here:\n- `src/legacy/date.ts`: The date is parsed in local time.',
+    );
+  });
+
   test('a review that finds the same problems again after a fix plans again', async () => {
     const state = world();
     state.replies.bounce = upheld;

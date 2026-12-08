@@ -210,7 +210,7 @@ export async function released(
   const found = problem(errors, 'error_flow_stopped', {
     question: 'the question about the unproven change',
   });
-  const outside = outsideText(outsideFindings(state.value.rounds));
+  const outside = outsideText(outsideFindings(state.value));
   return ok(
     await halted(ports, context, state.value, [stoppedText, ...outside].join('\n\n'), found),
   );

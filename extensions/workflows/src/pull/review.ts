@@ -475,7 +475,7 @@ function foundText(
       : [
           `${ids} ${named.length === 1 ? 'is' : 'are'} in code this pull request calls but does not change, so I did not change ${named.length === 1 ? 'it' : 'them'} on your branch.`,
         ]),
-    ...outsideText(outsideFindings(state.rounds)),
+    ...outsideText(outsideFindings(state)),
   ];
 }
 

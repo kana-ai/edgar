@@ -17,7 +17,7 @@ import {
   noWork,
 } from '../shared/state';
 import { current, teamOnly } from './guards';
-import { personFindings } from '../verdicts/review';
+import { outsideFindings, personFindings } from '../verdicts/review';
 import { halted } from './tracker';
 import { carried, Reply, reread } from '../shared/reply';
 
@@ -81,7 +81,7 @@ function triagedOf(state: z.infer<typeof Triaged>): z.infer<typeof Triaged> {
 }
 
 /**
- * Sends the plan back to the planner with what the run learned, in the same checkout, so the next plan builds on the work already there, keeping every check only a person can run that a review upheld, so the new plan's change is still held for them; the run plans again at most `maxReplans` times, for every reason together.
+ * Sends the plan back to the planner with what the run learned, in the same checkout, so the next plan builds on the work already there, keeping every check only a person can run that a review upheld, so the new plan's change is still held for them, and every real defect outside the change the bouncer found, so the card and the pull request still name it; the run plans again at most `maxReplans` times, for every reason together.
  * @param state A state past the checkout, whose plan goes back.
  * @param reason What the run learned, which the planner reads.
  * @returns The triaged state for the planner, or undefined once the run planned again as often as it may.
@@ -95,7 +95,13 @@ export function replanOf(
   const { plan, slot, asked, instructions } = state;
   const replan = { reason, previous: plan.summary, slot, asked, instructions, count };
   const personChecks = personFindings(state);
-  return { ...triagedOf(state), replan, ...(personChecks.length === 0 ? {} : { personChecks }) };
+  const outsideDefects = outsideFindings(state);
+  return {
+    ...triagedOf(state),
+    replan,
+    ...(personChecks.length === 0 ? {} : { personChecks }),
+    ...(outsideDefects.length === 0 ? {} : { outsideDefects }),
+  };
 }
 
 /** What the implementer answers: the test it added, what of the plan it left undone, a commit message and notes for the pull request, or why the plan is wrong. */
