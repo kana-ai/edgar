@@ -126,6 +126,17 @@ function failingCi(): World['checks'] {
 }
 
 /**
+ * Makes the project's check fail the same way on the change and on the base commit, with a failing line that names a file, so the base commit shows a defect there.
+ * @param state The world.
+ * @param path The file the failing line names.
+ */
+function failsOnBaseIn(state: World, path: string): void {
+  const red = { exitCode: 1, timedOut: false, output: `Error: ${path}:3 fails to parse` };
+  state.verifyExit = red;
+  state.baseline = red;
+}
+
+/**
  * Lists the comments a run owed on the card, by slot and text.
  * @param state The world.
  * @returns Each comment's slot and text, in order.
@@ -2852,6 +2863,7 @@ describe('the bouncer', () => {
 
   test('a real defect outside the change is kept with its kind, never fixed, and named on the card and in the body under its own heading', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/legacy/date.ts');
     state.replies.review = JSON.stringify({
       findings: [{ id: 'f1', path: 'src/legacy/date.ts', summary: 'Double submit on Enter.' }],
     });
@@ -2882,6 +2894,7 @@ describe('the bouncer', () => {
 
   test('a defect the base commit already has is dropped as preexisting in a file the change touches, never fixed, and named as not caused by the change', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/button.ts');
     const before = {
       id: 'f1',
       kind: 'preexisting',
@@ -2900,9 +2913,14 @@ describe('the bouncer', () => {
     );
   });
 
-  test('a preexisting drop that does not name the base commit goes back to the bouncer once, then the finding is upheld and fixed', async () => {
+  test('a preexisting drop that names the base commit while no check fails there the same way in its file goes back to the bouncer once, then the finding is upheld and fixed', async () => {
     const state = world();
-    const before = { id: 'f1', kind: 'preexisting', reason: 'It was already broken.' };
+    failsOnBaseIn(state, 'src/other.ts');
+    const before = {
+      id: 'f1',
+      kind: 'preexisting',
+      reason: `\`bun test button\` fails the same way on ${base.slice(0, 7)}.`,
+    };
     state.replies.bounce = JSON.stringify({ upheld: [], dropped: [before], ...rated });
     state.effects.fix = [
       (next) => {
@@ -2919,8 +2937,35 @@ describe('the bouncer', () => {
     expect(fix).toContain('src/button.ts: Double submit on Enter.');
   });
 
+  test('a finding in a file the change does not touch is never dropped as unrelated while no check fails the same way there on the base commit: it goes back to the bouncer once, then is upheld and fixed', async () => {
+    const state = world();
+    failsOnBaseIn(state, 'src/other.ts');
+    state.replies.review = JSON.stringify({
+      findings: [
+        { id: 'f1', path: 'src/legacy/date.ts', summary: 'The caller passes one argument.' },
+      ],
+    });
+    const elsewhere = { id: 'f1', kind: 'unrelated', reason: 'Code the change never calls.' };
+    state.replies.bounce = JSON.stringify({ upheld: [], dropped: [elsewhere], ...rated });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const asked = state.prompts.filter((prompt) => prompt.includes('did not match the format'));
+    expect(asked).toHaveLength(1);
+    expect(asked[0]).toContain('f1 is dropped without a kind');
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain('src/legacy/date.ts: The caller passes one argument.');
+    expect(comments(state)[0]?.[1] ?? '').not.toContain('outside this change');
+  });
+
   test('a finding in a file the change touches is never dropped as unrelated: it goes back to the bouncer once, then is upheld and fixed', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/button.ts');
     const elsewhere = { id: 'f1', kind: 'unrelated', reason: 'An older bug in this file.' };
     state.replies.bounce = JSON.stringify({ upheld: [], dropped: [elsewhere], ...rated });
     state.effects.fix = [
@@ -2941,6 +2986,7 @@ describe('the bouncer', () => {
 
   test('a finding whose path is written another way than a path the change touches is never dropped as unrelated', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/button.ts');
     state.replies.review = JSON.stringify({
       findings: [{ id: 'f1', path: './src//button.ts', summary: 'Double submit on Enter.' }],
     });
@@ -2975,8 +3021,9 @@ describe('the bouncer', () => {
     expect(fix).toContain('bouncer-f1 src/button.ts: The form resets before the submit ends.');
   });
 
-  test('a problem the bouncer found itself in a file the change does not touch is named as outside the change, never fixed', async () => {
+  test('a problem the bouncer found itself in a file the change does not touch, where a check fails the same way on the base commit, is named as outside the change, never fixed', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/legacy/date.ts');
     state.replies.bounce = JSON.stringify({
       upheld: ['f1'],
       dropped: [],
@@ -3004,6 +3051,37 @@ describe('the bouncer', () => {
     expect(state.drafts[0]?.body ?? '').toContain(
       'Real defects this change did not cause, not fixed here:\n- `src/legacy/date.ts`: The date is parsed in the wrong zone.',
     );
+  });
+
+  test('a problem the bouncer found itself in a file the change does not touch, with no check failing the same way there on the base commit, is upheld and reaches the fixer', async () => {
+    const state = world();
+    failsOnBaseIn(state, 'src/other.ts');
+    state.replies.bounce = JSON.stringify({
+      upheld: ['f1'],
+      dropped: [],
+      own: [
+        {
+          id: 'o1',
+          path: 'src/legacy/caller.ts',
+          severity: 'major',
+          summary: 'The caller still passes the old argument.',
+        },
+      ],
+      ...rated,
+    });
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({ upheld: [], dropped: [], ...rated });
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding'));
+    expect(fix).toContain(
+      'o1 src/legacy/caller.ts [major]: The caller still passes the old argument.',
+    );
+    expect(state.drafts[0]?.body ?? '').not.toContain('Real defects this change did not cause');
   });
 
   test('the bouncer upholds by id or by id with its evidence, and the evidence reaches the fixer', async () => {
@@ -6414,6 +6492,7 @@ describe('every obstacle in the review loop leads on', () => {
 
   test('a real defect outside the change that the first plan found is still named on the card and in the body after the run plans again', async () => {
     const state = world();
+    failsOnBaseIn(state, 'src/legacy/date.ts');
     const legacy = {
       id: 'f2',
       path: 'src/legacy/date.ts',
