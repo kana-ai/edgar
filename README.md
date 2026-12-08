@@ -31,7 +31,7 @@ A card goes through these stages. Each agent stage is its own session, in its ow
 | **Implement**        | Makes the change on its own branch, `edgar/<run id>`.                                                                     |
 | **Verify**           | Runs your project's checks.                                                                                               |
 | **Review**           | A reviewer reads the change, a second agent tests each finding, and a fixer applies the real ones.                        |
-| **Pull request**     | Lists what no check proved, then pushes the branch and opens a draft pull request.                                        |
+| **Pull request**     | Lists what no check proved, then pushes the branch and opens a pull request ready for review.                             |
 | **CI**               | Waits for your CI, fixes a check that fails, then marks the pull request ready.                                           |
 | **Merge and deploy** | Waits up to 14 days for a person to merge or close the pull request; EDGAR never merges. It can then wait for the deploy. |
 

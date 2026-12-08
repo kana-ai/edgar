@@ -64,7 +64,7 @@ function forgeWith(log: Forge['log']): Forge {
     commit: unused,
     pull: unused,
     findPull: unused,
-    openDraft: unused,
+    open: unused,
     checks: unused,
     rerun: unused,
     ready: unused,

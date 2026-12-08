@@ -27,7 +27,7 @@ A reader who only wants to run EDGAR reads `edgar-quickstart` and nothing else.
 - EDGAR is a self-hosted engineer for software teams, written in TypeScript on Bun.
 - Feeders read work items (tracker cards, issues, log incidents) into a Postgres-backed engine that runs durable workflows, such as `card.to-pr`.
 - Agent steps run coding agents in sandboxed sessions that have no network but a model proxy and a registry tunnel for package installs.
-- Remote steps on the host push branches and open draft pull requests; a person always merges.
+- Remote steps on the host push branches and open pull requests ready for review; a person always merges.
 - When EDGAR needs a decision, it asks a person in chat or in the web console, with options and a recommendation.
 
 ## When to use

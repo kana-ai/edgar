@@ -67,7 +67,7 @@ export const FixAnswer = z.union([
 ]);
 
 /**
- * Decides after verify: a checkout that did not hold its base commit goes back to a fresh checkout of the base, keeping the plan; an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then stays a draft that says so; a change that asks for a dependency version no registry has goes back to the implementer once with the facts, and a second such refusal in a row ends the run declined with them; any other refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
+ * Decides after verify: a checkout that did not hold its base commit goes back to a fresh checkout of the base, keeping the plan; an empty change goes back to the planner, and ends declined once the run planned again as often as it may; a check whose program is missing tells the card and ends the run, and checks that fail on the base commit too fail the run as temporary, since no code change can fix either; a verified change no review round recorded yet goes first to the check for another change that already makes it, and any verified change then to review's stage settings, also when no check ran at all, neither the project's nor a CI's, since its pull request then names that as open before merge; a change that asks for a dependency version no registry has goes back to the implementer once with the facts, and a second such refusal in a row ends the run declined with them; any other refusal goes back to the implementer, unless it makes no progress on the one before, or the run spent the attempts `max_attempts` allows, which sends the plan back to the planner with the refusal, and ends the run declined with the refusal on the card once the run planned again as often as it may; nobody is asked.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The verified or refused state.
@@ -296,7 +296,7 @@ async function stuck(
 }
 
 /**
- * Tells whether a loop that stopped short of clean still ships, since only a blocker blocks shipping: the run planned again as often as it may, and its last review read the change and upholds no blocker, so what is left goes to the verifier listed as open on a held draft instead of ending the run. A review round stops on the tree the checks ran on; a fixer's refusal ships only the tree the last round saved, as `restored` puts back.
+ * Tells whether a loop that stopped short of clean still ships, since only a blocker blocks shipping: the run planned again as often as it may, and its last review read the change and upholds no blocker, so what is left goes to the verifier, listed as open before merge on a pull request ready for review, instead of ending the run. A review round stops on the tree the checks ran on; a fixer's refusal ships only the tree the last round saved, as `restored` puts back.
  * @param state The reviewed state.
  * @returns Whether the change goes on to the evidence before the verifier.
  */
@@ -557,7 +557,7 @@ export async function answered(
 }
 
 /**
- * Follows the answer to an implementer parked before this release: no answer, which the deploy that adopted the run leaves, follows spent refusals as they now go with no question, back to the planner and declined once the run planned again as often as it may, when the last verify was a refusal, and otherwise, when no check ran, goes on to review as such a change now does, so its pull request stays a draft; one more round goes back to the implementer with the person's instruction kept, stop tells the card and ends the run. Which park it was is read from the last verify, never from the refusals, which an earlier park leaves behind.
+ * Follows the answer to an implementer parked before this release: no answer, which the deploy that adopted the run leaves, follows spent refusals as they now go with no question, back to the planner and declined once the run planned again as often as it may, when the last verify was a refusal, and otherwise, when no check ran, goes on to review as such a change now does, so its pull request names that as open before merge; one more round goes back to the implementer with the person's instruction kept, stop tells the card and ends the run. Which park it was is read from the last verify, never from the refusals, which an earlier park leaves behind.
  * shortcut: kept for runs waiting at the upgrade, remove once no unfinished run has one.
  * @param ports The ports.
  * @param context The step's context.

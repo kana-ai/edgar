@@ -695,28 +695,28 @@ describe('the deeper body', () => {
       ci: { kind: 'stopped', reason: 'timed_out', checks: ['e2e'] },
     });
     expect(late.body).toContain(
-      "The repository's CI did not finish in the time this workspace allows: `e2e` still ran. The pull request stays a draft.",
+      "The repository's CI did not finish in the time this workspace allows: `e2e` still ran. This is open before merge.",
     );
     const failed = pullText({
       ...input,
       ci: { kind: 'stopped', reason: 'real_failures', checks: ['build', 'lint'] },
     });
     expect(failed.body).toContain(
-      "The repository's CI failed on the head commit: `build`, `lint`. The pull request stays a draft.",
+      "The repository's CI failed on the head commit: `build`, `lint`. This is open before merge.",
     );
     const unverified = pullText({
       ...input,
       ci: { kind: 'stopped', reason: 'unverified', checks: [] },
     });
     expect(unverified.body).toContain(
-      'This repository has no CI and Edgar ran no checks, so nothing tested this change. The pull request stays a draft.',
+      'This repository has no CI and Edgar ran no checks, so nothing tested this change. This is open before merge.',
     );
     const unproved = pullText({
       ...input,
       ci: { kind: 'stopped', reason: 'unproved', checks: [] },
     });
     expect(unproved.body).toContain(
-      "Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too. The pull request stays a draft.",
+      "Edgar's own checks proved nothing about this change: each one that ran fails on the base commit too or is advisory, or none ran while the repository's CI fails only where the base commit fails too. This is open before merge.",
     );
   });
 

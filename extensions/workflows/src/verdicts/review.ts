@@ -257,6 +257,19 @@ export function leftOf(rounds: readonly RoundFacts[]): Finding[] {
 }
 
 /**
+ * Lists what the review leaves open on the pull request: the findings the last round would send to the fixer and the blockers and majors a fixer left, once by path and summary, blockers first.
+ * @param rounds The rounds so far, at least one.
+ * @returns The open findings.
+ */
+export function openOf(rounds: readonly RoundFacts[]): Finding[] {
+  const sent = settled(rounds, rounds.length - 1).fix;
+  const keys = new Set(sent.map(findingKey));
+  const open = [...sent, ...leftOf(rounds).filter((finding) => !keys.has(findingKey(finding)))];
+  const rank = (finding: Finding): number => (finding.severity === 'blocker' ? 0 : 1);
+  return open.toSorted((left, right) => rank(left) - rank(right));
+}
+
+/**
  * Measures what the change may still grow by before the loop stops for growth: lines over the ratio of round 1's, and files beyond the plan that are not tests.
  * @param rounds The rounds so far.
  * @param limits The loop's limits.

@@ -165,7 +165,7 @@ describe('cardRevise', () => {
       parentId: 'c-0',
       item: comment.item,
       text: [
-        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). The pull request stays a draft until the checks on that commit pass and I decide again on it.',
+        'I pushed the change to [octo/example#7](https://example.com/octo/example/pull/7). The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.',
         '',
         'Done:',
         '- Moved the delay into a named constant.',
@@ -588,7 +588,7 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
     const reply = state.replied.get('reply:c-1')?.text ?? '';
     expect(reply.split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request stays a draft until the checks on that commit pass and I decide again on it.`,
+      `I pushed the change to [octo/example#7](${pull.url}). My verifier held it for a person to check before the merge, since nothing proved this: The new constant. The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.`,
     );
     expect(summaryOf(state)).toBe(
       'Applied the changes asked for in review. My verifier held it for a person to check before the merge, since nothing proved this: The new constant.',
@@ -747,7 +747,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     });
     expect(replyOf(state).split('\n')[0]).toBe(
-      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). The pull request stays a draft until the checks on that commit pass and I decide again on it.`,
+      `I pushed the change to [octo/example#7](${pull.url}). It is held for a person to check before the merge, since my review still upholds: Double submit on Enter (src/button.ts). The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.`,
     );
     expect(replyOf(state)).not.toContain('nothing proved');
     expect(summaryOf(state)).toContain('since my review still upholds: Double submit on Enter');
@@ -1210,11 +1210,11 @@ describe('the words a revision says about its pull request', () => {
     const state = await revisable();
     await drive(flow(state), state, comment);
     expect(replyOf(state).split('\n')[0]).toEndWith(
-      'The pull request stays a draft until the checks on that commit pass and I decide again on it.',
+      'The pull request is a draft. I decide again once the checks on that commit pass, and leave it a draft only when a person made it one.',
     );
   });
 
-  test('a revision none of the checks covers is pushed, says no check of mine ran, and hands over that none ran, so the run that opened the pull request never readies it on my checks', async () => {
+  test('a revision none of the checks covers is pushed, says no check of mine ran, and hands over that none ran, so the run that opened the pull request keeps it ready and names that in the body, never turning it back into a draft', async () => {
     const state = await revisable();
     const uncovered = [{ name: 'unit', run: 'bun test', paths: ['docs/**'] }];
     state.project = { ...state.project, checks: uncovered };
@@ -1242,11 +1242,11 @@ describe('the words a revision says about its pull request', () => {
     const marks = parent.log.filter(
       (entry) => entry === 'forge:ready' || entry === 'forge:toDraft',
     );
-    expect(marks.at(-1)).toBe('forge:toDraft');
+    expect(marks).not.toContain('forge:toDraft');
     expect(parent.edits.at(-1)?.body).toContain('No check of mine ran on the latest push');
   });
 
-  test('on a pull request that is ready now, as the forge has it, the reply says it is decided again once the checks pass, and may become a draft', async () => {
+  test('on a pull request that is ready now, as the forge has it, the reply says it is decided again once the checks pass, and names what is open before merge', async () => {
     const state = await revisable();
     state.open = {
       number: 7,
@@ -1258,7 +1258,7 @@ describe('the words a revision says about its pull request', () => {
     };
     await drive(flow(state), state, comment);
     expect(replyOf(state).split('\n')[0]).toEndWith(
-      "I decide again once the checks on that commit pass, and turn the pull request back into a draft if it needs a person's check.",
+      'I decide again once the checks on that commit pass, and name in the pull request what is open before merge.',
     );
     expect(replyOf(state)).not.toContain('stays a draft');
   });
@@ -1281,7 +1281,7 @@ describe('the words a revision says about its pull request', () => {
     await drive(flow(state), state, comment);
     expect(replyOf(state)).not.toContain('stays a draft');
     expect(replyOf(state).split('\n')[0]).toEndWith(
-      "I decide again once the checks on that commit pass, and turn the pull request back into a draft if it needs a person's check.",
+      'I decide again once the checks on that commit pass, and name in the pull request what is open before merge.',
     );
   });
 
@@ -1367,7 +1367,7 @@ describe('a point asking for what Edgar does itself is left to Edgar, never refu
     );
   });
 
-  test('a mark-ready point with an edit is never refused, and the pull request held for missing proof is marked ready once', async () => {
+  test('a mark-ready point with an edit is never refused, and the pull request held for missing proof stays ready and is announced once', async () => {
     const state = await heldRevisable();
     state.replies.revise = JSON.stringify({ ...JSON.parse(doneReply), left: [readyPoint] });
     expect((await drive(flow(state), state, comment)).failure).toBeUndefined();
@@ -1376,11 +1376,12 @@ describe('a point asking for what Edgar does itself is left to Edgar, never refu
     const pushed = PullPushed.parse(state.handed[0]?.pushed);
     expect(pushed.asks).toEqual({ mark: 'ready' });
     const parent = await parentOf(pushed);
-    expect(parent.log.filter((entry) => entry === 'forge:ready')).toEqual(['forge:ready']);
+    expect(parent.log).not.toContain('forge:toDraft');
+    expect(parent.open?.draft).toBe(false);
     expect(parent.notified.filter((entry) => entry.key === 'pulls_ready')).toHaveLength(1);
   });
 
-  test('a mark-ready point with no edit still goes to the run that opened the pull request, with no push, and it marks it ready once', async () => {
+  test('a mark-ready point with no edit still goes to the run that opened the pull request, with no push, and the pull request stays ready and is announced once', async () => {
     const state = await heldRevisable();
     state.replies.revise = JSON.stringify({
       done: [],
@@ -1402,7 +1403,8 @@ describe('a point asking for what Edgar does itself is left to Edgar, never refu
     });
     expect(pushed.verify).toBeUndefined();
     const parent = await parentOf(pushed);
-    expect(parent.log.filter((entry) => entry === 'forge:ready')).toEqual(['forge:ready']);
+    expect(parent.log).not.toContain('forge:toDraft');
+    expect(parent.open?.draft).toBe(false);
     expect(parent.notified.filter((entry) => entry.key === 'pulls_ready')).toHaveLength(1);
   });
 
