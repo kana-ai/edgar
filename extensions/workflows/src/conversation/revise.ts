@@ -78,7 +78,14 @@ import { Announcement } from '../card/announce';
 import { carried, Reply, reread } from '../shared/reply';
 import { fencedComment, replyTo, ThreadInput, type ThreadPorts } from './thread';
 import { runChecks } from '../verdicts/verify';
-import { agentStep, carry, checksSeconds, idempotent, personWait } from '../shared/define';
+import {
+  agentStep,
+  carry,
+  checksSeconds,
+  idempotent,
+  personWait,
+  pushSeconds,
+} from '../shared/define';
 import { cardAgents, cardAnswers } from '../card/catalog';
 import { afterFix, afterRound, FixAnswer } from '../card/loop';
 import { cleared, heldOpen, unvetted, VetReply, vouched } from '../card/vetting';
@@ -1365,6 +1372,7 @@ function pushSteps(ports: RevisePorts): readonly Step<unknown, unknown>[] {
       name: 'commit',
       stage: 2,
       display: 'commit',
+      runSeconds: pushSeconds,
       input: Revised,
       output: Revised,
       target: (state) => state.branch,

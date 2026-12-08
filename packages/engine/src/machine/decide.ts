@@ -61,7 +61,7 @@ export type Decision<Output> =
   | { readonly do: 'succeed'; readonly output: Output }
   | { readonly do: 'retry'; readonly afterSeconds: number }
   | { readonly do: 'requeue'; readonly afterSeconds: number; readonly failure: CallFailure }
-  | { readonly do: 'lookup' }
+  | { readonly do: 'lookup'; readonly failure?: CallFailure }
   | { readonly do: 'fail'; readonly failure: CallFailure };
 
 /**
@@ -80,7 +80,8 @@ export function decide<Output>(
   if (outcome.ok) return { do: 'succeed', output: outcome.value };
   const failure = outcome.error;
   const reached = failure.progress === 'sent_without_answer' || failure.progress === 'bad_answer';
-  if (reached && step.delivery === 'lookup') return { do: 'lookup' };
+  if (reached && step.delivery === 'lookup') return { do: 'lookup', failure };
+  if (refusedAgain(step, failure)) return { do: 'lookup', failure };
   if (failure.retry !== 'temporary') return { do: 'fail', failure };
   if (movesDeadline(failure)) return waitOut(step, failure, context);
   if (failure.kind === 'unavailable') {
@@ -92,6 +93,19 @@ export function decide<Output>(
   if (attemptsLeft && (!reached || step.delivery === 'idempotent'))
     return { do: 'retry', afterSeconds };
   return { do: 'fail', failure: { ...failure, retry: attemptsLeft ? 'permanent' : 'exhausted' } };
+}
+
+/**
+ * Tells whether a lookup step's target refused a later attempt for good as a conflict: the effect may be there already, landed by an earlier attempt's call that a cut left running, so the lookup decides; a first attempt has no earlier call, and a temporary conflict is retried as it is.
+ * @param step The step.
+ * @param failure The call's failure.
+ * @returns True when the lookup decides.
+ */
+function refusedAgain(step: StepSnapshot, failure: CallFailure): boolean {
+  if (step.delivery !== 'lookup' || step.attempt <= 1) return false;
+  return (
+    failure.kind === 'conflict' && failure.progress === 'refused' && failure.retry !== 'temporary'
+  );
 }
 
 /** How long a step waits out one outage, counted in the waits since it last made progress and not in the time its tries ran, before it fails as exhausted with it, so an outage that never passes, such as a local failure marked temporary, cannot keep a run waiting until its deadline. */

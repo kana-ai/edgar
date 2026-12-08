@@ -98,6 +98,8 @@ export interface LocalStep<I, O, T extends string = never> extends StepBase<I, O
 interface RemoteBase<I, O> extends StepBase<I, O> {
   readonly kind: 'remote';
   readonly display?: 'tool' | 'commit';
+  /** How long one call may run, for work that takes minutes, such as project checks or a push of many commits; without it a call gets a short call's limit. A lookup step that sets it needs a target that refuses a second effect, such as a fast-forward-only ref update, since a call cut by a lost lease may still land its last request. */
+  readonly runSeconds?: number;
   readonly retry: RetryPolicy;
   target(input: I): string;
   call(
@@ -111,8 +113,6 @@ interface RemoteBase<I, O> extends StepBase<I, O> {
 /** A remote step whose target dedupes on the call key. */
 export interface IdempotentStep<I, O> extends RemoteBase<I, O> {
   readonly delivery: 'idempotent';
-  /** How long one call may run, for work such as project checks that takes minutes; without it a call gets a short call's limit. */
-  readonly runSeconds?: number;
 }
 
 /** A remote step whose target can say whether the effect for a call key happened. */

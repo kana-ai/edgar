@@ -68,6 +68,9 @@ export function agentStep<
 /** How long the steps that ready a checkout or run project checks may take: every setup step or check of a project, each limited to an hour like a CI job, one after another. */
 export const checksSeconds = 4 * 3600;
 
+/** How long one push of a change may take: a push sends every changed file and every commit of the change one request after another, so its time grows with the change, and a short call's limit cuts a large one before it lands. The forge moves the branch only from the head the push expects, so a push cut by a lost lease and sent again never lands twice. */
+export const pushSeconds = 15 * 60;
+
 /**
  * Builds a remote step whose target dedupes on the call key, or whose effect is a read.
  * @param name The step name.

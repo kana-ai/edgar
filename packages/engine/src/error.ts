@@ -176,6 +176,17 @@ export const errors = {
     description: 'The run waited on a #{wait} past its limit.',
     fix: 'Start the run again, or answer sooner next time.',
   },
+  error_step_call_timed_out: {
+    kind: 'unavailable',
+    description: 'Nothing answered within #{seconds} s while working on #{target}.',
+    fix: 'EDGAR tries again on its own; when every try runs out of time, retry the run from its page.',
+  },
+  error_step_unanswered: {
+    kind: 'unavailable',
+    description:
+      'The last try on #{target} got no answer, and what it would have done is not there.',
+    fix: 'Retry the run from its page.',
+  },
   error_step_input_invalid: {
     kind: 'invalid',
     description: 'The stored input of step #{step} does not match its schema.',
