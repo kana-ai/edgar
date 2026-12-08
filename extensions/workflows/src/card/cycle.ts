@@ -406,7 +406,7 @@ function settling(ports: CardPorts, state: DraftedState, missing: readonly strin
 }
 
 /**
- * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, and for a check that ran rather than skipped within `ci_wait_minutes`, and, before it decides ready, for the checks it expects, as `expectedOf` says, to start on this one, at most `settleMinutes`, while a real failure goes to the fixer at once; re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer, with the names this head reported; a cycle after the decision passes the state on.
+ * One CI cycle on the head commit: waits for its checks within `ci_wait_minutes`, or three minutes for a first check before it takes the repository as having no CI, and for a check that ran rather than skipped within `ci_wait_minutes`, and, before it decides ready, for the checks it expects, as `expectedOf` says, to start on this one, at most `settleMinutes`, keeping the checks it learned so the next cycle reads them from the state, while a real failure goes to the fixer at once; re-runs base and flaky checks up to `max_repairs` times each, and records the ready or stop decision, or a real failure for the fixer, with the names this head reported; a cycle after the decision passes the state on.
  * @param ports The ports.
  * @param context The step's context.
  * @param state The drafted state.
@@ -439,7 +439,10 @@ export async function cycled(
       ? await expectedOf(ports, forge.value, state, signal)
       : state.ci.expected;
   const missing = unreportedOf(expected, head.value);
-  if (action.kind === 'ready' && settling(ports, state, missing)) return pending(ports, state);
+  if (action.kind === 'ready' && settling(ports, state, missing))
+    return expected === state.ci.expected
+      ? pending(ports, state)
+      : ok({ ...state, ci: { ...state.ci, expected: [...expected] } });
   const decided = { forge: forge.value, head: head.value, missing };
   return acted(ports, { ...state, ci: reported }, action, decided, { key, signal });
 }

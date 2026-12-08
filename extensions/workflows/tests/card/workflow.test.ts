@@ -3941,6 +3941,43 @@ describe('CI', () => {
     expect(state.log).not.toContain('forge:ready');
   });
 
+  test('the checks a first head waits for are learned once per head: the next cycle in the settle window reads no closed pull request', async () => {
+    const state = world();
+    const merged = 'f'.repeat(40);
+    state.closedPulls = ok([
+      {
+        number: 3,
+        url: 'https://example.com/3',
+        title: 'Earlier change',
+        state: 'merged',
+        closedAt: state.now,
+        paths: [],
+      },
+    ]);
+    state.pullReads.set(
+      3,
+      ok({
+        number: 3,
+        url: 'https://example.com/3',
+        head: 'earlier',
+        headSha: merged,
+        draft: false,
+        state: 'merged',
+      }),
+    );
+    state.shaChecks.set(merged, [{ id: '9', name: 'jest', verdict: 'passed' }]);
+    state.checks = [[{ id: '1', name: 'unit', verdict: 'passed' }]];
+    const workflow = flow(state);
+    const first = await drive(workflow, state, team);
+    expect(first.failure?.code).toBe('error_ci_pending');
+    const read = state.closedReads.length;
+    const step = first.reached.at(-1) ?? '';
+    expect(Drafted.parse(state.stored.get(step)).ci.expected).toEqual(['jest']);
+    const next = await drive(workflow, state, state.stored.get(step), step);
+    expect(next.failure?.code).toBe('error_ci_pending');
+    expect(state.closedReads).toHaveLength(read);
+  });
+
   test('after CI decides, the body is updated once with its outcome, keyed by the head, before ready', async () => {
     const state = world();
     const driven = await drive(flow(state), state, team);
