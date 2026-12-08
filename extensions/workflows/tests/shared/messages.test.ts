@@ -152,7 +152,7 @@ describe('heldQuestion', () => {
     const { prompt } = heldQuestion(
       link,
       { checks: ['Run it on a phone'], open: ['TLS on every database'] },
-      false,
+      { reminder: false, closable: true },
     );
     const checks = headingOf(prompt, 'Run it on a phone');
     const open = headingOf(prompt, 'TLS on every database');
@@ -163,7 +163,11 @@ describe('heldQuestion', () => {
   });
 
   test('names only the kinds that hold the draft', () => {
-    const { prompt } = heldQuestion(link, { checks: [], open: ['TLS on every database'] }, true);
+    const { prompt } = heldQuestion(
+      link,
+      { checks: [], open: ['TLS on every database'] },
+      { reminder: true, closable: true },
+    );
     expect(prompt).not.toContain('only a person can run');
     expect(headingOf(prompt, 'TLS on every database')).toContain('left open');
   });

@@ -278,6 +278,13 @@ describe('noteOf', () => {
       verify: { verdict: 'unavailable', checks: [{ name: 'unit', verdict: 'unavailable' }] },
     };
     expect(noteOf(local('verify', ended))).toEqual({ text: 'Checks failed', tone: 'bad' });
+    const reviewed = {
+      verify: { verdict: 'failed', checks: [{ name: 'unit', verdict: 'failed' }] },
+    };
+    expect(noteOf(local('verify', reviewed))).toEqual({ text: 'Checks failed', tone: 'bad' });
+    expect(summaryOf(local('verify', reviewed))?.items).toEqual([
+      { text: 'unit: failed', tone: 'bad' },
+    ]);
   });
 
   test('a CI cycle after CI decided says it was skipped, and ready leaves a stopped draft', () => {
