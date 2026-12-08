@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { githubCredential, githubReader } from './client/github';
 import { session } from './client/token';
 import { vantaFeeder } from './feeder/poll';
+import { siteChecker } from './site/check';
 
 export { session, type Session, type SessionContext } from './client/token';
 export { vantaFeeder, type VantaFeedContext } from './feeder/poll';
@@ -115,6 +116,7 @@ export const vanta = defineExtension({
       placement: { places: options.assets, defaultProject: options.defaultProject },
       internalRepositories: options.internalRepositories,
       upstream: options.upstream,
+      site: siteChecker(),
       log,
       ...github,
     });

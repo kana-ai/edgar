@@ -12,6 +12,7 @@ import {
   type Priority,
 } from '@edgar/core';
 import { z } from 'zod';
+import type { LiveCheck } from '../site/check';
 import type { Place } from './places';
 
 /** One test of Vanta's test list, with the fields the feeder reads; the others are dropped. */
@@ -47,9 +48,10 @@ export const Entity = z.object({
 /** One resource that fails a test. */
 export type Entity = z.output<typeof Entity>;
 
-/** One resource that fails a test, with where it is when Vanta says so. */
+/** One resource that fails a test, with where it is when Vanta says so, and what a live check of its website found. */
 export interface Resource extends Entity {
   readonly place?: Place | undefined;
+  readonly live?: LiveCheck | undefined;
 }
 
 /** The resources failing one test, as far as one page of them goes. */
@@ -97,6 +99,24 @@ function resourcesOf(failing: Failing | undefined): string {
     return `- ${displayName} (${responseType})${where}${fixed}`;
   });
   return [...lines, ...(failing.more ? ['and more'] : [])].join('\n') || 'None listed.';
+}
+
+/**
+ * Builds a section for each website a live check read among the failing resources, once a host, each fenced as data.
+ * @param failing The failing resources, when they were read.
+ * @returns The lines.
+ */
+function liveOf(failing: Failing | undefined): readonly string[] {
+  const checks = (failing?.entities ?? []).flatMap(({ live }) =>
+    live === undefined ? [] : [live],
+  );
+  const once = checks.filter(
+    (live, index) => checks.findIndex(({ host }) => host === live.host) === index,
+  );
+  return once.flatMap(({ host, text }) => [
+    `Live check of ${host}:`,
+    fence(untrusted(text), 'live check'),
+  ]);
 }
 
 /**
@@ -149,7 +169,7 @@ const urgency: ReadonlyMap<string, Priority> = new Map([
 ]);
 
 /**
- * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its remediation deadline sets how soon it wants work, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, and, when every one was read, its findings; a resource Vanta names a fixed version for says a fix exists.
+ * Builds the work item of a Vanta test, or of one project's part of it: its id names it, its remediation deadline sets how soon it wants work, its last flip versions it unless the part names a version, every text Vanta wrote is fenced as data, its failing resources become routing labels, a live check of a failing website follows them, and, when every one was read, its findings; a resource Vanta names a fixed version for says a fix exists.
  * @param test The test.
  * @param part What the item holds of it.
  * @returns The feed item.
@@ -171,6 +191,7 @@ export function testItem(test: Test, part: Part): FeedItem {
     fence(untrusted(test.remediationDescription), 'vanta remediation'),
     'Failing resources:',
     fence(untrusted(resourcesOf(failing)), 'vanta failing resources'),
+    ...liveOf(failing),
   ];
   return {
     upstreamId: upstreamId.parse(project === undefined ? test.id : `${test.id}:${project}`),

@@ -1,6 +1,7 @@
 import { err, ok, type FeedItem, type ProviderError, type Result } from '@edgar/core';
 import { z } from 'zod';
 import { badAnswer, type Call } from '../client/mapping';
+import type { LiveCheck } from '../site/check';
 import { Entity, internal, stateOf, Test, type Failing, type Resource } from './item';
 import { internalMerges } from './merges';
 import { placeLookup, placesOf, type PlaceLookup, type Places } from './places';
@@ -11,6 +12,12 @@ import { fits, madeRead, madeUnread, passed, type Changed, type Made, type Sweep
 export const entityLimit = 10;
 
 const entityPageSize = 100;
+
+/** The most websites one poll checks live, so the checks stay well within the poll's timeout. */
+export const siteLimit = 2;
+
+/** What Vanta calls a failing resource that is a website. */
+const website = 'URL';
 
 /** The failing resources read of a test whose internal pull requests are deactivated, since each may cost a GitHub search and GitHub allows 30 a minute. */
 const pullPageSize = 20;
@@ -196,7 +203,45 @@ function leftOut(
 }
 
 /**
- * Builds the items of a page's tests: those that flipped, and those that keep failing whose resources changed. It reads the failing resources up to the bound, and where they are once; the first sweep reads none, since its items are history; a test that fails only on internal repositories, or only on internal merges it deactivated, is not raised.
+ * Builds the items of a test whose resources were read; when one of them opens and a failing resource is a website, checks each such website live, once a poll and up to the bound, and builds them again with what it found.
+ * @param context The checker of websites.
+ * @param changed The test.
+ * @param failing The resources read.
+ * @param sweep What the items are made with.
+ * @param checked The checks of this poll, by name.
+ * @param signal Cancels the checks.
+ * @returns The items and what is remembered then.
+ */
+async function madeChecked(
+  context: VantaFeedContext,
+  changed: Changed,
+  failing: Failing,
+  sweep: Sweep,
+  checked: Map<string, Promise<LiveCheck | undefined>>,
+  signal: AbortSignal,
+): Promise<Made> {
+  const made = madeRead(changed, failing, sweep);
+  const { site } = context;
+  const opens = made.items.some((item) => item.state === 'open');
+  const sites = failing.entities.some((entity) => entity.responseType === website);
+  if (site === undefined || !opens || !sites) return made;
+  const entities: Resource[] = [];
+  for (const entity of failing.entities) {
+    const name = entity.displayName.trim().toLowerCase();
+    const known = checked.get(name);
+    if (entity.responseType !== website || (known === undefined && checked.size >= siteLimit)) {
+      entities.push(entity);
+      continue;
+    }
+    const live = known ?? site(name, signal);
+    checked.set(name, live);
+    entities.push({ ...entity, live: await live });
+  }
+  return madeRead(changed, { ...failing, entities }, sweep);
+}
+
+/**
+ * Builds the items of a page's tests: those that flipped, and those that keep failing whose resources changed. It reads the failing resources up to the bound, and where they are once; the first sweep reads none, since its items are history; a failing website of an item that opens is checked live; a test that fails only on internal repositories, or only on internal merges it deactivated, is not raised.
  * @param context The session.
  * @param tests The tests that flipped or keep failing.
  * @param sweep What the items are made with.
@@ -213,6 +258,7 @@ export async function itemsOf(
   let { raised } = sweep;
   let reads = 0;
   let known: ReturnType<typeof knownPlaces> | undefined;
+  const checked = new Map<string, Promise<LiveCheck | undefined>>();
   const places = {
     listed: () => (known ??= knownPlaces(context, signal)),
     lookup: placeLookup(context),
@@ -233,7 +279,14 @@ export async function itemsOf(
       if (!changed.flipped) raised = passed(changed.test, raised);
       continue;
     }
-    const made = madeRead(changed, held.value, { ...sweep, raised });
+    const made = await madeChecked(
+      context,
+      changed,
+      held.value,
+      { ...sweep, raised },
+      checked,
+      signal,
+    );
     items.push(...made.items);
     raised = made.raised;
   }

@@ -1,6 +1,6 @@
 # @edgar/extension-vanta
 
-Turns failing Vanta tests into work items, with their failing resources and remediation text, and archives an item when its test passes again. It only reads, unless you let a team member's word deactivate a test's failing resources in Vanta. It can also deactivate the pull requests a test fails on that were merged without review in your internal repositories.
+Turns failing Vanta tests into work items, with their failing resources, remediation text and, for a failing website, a live check of what the site does today, and archives an item when its test passes again. It only reads, unless you let a team member's word deactivate a test's failing resources in Vanta. It can also deactivate the pull requests a test fails on that were merged without review in your internal repositories.
 
 ```ts
 import { defineConfig } from '@edgar/core';
