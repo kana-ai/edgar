@@ -347,7 +347,7 @@ const dropHeadings = {
 } satisfies Record<Exclude<DropKind, 'unrelated'> | 'unknown', string>;
 
 /**
- * Lists the findings a fix answered: each one a round upheld that the round after it did not uphold again, by path and summary, once each, and never one the last round upholds, so a finding still open is never called fixed, even after a round that skipped it.
+ * Lists the findings a fix answered: each one a round upheld that the round after it did not uphold again, by path and summary, once each, and never one the last round upholds, by path and summary or reworded on lines that overlap it in the same file, so a finding still open is never called fixed, even after a round that skipped it.
  * @param rounds The review rounds, oldest first.
  * @returns The findings fixed.
  */
@@ -358,8 +358,20 @@ function fixedOf(rounds: readonly RoundFacts[]): Finding[] {
     for (const finding of round.upheld)
       if (!again.has(findingKey(finding))) fixed.set(findingKey(finding), finding);
   });
-  for (const finding of rounds.at(-1)?.upheld ?? []) fixed.delete(findingKey(finding));
-  return [...fixed.values()];
+  const open = rounds.at(-1)?.upheld ?? [];
+  for (const finding of open) fixed.delete(findingKey(finding));
+  return [...fixed.values()].filter((finding) => !open.some((last) => overlaps(finding, last)));
+}
+
+/**
+ * Tells whether two findings are about overlapping lines of the same file; a finding with no lines overlaps nothing.
+ * @param one A finding.
+ * @param other Another finding.
+ * @returns True when they share a file and a line.
+ */
+function overlaps(one: Finding, other: Finding): boolean {
+  if (one.path !== other.path || one.line === undefined || other.line === undefined) return false;
+  return one.line.start <= other.line.end && other.line.start <= one.line.end;
 }
 
 /**
