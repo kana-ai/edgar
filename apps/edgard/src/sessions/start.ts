@@ -87,7 +87,7 @@ async function guardFor(
 ): Promise<Result<OpenGuard, ProviderError>> {
   const { logger, proxy, secrets, tools: offered } = dependencies;
   const sessionId = prepared.request.sessionId;
-  const reviewer = dependencies.reviewer?.(prepared.request);
+  const reviewer = dependencies.reviewer?.(prepared.request, prepared.checks);
   const ask = askerOf(reviewer?.ask, logger, sessionId);
   const name = `${sessionId}.${crypto.randomUUID().slice(0, 8)}.sock`;
   const socket = join(dependencies.guardRoot, name);

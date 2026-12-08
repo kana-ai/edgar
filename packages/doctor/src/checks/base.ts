@@ -61,7 +61,7 @@ const baseFailuresQuery = `
  * @param column The column.
  * @returns The column's value, or undefined when the row is no object or lacks it.
  */
-function columnOf(row: unknown, column: string): unknown {
+export function columnOf(row: unknown, column: string): unknown {
   return typeof row === 'object' && row !== null
     ? new Map(Object.entries(row)).get(column)
     : undefined;
@@ -73,7 +73,7 @@ function columnOf(row: unknown, column: string): unknown {
  * @param column The column.
  * @returns The text, or undefined when the column holds no text.
  */
-function textOf(row: unknown, column: string): string | undefined {
+export function textOf(row: unknown, column: string): string | undefined {
   const value = columnOf(row, column);
   return typeof value === 'string' ? value : undefined;
 }

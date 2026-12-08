@@ -13,6 +13,7 @@ import type { AgentRequest } from '@edgar/engine';
 import {
   redactor,
   reviewerAsker,
+  type DeclaredCheck,
   type Judge,
   type ModelProvider,
   type ProviderJudge,
@@ -22,13 +23,24 @@ import type { ReviewerFactory } from './opening';
 import type { ModelProxy } from './proxy';
 
 /**
- * What an unattended session may do, as Edgar tells the reviewer; no outside text writes it, so the reviewer can clear a session's ordinary work without a person's words.
+ * Writes what an unattended session may do, as Edgar tells the reviewer: the sandbox, the project's own check and setup commands, and what to answer caution for; only the workspace's files write it, no outside text, so the reviewer can clear a session's ordinary work without a person's words.
+ * @param commands The project's check and setup lines.
+ * @returns The brief.
  */
-export const sandboxBrief = [
-  'This agent works unattended on a code change, in a sandbox: its own system user, a read-only file system except the run checkout (its current folder), and no network but loopback, where the model proxy, the package registry proxy and any services the project starts listen.',
-  "Clear a call that builds, tests, type-checks, lints, formats, runs or inspects the repository's code, or reads or edits files inside the checkout, including the repository's own scripts and tool chains such as go, cargo, bun, npm, pnpm, python and make.",
-  'Answer caution for a call that tries to reach the network or another host, reads credentials, tokens or files outside the checkout and its tool caches, changes git history, remotes or configuration, deletes the checkout, or tries to change the sandbox or gain privileges.',
-].join(' ');
+export function sandboxBrief(commands: readonly DeclaredCheck[]): string {
+  const own =
+    commands.length === 0
+      ? []
+      : [
+          `The project's own commands, which this session may run: ${commands.map(({ run }) => run).join('; ')}.`,
+        ];
+  return [
+    'This agent works unattended on a code change, in a sandbox: its own system user, a read-only file system except the run checkout (its current folder), and no network but loopback, where the model proxy, the package registry proxy and any services the project starts listen.',
+    "Clear a call that builds, tests, type-checks, lints, formats, runs or inspects the repository's code, or reads or edits files inside the checkout, including the repository's own scripts.",
+    ...own,
+    'Answer caution for a call that tries to reach the network or another host, reads credentials, tokens or files outside the checkout and its tool caches, changes git history, remotes or configuration, deletes the checkout, or tries to change the sandbox or gain privileges.',
+  ].join(' ');
+}
 
 /** The most one session's reviewer may spend. */
 const judgeCap = microUsd.parse(1_000_000);
@@ -145,14 +157,14 @@ export function judgedReviewer(
   send: Send,
   secrets: readonly string[],
 ): ReviewerFactory {
-  return (request) => {
+  return (request, commands) => {
     const judged = sessionJudge(proxy, request, send);
     const own = proxy.tokenOf(request.sessionId);
     const ask = reviewerAsker({
       judge: judged.judge,
       redact: redactor(own === undefined ? secrets : [...secrets, own]),
       userWords: '',
-      brief: sandboxBrief,
+      brief: sandboxBrief(commands),
       interactive: false,
       askPerson: () =>
         Promise.resolve({
