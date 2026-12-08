@@ -86,7 +86,7 @@ const shellDenies = {
       ['git', 'apply', '--index'],
       ['git', 'apply', '--cached'],
     ],
-  'the sandbox reaches no network but loopback, the model proxy and the registry proxy': [
+  'network tools are refused in the session': [
     'curl',
     'wget',
     'nc',

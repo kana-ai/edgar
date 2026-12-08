@@ -340,18 +340,21 @@ export function findingLine(finding: Finding): string {
   return `${finding.id} ${finding.path}${span}${weight}${person}: ${finding.summary}`;
 }
 
+/** What every session that makes or checks a change is told of installs: its guard refuses them, so it spends no turn on one. */
+const installsRefused =
+  "Installing packages in this session is refused by its guard, so never spend turns on an install: dependencies come from the project's setup step and its checks.";
+
 /**
- * How the reviewer and the bouncer mark a finding only a person can check: they try the proof first, and mark a check for an environment only after an attempt failed, never from an assumption about what the session can reach, since that differs between deployments and projects.
+ * How the reviewer and the bouncer mark a finding only a person can check: they try the proof with what the session provides first, and mark a check for an environment only after an attempt failed, a guard refusal of what the check needs included, never from an assumption about what the session can reach, since that differs between deployments and projects.
  * @param field The reply's field that carries the failed command and its error.
  * @returns The rule.
  */
 function personRule(field: '"why"' | '"evidence"'): string {
-  return `Before you call a proof impossible in this session, try it: install and run what it needs, such as a test runner, a library a test needs or a service the project starts. A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person's access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to install or run what it needs and that failed, with the exact command and its error in ${field}; never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.`;
+  return `Before you call a proof impossible, run it with what the checkout and the project's checks provide. ${installsRefused} A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person's access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to run what it needs and that failed, with the exact command and its error in ${field}; a guard refusal counts when it blocks what the check really needs, quoting the refused command and the guard's reason, never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.`;
 }
 
-/** What the implementer does when a test needs what the checkout lacks: it tries to install or start it, never assuming what the session reaches. */
-const tryFirst =
-  'When a test needs a tool, a package or a service the checkout lacks, such as a test runner, try to install or start it and run the test before you call the test impossible; never assume what the session can or cannot reach.';
+/** What the implementer does when a test seems out of reach: it runs it with what the session provides first, never assuming what the session reaches. */
+const tryFirst = `${installsRefused} Run the tests with what the checkout and the project's checks provide before you call a test impossible; never assume what the session can or cannot reach.`;
 
 /** What the implementer does with a choice between behaviours the plan leaves open: it decides, and never leaves it for a person. */
 const ownChoices =

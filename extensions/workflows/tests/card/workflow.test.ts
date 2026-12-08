@@ -2447,7 +2447,7 @@ describe('a check only a person can run', () => {
     });
   });
 
-  test('the reviewer and the bouncer try a proof before calling it impossible, and mark an environment check only after a failed attempt, with no claim of what the session reaches', async () => {
+  test('the reviewer and the bouncer try a proof with what the session provides, know installs are refused, and mark an environment check only after a failed attempt, with no claim of what the session reaches', async () => {
     const state = world();
     await drive(flow(state), state, team);
     const review = state.prompts.find((prompt) => prompt.startsWith('Review the change')) ?? '';
@@ -2458,18 +2458,28 @@ describe('a check only a person can run', () => {
       [review, '"why"'],
       [bounce, '"evidence"'],
     ] as const) {
-      expect(prompt).toContain('Before you call a proof impossible in this session, try it');
+      expect(prompt).toContain(
+        "Before you call a proof impossible, run it with what the checkout and the project's checks provide",
+      );
       expect(prompt).toContain('"personNeeds": "access" when it needs a person\'s access');
       expect(prompt).toContain(
-        `"personNeeds": "environment" only after you tried to install or run what it needs and that failed, with the exact command and its error in ${field}`,
+        `"personNeeds": "environment" only after you tried to run what it needs and that failed, with the exact command and its error in ${field}`,
+      );
+      expect(prompt).toContain(
+        "a guard refusal counts when it blocks what the check really needs, quoting the refused command and the guard's reason",
       );
       expect(prompt).toContain('never from an assumption about what the session can reach');
       expect(prompt).toContain('never mark a choice between behaviours');
     }
-    expect(implement).toContain('try to install or start it and run the test');
     for (const prompt of [review, bounce, implement]) {
+      expect(prompt).toContain(
+        "Installing packages in this session is refused by its guard, so never spend turns on an install: dependencies come from the project's setup step and its checks.",
+      );
       expect(prompt).not.toMatch(/no containers|reaches the network|package registries/);
     }
+    expect(implement).toContain(
+      "Run the tests with what the checkout and the project's checks provide before you call a test impossible",
+    );
   });
 });
 
