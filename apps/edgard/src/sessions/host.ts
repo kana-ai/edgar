@@ -49,6 +49,7 @@ const systemEnvironment = { PATH: '/usr/bin:/bin' };
 /** The host's outside effects a session needs; edgard passes `hostEffects`, tests fakes. */
 export interface HostEffects {
   readonly write: (path: string, text: string) => Result<void, string>;
+  readonly share: (path: string, text: string) => Result<void, string>;
   readonly spawn: (
     runtime: string,
     argv: readonly string[],
@@ -111,7 +112,7 @@ function goModulesOf(dependencies: HostDependencies, slot: string, token: string
 }
 
 /**
- * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600; the project's protected paths that exist in the slot as the unit starts are made read-only in it; the variables of the run's slot environment go under the session's own, which they never replace.
+ * Builds the unit of one session command and writes its environment file, which holds the session token, at mode 600, and in a slot the session home's login profiles at mode 644, as `profilesOf` says, which hold no secret; the project's protected paths that exist in the slot as the unit starts are made read-only in it; the variables of the run's slot environment go under the session's own, which they never replace.
  * @param dependencies The proxy, the session root, the limits and the effects.
  * @param runtime The session's runtime.
  * @param properties The unit properties this host enforces.
@@ -164,11 +165,57 @@ function preparedUnit(
     properties,
   );
   if (!unit.ok) return unit;
-  const { path, text } = unit.value.environmentFile;
-  const written = dependencies.effects.write(path, text);
-  return written.ok
-    ? unit
-    : err(problem(errors, 'error_session_environment_unwritable', { path, reason: written.error }));
+  const written = writtenFiles(dependencies.effects, unit.value.environmentFile, {
+    slot,
+    searchPath,
+  });
+  return written.ok ? unit : written;
+}
+
+/**
+ * Writes a session's environment file, private, and in a slot the session home's login profiles, shared, as `profilesOf` says; the first write that fails stops the rest.
+ * @param effects The host effects.
+ * @param environmentFile The environment file.
+ * @param session The slot, empty for none, and the session's PATH.
+ * @returns Nothing, or `error_session_environment_unwritable`.
+ */
+function writtenFiles(
+  effects: Pick<HostEffects, 'write' | 'share'>,
+  environmentFile: { readonly path: string; readonly text: string },
+  session: { readonly slot: string; readonly searchPath: string },
+): Result<void, Problem> {
+  const { slot, searchPath } = session;
+  const files = [
+    { ...environmentFile, put: effects.write },
+    ...(slot === ''
+      ? []
+      : profilesOf(slot, searchPath).map((file) => ({ ...file, put: effects.share }))),
+  ];
+  for (const { path, text, put } of files) {
+    const written = put(path, text);
+    if (!written.ok)
+      return err(
+        problem(errors, 'error_session_environment_unwritable', { path, reason: written.error }),
+      );
+  }
+  return ok(undefined);
+}
+
+/**
+ * The login profiles of a slot's session home, `.profile` for `sh` and `.bash_profile` for `bash`: each sets PATH back to the session's own, since a login shell, as some runtimes start for every command, reads the system profile first, which replaces PATH, then the one in HOME.
+ * @param slot The slot.
+ * @param searchPath The session's PATH.
+ * @returns Each profile's path and text.
+ */
+function profilesOf(
+  slot: string,
+  searchPath: string,
+): readonly { readonly path: string; readonly text: string }[] {
+  const text = `PATH='${searchPath.replaceAll("'", "'\\''")}'\nexport PATH\n`;
+  return ['.profile', '.bash_profile'].map((name) => ({
+    path: join(slot, '.git', 'edgar-home', name),
+    text,
+  }));
 }
 
 /**
@@ -243,6 +290,19 @@ function writePrivate(path: string, text: string): Result<void, string> {
   return fromThrowing(() => {
     rmSync(path, { force: true });
     writeFileSync(path, text, { mode: 0o600, flag: 'wx' });
+  }, describeThrown);
+}
+
+/**
+ * Writes a file that holds no secret, such as a login profile, as a new file at mode 644, removing any file there first, so the agent user can read it.
+ * @param path The file.
+ * @param text The text.
+ * @returns Nothing, or why it could not be written.
+ */
+function writeShared(path: string, text: string): Result<void, string> {
+  return fromThrowing(() => {
+    rmSync(path, { force: true });
+    writeFileSync(path, text, { mode: 0o644, flag: 'wx' });
   }, describeThrown);
 }
 
@@ -366,6 +426,7 @@ async function captureCommand(
 /** The real host effects: a private file write, the launcher spawned plain or piped, host commands run or read, and the session unit sandbox's contract, since the launcher mounts every checkout's `.git` read-only. */
 export const hostEffects: HostEffects = {
   write: writePrivate,
+  share: writeShared,
   spawn: spawnProcess,
   pipe: pipeProcess,
   run: runCommand,

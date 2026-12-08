@@ -79,6 +79,11 @@ function hostWith(
       files.set(path, text);
       return ok(undefined);
     },
+    share: (path, text) => {
+      steps.push(`share ${path}`);
+      files.set(path, text);
+      return ok(undefined);
+    },
     spawn: (_runtime, argv) => {
       steps.push(`spawn ${argv.join(' ')}`);
       return ok(handle);
@@ -132,13 +137,18 @@ function hostWith(
 const launcherArgv = `sudo -n /usr/local/sbin/edgar-session-run ${sessionId} ro /srv/slots/one 1000000 64 3600 -- claude -p`;
 const envPath = `/srv/sessions/${sessionId}.env`;
 
+/** The shared writes of the session home's two login profiles, after the environment file. */
+const profileWrites = ['.profile', '.bash_profile'].map(
+  (name) => `share /srv/slots/one/.git/edgar-home/${name}`,
+);
+
 describe('runtimeHost processes', () => {
   test("names the session's project cache folder, which it only reads, as EDGAR_PROJECT_CACHE", () => {
     const { host, steps, files } = hostWith({}, { projectCaches: '/srv/cache/projects' });
     const launched = host.processes({ ...spec, project: 'web' }).launch(['claude', '-p']);
     expect(launched.ok).toBe(true);
     expect(files.get(envPath)).toContain('EDGAR_PROJECT_CACHE="/srv/cache/projects/web"\n');
-    expect(steps).toEqual([`write ${envPath}`, `spawn ${launcherArgv}`]);
+    expect(steps).toEqual([`write ${envPath}`, ...profileWrites, `spawn ${launcherArgv}`]);
     const none = hostWith();
     none.host.processes({ ...spec, project: 'web' }).launch(['claude', '-p']);
     expect(none.files.get(envPath)).not.toContain('EDGAR_PROJECT_CACHE');
@@ -189,7 +199,7 @@ describe('runtimeHost processes', () => {
     const { host, steps, files } = hostWith();
     const launched = host.processes(spec).launch(['claude', '-p']);
     expect(launched.ok).toBe(true);
-    expect(steps).toEqual([`write ${envPath}`, `spawn ${launcherArgv}`]);
+    expect(steps).toEqual([`write ${envPath}`, ...profileWrites, `spawn ${launcherArgv}`]);
     expect(files.get(envPath)).toContain(`ANTHROPIC_API_KEY="${token}"`);
     expect(files.get(envPath)).toContain('ANTHROPIC_BASE_URL="http://127.0.0.1:7001/anthropic"');
     expect(files.get(envPath)).toContain(
@@ -197,10 +207,32 @@ describe('runtimeHost processes', () => {
     );
     expect(files.get(envPath)).toContain('HTTPS_PROXY="http://127.0.0.1:7002"');
     if (launched.ok) await launched.value.kill();
-    expect(steps.slice(2)).toEqual([
+    expect(steps.slice(4)).toEqual([
       'kill',
       `run sudo -n /usr/local/sbin/edgar-session-run stop ${sessionId}`,
     ]);
+  });
+
+  test("writes the session home's login profiles, which set PATH back to the session's own after a login shell's system profile replaced it", () => {
+    const { host, files } = hostWith();
+    expect(host.processes(spec).launch(['claude', '-p']).ok).toBe(true);
+    const path = `'/srv/slots/one/.git/edgar-home/bin:/opt/runtimes/bin:/usr/bin:/bin'`;
+    for (const name of ['.profile', '.bash_profile'])
+      expect(files.get(`/srv/slots/one/.git/edgar-home/${name}`)).toBe(
+        `PATH=${path}\nexport PATH\n`,
+      );
+  });
+
+  test('starts nothing when a login profile cannot be written', () => {
+    const { host, steps } = hostWith({
+      share: (path) =>
+        path.endsWith('.bash_profile') ? err('read-only file system') : ok(undefined),
+    });
+    const launched = host.processes(spec).launch(['claude', '-p']);
+    expect(launched.ok ? undefined : launched.error.code).toBe(
+      'error_session_environment_unwritable',
+    );
+    expect(steps.some((step) => step.startsWith('spawn'))).toBe(false);
   });
 
   test('spawns nothing when the environment file cannot be written', () => {
@@ -259,10 +291,10 @@ describe('runtimeHost spawn', () => {
   test('writes the environment file before it pipes the launcher, and kill runs the stop argv', async () => {
     const { host, steps, files } = hostWith();
     const piped = host.spawn(spec, ['claude', '-p']);
-    expect(steps).toEqual([`write ${envPath}`, `pipe ${launcherArgv}`]);
+    expect(steps).toEqual([`write ${envPath}`, ...profileWrites, `pipe ${launcherArgv}`]);
     expect(files.get(envPath)).toContain(`OPENAI_API_KEY="${token}"`);
     if (piped.ok) await piped.value.kill();
-    expect(steps.slice(2)).toEqual([
+    expect(steps.slice(4)).toEqual([
       'kill',
       `run sudo -n /usr/local/sbin/edgar-session-run stop ${sessionId}`,
     ]);
