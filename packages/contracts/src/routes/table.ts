@@ -246,7 +246,7 @@ export const routes = {
     output: StepDetail,
     refusals: findRefusals,
     mcp: false,
-    cli: false,
+    cli: { command: ['runs', 'step'] },
   },
   runsChecks: {
     method: 'GET',

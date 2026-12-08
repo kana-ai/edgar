@@ -341,7 +341,17 @@ edgar runs timeline <runId>
 
 Role: viewer.
 
-Shows a run's stages and steps.
+Shows a run's stages and steps. A step that waits on another run or pull request is tagged with how many hold it.
+
+#### edgar runs step
+
+```text
+edgar runs step <runId> <stepId>
+```
+
+Role: viewer.
+
+Shows one step of a run: its state, time, tokens and model requests, and what it produced. A wait on another run or pull request lists each one that holds it, with its link, why, and when the wait checks again.
 
 #### edgar runs checks
 
