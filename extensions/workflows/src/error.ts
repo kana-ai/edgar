@@ -209,6 +209,12 @@ export const errors = {
       "A review's fix changes a protected or forge configuration file of the pull request: #{paths}.",
     fix: "Edgar never changes those files in a pull request it reviews; make that change by hand. A card's change or a revision is never stopped by a protected path.",
   },
+  error_never_edit_path: {
+    kind: 'denied',
+    description:
+      'The change touches paths the project marks never_edit, so Edgar did not push it: #{paths}.',
+    fix: 'A person makes any change to those paths by hand; nothing was pushed. Edgar never reads or edits them.',
+  },
   error_forge_unknown: {
     kind: 'not_found',
     description: 'No forge is mounted as #{mount}.',

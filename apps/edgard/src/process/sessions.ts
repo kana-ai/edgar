@@ -208,7 +208,7 @@ const PinnedInput = z.object({ base: z.string().regex(/^[0-9a-f]{40}$/) });
  * @param database The worker's database.
  * @param projects The workspace's projects.
  * @param sandbox What the sandbox sessions and checks run in promises.
- * @returns A lookup by run, with the project's protected globs when it lists some, refusing a run whose project the workspace no longer has.
+ * @returns A lookup by run, with the project's never_edit globs when it lists some, refusing a run whose project the workspace no longer has.
  */
 export function repositoryOf(
   database: Database,
@@ -242,14 +242,14 @@ export function repositoryOf(
     const pinned =
       found.value?.replay === true ? PinnedInput.safeParse(found.value.input) : undefined;
     const base = pinned?.data?.base ?? first.branch;
-    const globs = project.file.project.protected;
+    const globs = project.file.project.never_edit;
     return ok({
       repository,
       project: project.file.project.name,
       checks: declaredOf(project),
       allowInstalls: project.file.project.allow_installs,
       stages: project.file.stages,
-      ...(globs.length === 0 ? {} : { protected: globs }),
+      ...(globs.length === 0 ? {} : { neverEdit: globs }),
       ...(base === undefined ? {} : { base }),
       ...(seen === undefined ? {} : { seenCommit: seen }),
       ...owner,

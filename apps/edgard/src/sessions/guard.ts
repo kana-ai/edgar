@@ -146,42 +146,17 @@ const shellDenies = {
 } as const satisfies Record<string, readonly (readonly string[])[]>;
 
 /**
- * The shell commands that write the files their words name, refused on a protected path with a reason the agent reads; shortcut: words only, so a write through another program (`python3`, `node -e`, `awk -i`, `ex`, `dd of=`, `git apply` or `git restore`), a script, a `cd` first, a `$PWD` or `$(pwd)` path or a glob is not seen here; the session's unit makes each protected file that exists read-only to every program, and the question before the pull request puts any other change to a person.
- */
-const fileWriters = [
-  'cp',
-  'mv',
-  'rm',
-  'tee',
-  'touch',
-  'truncate',
-  'ln',
-  'install',
-  'sed',
-  'perl',
-  'patch',
-  'chmod',
-  'unlink',
-  'rmdir',
-  'mkdir',
-] as const;
-
-/**
- * Builds the deny rules of a project's protected paths: an edit of one, a redirect into one, and a shell command that writes one.
+ * Builds the deny rules of a project's never_edit paths: a read, a search or an edit that names one, a redirect from or into one, and any shell command whose words name one; shortcut: words only, so a search over a folder that holds one, a program that opens one by a name it builds (`$PWD`, a glob, a script, a `cd` first) is not seen here; the session's unit makes each one that exists read-only, and the push refuses a change that touches one, but nothing makes one unreadable yet.
  * @param tools The agent's tools.
- * @param paths The slot and the project's protected globs.
- * @returns The rules, none when the project protects nothing.
+ * @param paths The slot and the project's never_edit globs.
+ * @returns The rules, none when the project lists none.
  */
-function protectedRules(tools: readonly ToolName[], paths: PathGlobs): readonly Rule[] {
+function neverEditRules(tools: readonly ToolName[], paths: PathGlobs): readonly Rule[] {
   if (paths.globs.length === 0) return [];
-  const reason =
-    'the project marks this path protected: agents never edit it, and a person makes any change to it';
-  const writes = tools
-    .filter((tool) => shellTools.has(tool))
-    .flatMap((tool) =>
-      fileWriters.map((word): Rule => ({ effect: 'deny', tool, args: [word], paths, reason })),
-    );
-  return [{ effect: 'deny', tool: 'fs.edit', paths, reason }, ...writes];
+  const reason = 'the project marks this path never_edit: agents never read or edit it';
+  return ['fs.read', 'fs.search', 'fs.edit', ...tools.filter((tool) => shellTools.has(tool))].map(
+    (tool): Rule => ({ effect: 'deny', tool, paths, reason }),
+  );
 }
 
 /**
@@ -208,9 +183,9 @@ function shellDenyRules(tool: ToolName, installs: boolean): readonly Rule[] {
 }
 
 /**
- * Builds a session's permission policy from the tools its agent names: each is allowed, a tool set to `ask` is also asked, each shell tool gets the shell deny rules, and the project's protected paths are denied to every write.
+ * Builds a session's permission policy from the tools its agent names: each is allowed, a tool set to `ask` is also asked, each shell tool gets the shell deny rules, and the project's never_edit paths are denied to every read and write; a protected path is not: an agent edits it, and the person who merges approves it.
  * @param tools The agent's tools.
- * @param paths The slot and the project's protected globs; none by default.
+ * @param paths The slot and the project's never_edit globs; none by default.
  * @param installs Whether the project's `allow_installs` lets its sessions install, which drops the install deny rules.
  * @returns The policy.
  */
@@ -229,7 +204,7 @@ export function policyOf(
     .flatMap((tool) => shellDenyRules(tool, installs));
   return {
     version: 1,
-    rules: [...allows, ...narrowed, ...denies, ...protectedRules(tools, paths)],
+    rules: [...allows, ...narrowed, ...denies, ...neverEditRules(tools, paths)],
   };
 }
 

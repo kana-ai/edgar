@@ -294,6 +294,7 @@ describe('the project port', () => {
         signOff: false,
         labels: [],
         protected: [],
+        neverEdit: [],
         notices: [],
         bugLabels: ['bug'],
         approvals: [],

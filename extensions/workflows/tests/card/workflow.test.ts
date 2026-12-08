@@ -1476,6 +1476,22 @@ describe('push', () => {
     expect(state.log).not.toContain('forge:commit');
   });
 
+  test('a change to a never_edit path is never pushed: the run ends declined, naming the path, and asks nobody', async () => {
+    const state = world();
+    state.project = { ...state.project, neverEdit: ['config/**'] };
+    state.effects.vet = [
+      (next) => {
+        const changed = [...next.tree.changed, 'config/override.toml'];
+        next.tree = { ...next.tree, recorded: changed, changed };
+      },
+    ];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_never_edit_path');
+    expect(driven.failure?.message).toContain('config/override.toml');
+    expect(state.asked).toEqual([]);
+    expect(state.log).not.toContain('forge:commit');
+  });
+
   test('a change the fixer emptied is never committed', async () => {
     const state = world();
     state.replies.bounce = upheld;
@@ -4587,6 +4603,27 @@ describe('verify', () => {
     );
     expect(body).toContain('src/button.ts');
     expect(body).not.toContain('tests/button.test.ts,');
+  });
+
+  test('a plan that lists a protected path gets it edited and pushed, names it under Open before merge, and asks nobody', async () => {
+    const state = world();
+    state.project = { ...state.project, protected: ['src/**'] };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(state.commits.at(-1)?.files.map((file) => file.path)).toContain('src/button.ts');
+    const told = state.prompts.filter((prompt) =>
+      prompt.includes(
+        'This project marks these paths protected: src/**. Change one when the card needs it',
+      ),
+    );
+    expect(told.length).toBeGreaterThanOrEqual(3);
+    expect(state.prompts.some((prompt) => prompt.includes('Only a person changes'))).toBe(false);
+    const body = state.edits.at(-1)?.body ?? '';
+    expect(body).toContain(
+      'Open before merge: this change edits paths the project marks protected',
+    );
+    expect(body).toContain('src/button.ts');
   });
 
   test('a project whose approvals ask for open_pr parks on a person before any branch, even when the verifier ships', async () => {

@@ -813,7 +813,7 @@ describe('createAgentPort open', () => {
     expect(JSON.stringify(spec?.policy)).not.toContain('fs.edit');
   });
 
-  test("denies the session's guard every write to the project's protected paths in its slot", async () => {
+  test("denies the session's guard every read and write of the project's never_edit paths in its slot, and hands them to its unit", async () => {
     const { sessions, trace } = portWith(() => ({
       repositoryOf: () =>
         Promise.resolve(
@@ -823,7 +823,7 @@ describe('createAgentPort open', () => {
             project: 'example',
             checks: [],
             stages: {},
-            protected: ['certs/**'],
+            neverEdit: ['certs/**'],
           }),
         ),
     }));
@@ -831,8 +831,10 @@ describe('createAgentPort open', () => {
     const policy = trace.guards[0]?.policy ?? { version: 1, rules: [] };
     const slot = `/srv/slots/${runId}`;
     expect(decide(policy, { tool: 'fs.edit', args: [`${slot}/certs/key.pem`] })).toBe('deny');
+    expect(decide(policy, { tool: 'fs.read', args: [`${slot}/certs/key.pem`] })).toBe('deny');
     expect(decide(policy, { tool: 'fs.edit', args: [`${slot}/src/a.ts`] })).toBe('allow');
     expect(trace.specs[0]?.policy).toEqual(policy);
+    expect(trace.specs[0]?.neverEdit).toEqual(['certs/**']);
   });
 
   test("keeps a team run's write tools", async () => {

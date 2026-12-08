@@ -412,7 +412,7 @@ function releasesOf(project: Project): ProjectFacts['releases'] {
 }
 
 /**
- * Reads what the workflow needs of a project: the workspace's other projects, its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its protected globs, its checks, its stage settings, its card.to-pr knobs over the workspace's and the configuration a plan freezes.
+ * Reads what the workflow needs of a project: the workspace's other projects, its first repository, the forge mount it names or the only one mounted, whether its commits are signed off, the labels its pull requests get, whether it is private, its protected and never_edit globs, its checks, its stage settings, its card.to-pr knobs over the workspace's and the configuration a plan freezes.
  * shortcut: a repository with no branch is taken as main; add the default branch to the project file when a target needs it.
  * @param project The project.
  * @param context The mounted forges by mount id, the workspace's projects, whose others a change may also need, and edgar.toml's knobs.
@@ -450,6 +450,7 @@ function factsOf(project: Project, context: RecordsContext): Result<ProjectFacts
     signOff: first.sign_off,
     labels: first.labels,
     protected: project.file.project.protected,
+    neverEdit: project.file.project.never_edit,
     notices: project.file.notices,
     analyze: project.file.project.analyze,
     allowInstalls: project.file.project.allow_installs,

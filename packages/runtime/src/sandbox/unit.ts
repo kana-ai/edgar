@@ -80,7 +80,7 @@ export const defaultSessionPath = '/usr/local/bin:/usr/bin:/bin';
 /** A plain absolute path: no spaces, quotes or characters a unit property would read specially. */
 const plainPath = /^\/[A-Za-z0-9._/-]+$/;
 
-/** What a session unit runs and where; `sessionRoot` is the launcher's SESSION_ROOT, where the environment file goes; `cache`, a project's folder under the launcher's CACHE_ROOT, is the one extra folder a setup step may write; `readOnly` are paths in the slot the unit may not write, such as a project's protected files; `network` set to `none` gives the unit only a loopback of its own, where it reaches nothing of the host. */
+/** What a session unit runs and where; `sessionRoot` is the launcher's SESSION_ROOT, where the environment file goes; `cache`, a project's folder under the launcher's CACHE_ROOT, is the one extra folder a setup step may write; `readOnly` are paths in the slot the unit may not write, such as a project's never_edit files; `network` set to `none` gives the unit only a loopback of its own, where it reaches nothing of the host. */
 export interface UnitSpec {
   readonly sessionId: SessionId;
   readonly slot: string;
@@ -173,9 +173,9 @@ function strayReadOnly(spec: UnitSpec): Problem | undefined {
 }
 
 /**
- * Lists the paths in a slot that a project's protected globs match, which its session unit makes read-only, so no program in the session writes them; shortcut: only a path that exists when the unit starts can be made read-only, so a new file a glob matches is caught only by the guard's words and the question before the pull request, as is a symbolic link, a path in .git and a name with a character a unit property cannot hold.
+ * Lists the paths in a slot that a project's never_edit globs match, which its session unit makes read-only, so no program in the session writes them; shortcut: only a path that exists when the unit starts can be made read-only, so a new file a glob matches is caught only by the guard's words and the push's refusal, as is a symbolic link, a path in .git and a name with a character a unit property cannot hold.
  * @param slot The slot.
- * @param globs The protected globs, relative to the slot.
+ * @param globs The never_edit globs, relative to the slot.
  * @returns The absolute paths, sorted, none for no globs, or `error_sandbox_invalid` when the slot cannot be read.
  */
 export function readOnlyPaths(
@@ -198,7 +198,7 @@ export function readOnlyPaths(
     ? found
     : err(
         problem(errors, 'error_sandbox_invalid', {
-          reason: `the protected paths of the slot cannot be read: ${found.error}`,
+          reason: `the never_edit paths of the slot cannot be read: ${found.error}`,
           field: 'readOnly',
         }),
       );

@@ -75,7 +75,7 @@ function mayChange(named: string): boolean {
 }
 
 /**
- * Tells whether a tool call edits a file a session may change: a file whose real place, through every link, is inside the checkout, outside its .git folder and, inside a .claude folder, a Markdown note. Which of those files a project keeps for a person is the guard's decision, made before Claude Code asks, and its protected files are read-only in the sandbox.
+ * Tells whether a tool call edits a file a session may change: a file whose real place, through every link, is inside the checkout, outside its .git folder and, inside a .claude folder, a Markdown note. Which of those files a project keeps for a person is the guard's decision, made before Claude Code asks, and its never_edit files are read-only in the sandbox.
  * @param checkout The checkout's folder.
  * @param tool The Claude tool name.
  * @param input The tool input.

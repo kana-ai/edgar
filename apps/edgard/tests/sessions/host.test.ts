@@ -264,25 +264,27 @@ describe('runtimeHost processes', () => {
   });
 });
 
-describe('runtimeHost protected paths', () => {
-  test("makes each protected path that exists in the slot read-only in the session's unit, so no program writes it", async () => {
+describe('runtimeHost never_edit paths', () => {
+  test("makes each never_edit path that exists in the slot read-only in the session's unit, and nothing else", async () => {
     const slot = await mkdtemp(join(tmpdir(), 'edgar-slot-'));
     await writeFile(join(slot, 'CLAUDE.md'), 'Rules.');
-    await writeFile(join(slot, 'server.js'), 'serve();');
+    await mkdir(join(slot, 'certs'));
+    await writeFile(join(slot, 'certs', 'key.pem'), 'key');
     const { host, steps } = hostWith();
-    const launched = host.processes({ ...spec, slot, protected: ['CLAUDE.md', 'certs/**'] });
+    const launched = host.processes({ ...spec, slot, neverEdit: ['certs/key.pem', 'secrets/**'] });
     expect(launched.launch(['claude', '-p']).ok).toBe(true);
-    const unprotected = hostWith();
-    unprotected.host.processes({ ...spec, slot }).launch(['claude', '-p']);
+    const unlisted = hostWith();
+    unlisted.host.processes({ ...spec, slot }).launch(['claude', '-p']);
     await rm(slot, { recursive: true });
-    expect(steps.at(-1)).toContain(` 3600 --read-only ${slot}/CLAUDE.md -- claude -p`);
-    expect(unprotected.steps.at(-1)).not.toContain('--read-only');
+    expect(steps.at(-1)).toContain(` 3600 --read-only ${slot}/certs/key.pem -- claude -p`);
+    expect(steps.at(-1)).not.toContain(`${slot}/CLAUDE.md`);
+    expect(unlisted.steps.at(-1)).not.toContain('--read-only');
   });
 
-  test('starts nothing when the protected paths of the slot cannot be read', () => {
+  test('starts nothing when the never_edit paths of the slot cannot be read', () => {
     const { host, steps } = hostWith();
     const slot = join(tmpdir(), 'edgar-no-such-slot');
-    const launched = host.processes({ ...spec, slot, protected: ['CLAUDE.md'] }).launch(['claude']);
+    const launched = host.processes({ ...spec, slot, neverEdit: ['certs/**'] }).launch(['claude']);
     expect(launched.ok ? undefined : launched.error.code).toBe('error_sandbox_invalid');
     expect(steps).toEqual([]);
   });

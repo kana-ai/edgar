@@ -154,6 +154,7 @@ const PresetFile = z
           .strictObject({
             name: ProjectName,
             protected: ProjectFile.shape.project.shape.protected,
+            never_edit: ProjectFile.shape.project.shape.never_edit,
             analyze: ProjectFile.shape.project.shape.analyze,
             allow_installs: ProjectFile.shape.project.shape.allow_installs,
             bug_labels: ProjectFile.shape.project.shape.bug_labels.unwrap().optional(),
@@ -283,6 +284,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
     ({
       name,
       protected: globs,
+      never_edit: barred,
       analyze,
       allow_installs,
       bug_labels,
@@ -304,6 +306,7 @@ function projectsOf(projects: PresetFile['projects']): readonly PresetProject[] 
     }) => ({
       name,
       ...(globs.length === 0 ? {} : { protected: globs }),
+      ...(barred.length === 0 ? {} : { never_edit: barred }),
       ...(analyze ? { analyze } : {}),
       ...(allow_installs ? { allow_installs } : {}),
       ...(bug_labels === undefined ? {} : { bug_labels }),
@@ -354,6 +357,7 @@ function presetRouting(preset: PresetFile): ReturnType<typeof routingProblems> {
           analyze: false,
           allow_installs: false,
           protected: [],
+          never_edit: [],
           bug_labels: ['bug'],
         },
         feeders,

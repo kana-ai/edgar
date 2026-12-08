@@ -48,7 +48,7 @@ export interface PortDependencies {
         readonly allowInstalls?: boolean;
         readonly stages: Stages;
         readonly seenCommit?: string;
-        readonly protected?: readonly string[];
+        readonly neverEdit?: readonly string[];
         /** The run whose checkout a retry from the checks works in; none for the run's own. */
         readonly checkout?: RunId;
         /** The commit a retry's checkout is put back at, the one its stage saved last; none when it saved none, so the checkout is taken as it is. */
@@ -95,7 +95,7 @@ export interface PortState {
   readonly live: Set<SessionHandle>;
 }
 
-/** What a session is opened from once its agent, runtime, slot and project are known; `pinned` is the commit of a pinned checkout, undefined on the run checkout, and `protected` the project's globs no session writes. */
+/** What a session is opened from once its agent, runtime, slot and project are known; `pinned` is the commit of a pinned checkout, undefined on the run checkout, and `neverEdit` the project's globs no session reads or writes. */
 export interface Prepared {
   readonly request: AgentRequest;
   readonly definition: AgentDefinition;
@@ -105,7 +105,7 @@ export interface Prepared {
   readonly checks: readonly DeclaredCheck[];
   readonly allowInstalls: boolean;
   readonly timeoutMinutes: number;
-  readonly protected: readonly string[];
+  readonly neverEdit: readonly string[];
   readonly tools: readonly ToolName[];
   readonly guidance: readonly Guidance[];
   readonly logs: Section;

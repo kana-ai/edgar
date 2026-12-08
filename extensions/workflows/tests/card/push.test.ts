@@ -87,6 +87,30 @@ describe('pushed', () => {
     expect(review.commits).toEqual([]);
   });
 
+  test('a push that sends a never_edit path, held or in a saved commit, is refused before any commit', async () => {
+    const state = world();
+    state.project = { ...state.project, neverEdit: ['certs/**'] };
+    const held = await pushed(
+      ports(state),
+      later(state, ['certs/key.pem']),
+      'Fix',
+      AbortSignal.timeout(1000),
+    );
+    const saved = [{ message: 'Round 1', files: [{ path: 'certs/ca.pem', contents: null }] }];
+    const layered = await pushed(
+      ports(state),
+      later(state, []),
+      'Fix',
+      AbortSignal.timeout(1000),
+      saved,
+    );
+    expect([held, layered]).toMatchObject([
+      { ok: false, error: { code: 'error_never_edit_path' } },
+      { ok: false, error: { code: 'error_never_edit_path' } },
+    ]);
+    expect(state.commits).toEqual([]);
+  });
+
   test('a checkout that put every change back is an empty change, not a push', async () => {
     const state = world();
     state.tree = { ...state.tree, recorded: [], changed: [] };
