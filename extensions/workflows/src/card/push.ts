@@ -24,8 +24,9 @@ import {
 import type { z } from 'zod';
 import { errors } from '../error';
 import { pullText, pullTitle, type CardReference, type CiState, type Pictured } from './body';
-import { heldBecause, openBeforeMerge, pullsLimitedText, ranOf } from '../shared/messages';
+import { heldBecause, pullsLimitedText, ranOf } from '../shared/messages';
 import { partsOf } from './parts';
+import { personReason } from './vetting';
 import type { CardPorts, PartPull, SlotFacts } from '../shared/ports';
 import { current, teamOnly } from './guards';
 import { halted } from './tracker';
@@ -198,32 +199,30 @@ export function textOf(
     near: (state.waiting?.near ?? []).flatMap((change) =>
       change.url === undefined ? [] : [{ title: untrusted(change.title), url: change.url }],
     ),
-    held: heldLine(state.vetting, touchedProtected(state)),
+    held: heldItems(state.vetting, touchedProtected(state)),
   });
 }
 
 /**
- * The body's line for what a person settles before merge: each protected path the change touches, which the person who merges approves, since a protected path never blocks the push; then, for a held change, what a reviewer must check, for a hold that asks only for proof, as `proofOnly` says, or what a person decides before merge for any other hold; none when neither applies.
+ * What a person settles before merge, one plain statement each: the protected paths the change touches, which the person who merges approves, since a protected path never blocks the push; then, for a change held for more than proof, why a person decides on it; a hold for proof only says why a reviewer checks it only when it lists no check a person must run, since those checks say it already.
  * @param vetting The verdict.
  * @param touched The protected paths the change touches.
- * @returns The line, or null.
+ * @returns The statements, none when nothing is open.
  */
-function heldLine(
+function heldItems(
   vetting: z.infer<typeof Vetted>['vetting'],
   touched: readonly string[],
-): string | null {
+): readonly string[] {
   const guarded =
     touched.length === 0
       ? []
-      : [
-          `${openBeforeMerge} this change edits paths the project marks protected, which the person who merges approves: ${touched.join(', ')}.`,
-        ];
-  if (vetting.verdict !== 'hold') return guarded.length === 0 ? null : guarded.join(' ');
-  const because = heldBecause(vetting.riskReason, vetting.question);
-  const held = proofOnly(vetting)
-    ? `A reviewer must check what no check here could prove, ${because}`
-    : `${openBeforeMerge} a person decides on this change ${because}`;
-  return [...guarded, held].join(' ');
+      : [`This change edits paths the project marks protected: ${touched.join(', ')}.`];
+  if (vetting.verdict !== 'hold') return guarded;
+  const because = heldBecause(vetting.riskReason);
+  const listed = (vetting.personChecks ?? []).length > 0;
+  if (listed && vetting.riskReason === personReason) return guarded;
+  if (!proofOnly(vetting)) return [...guarded, `A person decides on this change ${because}`];
+  return listed ? guarded : [...guarded, `A reviewer checks this change ${because}`];
 }
 
 /**

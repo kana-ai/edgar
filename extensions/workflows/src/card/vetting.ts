@@ -420,8 +420,8 @@ export function onlyEdgarHolds(vetting: z.infer<typeof Vetting>): boolean {
 }
 
 /** Why a change is held when nothing else holds it but checks only a person can run. */
-const personReason =
-  "My review found checks that my session could not run, since they need a person's access or an environment it failed to set up when it tried, so a person must run them before the merge.";
+export const personReason =
+  "Some checks need a person's access or an environment that could not be set up, so a person runs them before the merge.";
 
 /**
  * Names a check only a person can run as a verdict lists it: what it asks, with the path it is about.
@@ -441,7 +441,7 @@ function personLine(finding: z.infer<typeof Finding>): string {
  */
 function personQuestion(checks: readonly string[], asked: string | undefined): string {
   const own = asked === undefined ? '' : `${cutAtWord(asked.trim(), 140).replace(/[.!?]*$/, '?')} `;
-  const opening = `${own}Can a person run ${checks.length === 1 ? 'this check' : `these ${checks.length} checks`} before the merge, which my session cannot run: `;
+  const opening = `${own}Can a person run ${checks.length === 1 ? 'this check' : `these ${checks.length} checks`} before the merge: `;
   return `${opening}${cutAtWord(checks.join('; '), 299 - opening.length)}?`;
 }
 

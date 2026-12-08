@@ -67,7 +67,7 @@ export interface BodyInput {
     readonly answer: string;
     readonly by?: 'edgar';
   }[];
-  readonly held: string | null;
+  readonly held: readonly string[];
   readonly left: string | null;
   readonly reopens?: string;
   readonly touched?: string;
@@ -795,7 +795,7 @@ function detailLines(input: BodyInput, rest: readonly string[]): string[] {
 }
 
 /**
- * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, what is open before merge when the verifier held it, each check a person must run before the merge, in the open, each choice between behaviours Edgar decided itself with why, the issue it closes, the closed pull request it makes again, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of the code review whose summary says what it did, a fold of what was verified, a fold of what was not, and a fold with the rest.
+ * Builds a pull request's title and body as reviewers read them: the card and the kind of change, the gist of what changed, what is open before merge, one statement each: the protected paths it edits, why a person decides on a held change, and each check a person must run, each choice between behaviours Edgar decided itself with why, the issue it closes, the closed pull request it makes again, the other parts of a change across repositories and the evidence, such as screenshots, then a fold of the code review whose summary says what it did, a fold of what was verified, a fold of what was not, and a fold with the rest.
  * @param input The plan, the card, the card's title, verify's outcome, the CI state, the base proof, the rounds, the untested list and the issue it closes.
  * @returns The title, at most 72 characters after the card's key, and the markdown body.
  */
@@ -806,11 +806,10 @@ export function pullText(input: BodyInput): { readonly title: string; readonly b
     headLine(input.card, plan.type),
     '',
     ...(gist === undefined ? [] : [gist, '']),
-    ...(input.held === null ? [] : [input.held, '']),
     ...(input.left === null ? [] : [input.left, '']),
     ...section(
-      'Checks a person must run',
-      (input.vetting.personChecks ?? []).map((check) => `- ${plain(check)}`),
+      'Open before merge',
+      [...input.held, ...(input.vetting.personChecks ?? []).map(plain)].map((line) => `- ${line}`),
     ),
     ...section(
       'Decisions EDGAR made',

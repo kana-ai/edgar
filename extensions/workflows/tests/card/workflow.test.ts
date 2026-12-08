@@ -2030,7 +2030,7 @@ describe('review loop', () => {
     expect(after).toContain('forge:open');
     expect(after.some((entry) => entry.includes(':held:'))).toBe(false);
     leftReady(state);
-    expect(state.drafts[0]?.body).toContain('Open before merge: a person decides on this change');
+    expect(state.drafts[0]?.body).toContain('- A person decides on this change');
     expect(comments(state)[0]?.[1]).toStartWith(
       `My pull request ${pullLink} is ready for review. Open before merge: a person decides on it`,
     );
@@ -2200,13 +2200,10 @@ describe('a check only a person can run', () => {
     });
     const body = state.drafts[0]?.body ?? '';
     expect(body).toContain(
-      '**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)',
+      '**Open before merge.**\n\n- No live run against a real database server (src/store.ts)',
     );
-    expect(body).toContain('A reviewer must check what no check here could prove, because');
-    expect(body).not.toContain('Open before merge:');
-    expect(body).toContain(
-      'which my session cannot run: No live run against a real database server',
-    );
+    expect(body).not.toContain('?');
+    expect(body.split('No live run against a real database server')).toHaveLength(2);
     expect(state.stored.get('branch')).toMatchObject({
       vetting: {
         verdict: 'hold',
@@ -2316,7 +2313,7 @@ describe('a check only a person can run', () => {
     const fix = state.prompts.find((prompt) => prompt.startsWith('Fix each review finding')) ?? '';
     expect(fix).toContain('Double submit.');
     expect(fix).not.toContain('database server');
-    expect(state.drafts[0]?.body).toContain('**Checks a person must run.**');
+    expect(state.drafts[0]?.body).toContain('**Open before merge.**');
   });
 
   test('a check upheld in an earlier round stays named after a later round that does not raise it', async () => {
@@ -2402,9 +2399,7 @@ describe('a check only a person can run', () => {
     expect(driven.reached).not.toContain('held');
     expect(state.asked).toEqual([]);
     leftReady(state);
-    expect(state.edits.at(-1)?.body).toContain(
-      'Open before merge: a person decides on this change',
-    );
+    expect(state.edits.at(-1)?.body).toContain('- A person decides on this change');
     const told = `My pull request ${pullLink} is ready for review. Open before merge: a person decides on it`;
     expect(comments(state).some(([, text]) => text.startsWith(told))).toBe(true);
   });
@@ -4532,9 +4527,8 @@ describe('verify', () => {
     expect(reasked[0]).toContain('- question:');
     expect(reasked[0]).toContain('- recommendation:');
     expect(state.asked).toEqual([]);
-    expect(state.drafts[0]?.body).toContain(
-      'What to check: Is a charge sent again after a timeout',
-    );
+    expect(state.drafts[0]?.body).toContain('- A reviewer checks this change because');
+    expect(state.drafts[0]?.body).not.toContain('Is a charge sent again');
   });
 
   test('a change waiting for approval opens its pull request when a person answers ship, and ends when they answer stop', async () => {
@@ -4582,9 +4576,7 @@ describe('verify', () => {
     expect(state.log).toContain('forge:commit');
     expect(state.open?.draft).toBe(false);
     const body = state.edits.at(-1)?.body ?? '';
-    expect(body).toContain(
-      'Open before merge: this change edits paths the project marks protected',
-    );
+    expect(body).toContain('- This change edits paths the project marks protected');
     expect(body).toContain('src/button.ts');
     expect(body).not.toContain('tests/button.test.ts,');
   });
@@ -5720,8 +5712,7 @@ describe('no question after implementation', () => {
     question: 'Is a charge sent again after a timeout safe for the payments service',
     recommendation: 'stop',
   });
-  const heldWhy =
-    'because the submit path also writes payments, and no check drove it. What to check: Is a charge sent again after a timeout safe for the payments service?';
+  const heldWhy = 'because the submit path also writes payments, and no check drove it.';
 
   test('a change held only for proof opens ready for review, says what a reviewer must check, asks nobody, and waits for the merge', async () => {
     const state = world();
@@ -5732,7 +5723,7 @@ describe('no question after implementation', () => {
     expect(state.asked).toEqual([]);
     leftReady(state);
     expect(driven.reached).toContain('merge');
-    const check = `A reviewer must check what no check here could prove, ${heldWhy}`;
+    const check = `- A reviewer checks this change ${heldWhy}`;
     expect(state.drafts[0]?.body).toContain(check);
     expect(state.edits.at(-1)?.body).toContain(check);
     expect(state.edits.at(-1)?.body).not.toContain('Open before merge:');
@@ -5872,7 +5863,7 @@ describe('no question after implementation', () => {
       leftReady(state);
       expect(state.asked).toEqual([]);
       expect(comments(state)[0]?.[0]).toBe(`comment:draft:${run}`);
-      expect(state.drafts[0]?.body).toContain('Open before merge: a person decides on this change');
+      expect(state.drafts[0]?.body).toContain('- A person decides on this change');
       expect(state.drafts[0]?.body).toContain('Double submit on Enter (src/button.ts)');
       expect(state.drafts[0]?.body).toContain(
         'Still open when the review stopped, not fixed:\n- `src/button.ts`: Double submit on Enter.',
@@ -6565,7 +6556,7 @@ describe('the verifier judges a held change again once CI passed', () => {
     leftReady(state);
     const body = state.edits[0]?.body ?? '';
     expect(body).toContain('nothing builds the image');
-    expect(body).toContain('Should a person build the image first');
+    expect(body).not.toContain('Should a person build the image first');
     expect(body).not.toContain('No check ran on this change');
   });
 
@@ -6823,7 +6814,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     expect(driven.failure).toBeUndefined();
     expect(state.log).not.toContain('forge:toDraft');
     expect(state.edits.at(-1)?.body).toContain(
-      'A reviewer must check what no check here could prove, because the revision touches the payment retry',
+      '- A reviewer checks this change because the revision touches the payment retry',
     );
     expect(comments(state).some(([slot]) => slot.startsWith('comment:draft'))).toBe(false);
     expect(Drafted.parse(state.stored.get('watch')).marked).toBe('ready');
@@ -7139,9 +7130,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
     leftReady(state);
-    expect(state.edits.at(-1)?.body).toContain(
-      'Open before merge: a person decides on this change',
-    );
+    expect(state.edits.at(-1)?.body).toContain('- A person decides on this change');
     const judged = Drafted.parse(state.stored.get('watch'));
     expect([judged.vetting.verdict, judged.unchecked, judged.marked]).toEqual([
       'hold',
@@ -7178,9 +7167,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
       leftOpen: [leftOpen],
     });
     expect(state.edits.at(-1)?.body).toContain('Double submit on Enter (src/button.ts)');
-    expect(state.edits.at(-1)?.body).toContain(
-      'Open before merge: a person decides on this change',
-    );
+    expect(state.edits.at(-1)?.body).toContain('- A person decides on this change');
     leftReady(state);
   });
 
@@ -7928,8 +7915,8 @@ describe('the verifier judges the pushed head, with what CI reported on it', () 
     expect(kept).toHaveLength(1);
     const text = kept[0]?.[1] ?? '';
     expect(text).toContain(`My pull request ${pullLink} is ready for review. Open before merge:`);
-    expect(text).toContain('What to check: Did the transcript reader tests run?');
-    expect(state.edits.at(-1)?.body).toContain('Did the transcript reader tests run');
+    expect(text).not.toContain('?');
+    expect(state.edits.at(-1)?.body).not.toContain('Did the transcript reader tests run');
   });
 });
 
@@ -8431,9 +8418,7 @@ describe('what a comment asked Edgar to do itself, the run does once its gates p
     const state = await asked(held, { mark: 'ready' }, { ...held, leftOpen });
     leftReady(state);
     expect(Drafted.parse(state.stored.get('watch')).marked).toBe('ready');
-    expect(state.edits.at(-1)?.body).toContain(
-      'Open before merge: a person decides on this change',
-    );
+    expect(state.edits.at(-1)?.body).toContain('- A person decides on this change');
   });
 
   test("a person's ask to mark ready never lifts CI that stopped", async () => {

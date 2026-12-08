@@ -1221,7 +1221,7 @@ export async function watched(
       context,
       state,
       event,
-      [heldText(link, vetting.riskReason, vetting.question), ...outside].join('\n\n'),
+      [heldText(link, vetting.riskReason), ...outside].join('\n\n'),
     );
   if (state.overrode !== undefined)
     await comment(

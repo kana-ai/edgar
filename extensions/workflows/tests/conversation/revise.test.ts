@@ -928,7 +928,7 @@ describe("a revision passes the first change's gates, then hands its push to the
       },
     });
     expect(replyOf(state)).toContain(
-      'It is held for a person to run what my session cannot: No live run against a real database server (src/store.ts).',
+      'A person runs these checks before the merge: No live run against a real database server (src/store.ts).',
     );
   });
 

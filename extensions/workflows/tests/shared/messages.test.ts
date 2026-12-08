@@ -123,11 +123,11 @@ describe('refusedText', () => {
 });
 
 describe('heldBecause', () => {
-  test("says the verifier's reason after because, and its question as what to check", () => {
-    expect(heldBecause('No check drove the payment path.', 'Should a person test it first')).toBe(
-      'because no check drove the payment path. What to check: Should a person test it first?',
+  test("says the verifier's reason after because, as a statement with no question", () => {
+    expect(heldBecause('No check drove the payment path.')).toBe(
+      'because no check drove the payment path.',
     );
-    expect(heldBecause('API keys are read from a new place', undefined)).toBe(
+    expect(heldBecause('API keys are read from a new place')).toBe(
       'because API keys are read from a new place.',
     );
   });
@@ -395,10 +395,9 @@ describe('reviewDoneSummary', () => {
 
 describe('heldText', () => {
   test('says the held pull request is ready for review and names what a person decides before merge', () => {
-    expect(heldText('the link', 'No check ran', 'Is the retry safe?')).toBe(
-      'My pull request the link is ready for review. Open before merge: a person decides on it because no check ran. What to check: Is the retry safe?',
+    expect(heldText('the link', 'No check ran')).toBe(
+      'My pull request the link is ready for review. Open before merge: a person decides on it because no check ran.',
     );
-    expect(heldText('the link', 'No check ran', undefined)).not.toContain('draft');
   });
 });
 

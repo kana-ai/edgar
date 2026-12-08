@@ -73,7 +73,7 @@ const input: BodyInput = {
   publicAddress: null,
   reviewOff: false,
   decisions: [],
-  held: null,
+  held: [],
   left: null,
 };
 
@@ -217,9 +217,9 @@ describe('pullText', () => {
     const personChecks = ['No live run against a real database server (src/store.ts)'];
     const { body } = pullText({ ...input, vetting: { ...input.vetting, personChecks } });
     expect(body).toContain(
-      'Stop the button from submitting twice.\n\n**Checks a person must run.**\n\n- No live run against a real database server (src/store.ts)\n\n',
+      'Stop the button from submitting twice.\n\n**Open before merge.**\n\n- No live run against a real database server (src/store.ts)\n\n',
     );
-    expect(pullText(input).body).not.toContain('Checks a person must run');
+    expect(pullText(input).body).not.toContain('Open before merge');
   });
 
   test('lists each choice between behaviours Edgar decided itself, with why, under its own heading', () => {

@@ -449,7 +449,7 @@ export function partsLeftText(pulls: readonly ChangeLine[]): string {
 }
 
 /** The heading under which a card and a pull request name what a person must settle before the merge, in place of keeping the pull request a draft. */
-export const openBeforeMerge = 'Open before merge:';
+const openBeforeMerge = 'Open before merge:';
 
 /**
  * The comment a card gets when CI stopped its pull request, which stays ready for review and names what is open before merge.
@@ -480,11 +480,10 @@ export function ciStoppedText(
  * The comment a card gets when the verifier held the change: its pull request is ready for review, and what a person must decide is named as open before merge.
  * @param link The pull request's link.
  * @param riskReason The verifier's reason for the risk.
- * @param question What the verifier said a person must judge, when it said.
  * @returns The comment, one line.
  */
-export function heldText(link: string, riskReason: string, question: string | undefined): string {
-  return `My pull request ${link} is ready for review. ${openBeforeMerge} a person decides on it ${heldBecause(riskReason, question)}`;
+export function heldText(link: string, riskReason: string): string {
+  return `My pull request ${link} is ready for review. ${openBeforeMerge} a person decides on it ${heldBecause(riskReason)}`;
 }
 
 /**
@@ -779,23 +778,18 @@ function listed(names: readonly string[]): string {
 }
 
 /**
- * Says why the verifier held a change, and what a person reviewing it should check, to follow "as a draft", or what a reviewer must check when the hold asks only for proof.
+ * Says why the verifier held a change, as a statement: never the verifier's question, since nobody is asked.
  * @param riskReason The verifier's reason for the risk.
- * @param question What the verifier said a person must judge, when it said.
  * @returns The words, from "because" on.
  */
-export function heldBecause(riskReason: string, question: string | undefined): string {
+export function heldBecause(riskReason: string): string {
   const reason = plain(clip(riskReason, 300))
     .trim()
     .replace(/[.!?]+$/, '');
   const lower = /^[A-Z][a-z]/.test(reason)
     ? reason.charAt(0).toLowerCase() + reason.slice(1)
     : reason;
-  const check =
-    question === undefined
-      ? ''
-      : ` What to check: ${sentence(plain(question)).replace(/[.!]$/, '?')}`;
-  return `because ${lower}.${check}`;
+  return `because ${lower}.`;
 }
 
 /**
@@ -987,9 +981,7 @@ function heldSentences(held: HeldFor): string[] {
         : [];
   const checks = held.personChecks ?? [];
   const person =
-    checks.length === 0
-      ? []
-      : [`It is held for a person to run what my session cannot: ${list(checks)}.`];
+    checks.length === 0 ? [] : [`A person runs these checks before the merge: ${list(checks)}.`];
   if (held.untested.length === 0) return [...upheld, ...person];
   const verifier =
     upheld.length === 0

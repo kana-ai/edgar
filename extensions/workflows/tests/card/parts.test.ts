@@ -373,7 +373,7 @@ describe('a part that ends without a pull request', () => {
     expect(vet).not.toContain('asking whether this pull request is still needed');
     expect(state.drafts[0]?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
     expect(state.edits[0]?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
-    expect(state.edits[0]?.body).toContain('is this pull request still needed?');
+    expect(state.edits[0]?.body).not.toContain('is this pull request still needed?');
     expect(state.log).not.toContain('forge:ready');
   });
 
@@ -420,7 +420,7 @@ describe('a part that ends without a pull request', () => {
     });
     const question = state.edits.at(-1)?.body ?? '';
     expect(question).toContain('No live run against a real database server');
-    expect(question).toContain('is this pull request still needed?');
+    expect(question).not.toContain('is this pull request still needed?');
   });
 
   test('an ending heard during the review is taken when the verifier starts, so it is judged once and never again after the pull request opens', async () => {
@@ -454,7 +454,7 @@ describe('a part that ends without a pull request', () => {
     expect(state.log).not.toContain('agent:revet');
     expect(state.log).not.toContain('forge:ready');
     expect(state.edits.at(-1)?.body).toContain(`- \`octo/api\`: declined: ${heard.reason}`);
-    expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
+    expect(state.edits.at(-1)?.body).not.toContain('is this pull request still needed?');
     expect(state.stored.get('ready')).toMatchObject({
       vetting: { verdict: 'hold', recommendation: 'stop', risk: 'medium' },
     });
@@ -480,7 +480,7 @@ describe('a part that ends without a pull request', () => {
     expect(driven.failure?.message).toContain('timed_out');
     expect(state.log).not.toContain('agent:revet');
     expect(state.log).not.toContain('forge:ready');
-    expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
+    expect(state.edits.at(-1)?.body).not.toContain('is this pull request still needed?');
   });
 
   test('a run held for a declined part still repairs a real CI failure, then rests on its draft with the part question in the merge wait', async () => {
@@ -505,7 +505,7 @@ describe('a part that ends without a pull request', () => {
     expect(state.log.filter((entry) => entry === 'agent:ci-fix')).toHaveLength(1);
     expect(driven.reached).toContain('merge');
     expect(state.log).not.toContain('forge:ready');
-    expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
+    expect(state.edits.at(-1)?.body).not.toContain('is this pull request still needed?');
   });
 
   test('a ready pull request waiting for its merge hears a part decline once: it stays ready, the body is written again, and the card is told the part is open before merge', async () => {
@@ -522,7 +522,7 @@ describe('a part that ends without a pull request', () => {
     const driven = await drive(workflow, state, word, 'merged');
     expect(driven.failure).toBeUndefined();
     expect(state.log).not.toContain('forge:toDraft');
-    expect(state.edits.at(-1)?.body).toContain('is this pull request still needed?');
+    expect(state.edits.at(-1)?.body).not.toContain('is this pull request still needed?');
     const told = state.owed.filter((write) => write.slot.startsWith('comment:part_ended_'));
     expect(told).toHaveLength(1);
     expect(told[0]?.desired).toContain('It stays ready for review, with this open before merge.');
