@@ -2728,7 +2728,7 @@ describe('the bouncer', () => {
     expect(body).toContain(
       'Real defects found outside this change, not fixed here:\n- `src/legacy/date.ts`: Double submit on Enter.',
     );
-    expect(body).not.toContain('Set aside');
+    expect(body).not.toContain('Dropped by a second reading');
   });
 
   test('a finding in a file the change touches is never dropped as unrelated: it goes back to the bouncer once, then is upheld and fixed', async () => {

@@ -336,13 +336,13 @@ interface ReviewFacts {
   readonly read: number;
 }
 
-/** The heading each kind of drop is listed under, in plain words; a drop stored before kinds existed keeps the heading it always had, and the real defects outside the change come last under their own. */
+/** The heading each kind of drop is listed under, in plain words; a drop stored before kinds existed is listed as dropped with no reason recorded, and the real defects outside the change come last under their own. */
 const dropHeadings = {
   disproved: 'Checked and not a defect:',
   unreproduced: 'Could not be reproduced:',
   taste: 'A matter of taste, not a defect:',
   duplicate: 'The same as another finding:',
-  unknown: 'Set aside by a second reading, not fixed:',
+  unknown: 'Dropped by a second reading, reason not recorded:',
 } satisfies Record<Exclude<DropKind, 'unrelated'> | 'unknown', string>;
 
 /**
@@ -443,13 +443,10 @@ function reviewSummary(facts: ReviewFacts, off: boolean): string {
   const rounds = counted(read, 'round');
   if (fixed.length + open.length + dropped.length + outside.length + unread.length === 0)
     return `${rounds}, nothing to fix`;
-  const unknown = dropped.filter((entry) => entry.kind === undefined).length;
-  const kinded = dropped.length - unknown;
   const parts = [
     `${fixed.length} fixed`,
     ...(open.length === 0 ? [] : [`${open.length} still open`]),
-    ...(kinded === 0 ? [] : [`${kinded} dropped`]),
-    ...(unknown === 0 ? [] : [`${unknown} set aside`]),
+    ...(dropped.length === 0 ? [] : [`${dropped.length} dropped`]),
     ...(outside.length === 0 ? [] : [`${outside.length} outside this change`]),
     ...(unread.length === 0 ? [] : ['the final version not reviewed']),
   ];

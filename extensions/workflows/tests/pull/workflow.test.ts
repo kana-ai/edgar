@@ -881,7 +881,7 @@ describe('pullReview', () => {
     ]);
   });
 
-  test('a finding in a file the pull request does not change is reported to its author and never fixed, beside the real defects set aside as outside it', async () => {
+  test('a finding in a file the pull request does not change is reported to its author and never fixed, beside the real defects dropped as outside it', async () => {
     const state = world();
     const elsewhere = {
       id: 'b',

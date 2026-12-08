@@ -83,14 +83,14 @@ const rendered = [
   'Stop the button from submitting twice.',
   '',
   '<details>',
-  '<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>',
+  '<summary>Code review - 2 rounds: 1 fixed, 1 dropped</summary>',
   '',
   '2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
   '',
   'Fixed after review:',
   '- `src/button.ts`: Double submit on Enter.',
   '',
-  'Set aside by a second reading, not fixed:',
+  'Dropped by a second reading, reason not recorded:',
   '- `src/button.css`: The colour is off.',
   '',
   '</details>',
@@ -134,14 +134,14 @@ const opening = [
   'Stop the button from submitting twice.',
   '',
   '<details>',
-  '<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>',
+  '<summary>Code review - 2 rounds: 1 fixed, 1 dropped</summary>',
   '',
   '2 review rounds: 1 finding upheld, 1 fixed, 1 dropped.',
   '',
   'Fixed after review:',
   '- `src/button.ts`: Double submit on Enter.',
   '',
-  'Set aside by a second reading, not fixed:',
+  'Dropped by a second reading, reason not recorded:',
   '- `src/button.css`: The colour is off.',
   '',
   '</details>',
@@ -274,7 +274,7 @@ describe('pullText', () => {
     }).body;
     expect(shipped).toContain(
       [
-        '<summary>Code review - 2 rounds: 1 fixed, 1 still open, 1 set aside</summary>',
+        '<summary>Code review - 2 rounds: 1 fixed, 1 still open, 1 dropped</summary>',
         '',
         '2 review rounds: 2 findings upheld, 1 fixed, 1 dropped.',
         '',
@@ -284,7 +284,7 @@ describe('pullText', () => {
         'Still open when the review stopped, not fixed:',
         '- `src/button.ts`: Double submit on Enter.',
         '',
-        'Set aside by a second reading, not fixed:',
+        'Dropped by a second reading, reason not recorded:',
         '- `src/button.css`: The colour is off.',
       ].join('\n'),
     );
@@ -385,7 +385,7 @@ describe('pullText', () => {
     expect(body).not.toContain('guides');
   });
 
-  test('a review whose findings were all set aside never says it found nothing, and names each one', () => {
+  test('a review whose findings were all dropped never says it found nothing, and names each one', () => {
     const dropped = [
       { finding: styling, reason: 'No.' },
       { finding: doubleSubmit, reason: 'No.' },
@@ -393,13 +393,13 @@ describe('pullText', () => {
     const { body } = pullText({ ...input, rounds: [round(1, { dropped })] });
     expect(body).toContain(
       [
-        '<summary>Code review - 1 round: 0 fixed, 2 set aside</summary>',
+        '<summary>Code review - 1 round: 0 fixed, 2 dropped</summary>',
         '',
         '1 review round: 0 findings upheld, 0 fixed, 2 dropped.',
         '',
         'Nothing was fixed after review.',
         '',
-        'Set aside by a second reading, not fixed:',
+        'Dropped by a second reading, reason not recorded:',
         '- `src/button.css`: The colour is off.',
         '- `src/button.ts`: Double submit on Enter.',
       ].join('\n'),
@@ -424,7 +424,7 @@ describe('pullText', () => {
       'Checked and not a defect:',
       'A matter of taste, not a defect:',
       'The same as another finding:',
-      'Set aside by a second reading, not fixed:',
+      'Dropped by a second reading, reason not recorded:',
       'Real defects found outside this change, not fixed here:',
     ];
     const places = headings.map((heading) => body.indexOf(`\n${heading}\n`));
@@ -435,19 +435,19 @@ describe('pullText', () => {
       'Real defects found outside this change, not fixed here:\n- `lib/guard.ts`: The guard reaches another address.',
     );
     expect(body).toContain(
-      '<summary>Code review - 1 round: 0 fixed, 3 dropped, 1 set aside, 1 outside this change</summary>',
+      '<summary>Code review - 1 round: 0 fixed, 4 dropped, 1 outside this change</summary>',
     );
     expect(body).toContain(
       '1 review round: 0 findings upheld, 0 fixed, 4 dropped, 1 real defect outside this change.',
     );
     expect(reviewComment({ rounds, reviewOff: false })).toStartWith(
-      'Code review - 1 round: 0 fixed, 3 dropped, 1 set aside, 1 outside this change',
+      'Code review - 1 round: 0 fixed, 4 dropped, 1 outside this change',
     );
   });
 
   test('the code review is its own fold before the checks, never inside More details, and its summary counts what it did', () => {
     const { body } = pullText(input);
-    const review = body.indexOf('<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>');
+    const review = body.indexOf('<summary>Code review - 2 rounds: 1 fixed, 1 dropped</summary>');
     expect(review).toBeGreaterThan(-1);
     expect(review).toBeLessThan(body.indexOf('<summary>Verified'));
     expect(body.slice(body.indexOf('<summary>More details</summary>'))).not.toContain(
@@ -475,9 +475,9 @@ describe('pullText', () => {
 
   test('the review comment shows the same summary and lines as the fold', () => {
     const comment = reviewComment(input);
-    expect(comment.split('\n')[0]).toBe('Code review - 2 rounds: 1 fixed, 1 set aside');
+    expect(comment.split('\n')[0]).toBe('Code review - 2 rounds: 1 fixed, 1 dropped');
     expect(pullText(input).body).toContain(
-      `<summary>Code review - 2 rounds: 1 fixed, 1 set aside</summary>\n\n${comment.split('\n').slice(2).join('\n')}\n\n</details>`,
+      `<summary>Code review - 2 rounds: 1 fixed, 1 dropped</summary>\n\n${comment.split('\n').slice(2).join('\n')}\n\n</details>`,
     );
   });
 

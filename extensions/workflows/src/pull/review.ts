@@ -454,7 +454,7 @@ function changedOf(state: z.infer<typeof Reviewed>): Set<string> {
 }
 
 /**
- * Says what the review found that it does not change on the author's branch: the upheld findings in files the pull request does not change, by id, and the real defects the bouncer set aside as outside the change, so none goes unsaid.
+ * Says what the review found that it does not change on the author's branch: the upheld findings in files the pull request does not change, by id, and the real defects the bouncer dropped as outside the change, so none goes unsaid.
  * @param all The numbered findings.
  * @param outside The ids of the findings in files the pull request does not change.
  * @param state The reviewed state, with the review rounds.
