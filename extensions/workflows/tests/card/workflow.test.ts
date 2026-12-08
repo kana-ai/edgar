@@ -1433,6 +1433,35 @@ describe('frozen inputs', () => {
     expect(driven.failure?.code).toBe('error_plan_drifted');
     expect(state.log).not.toContain('forge:branch');
   });
+
+  test('a protected path the change does not touch, added after the plan with a new check, leaves the run going', async () => {
+    const state = world();
+    state.drift = {
+      from: 'slot',
+      configuration: { checks: ['unit', 'lint'] },
+      protected: ['docs/**'],
+    };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:branch');
+    expect(state.log).toContain('forge:commit');
+  });
+
+  test('an approval added before the verifier read the change stops the run, since the question before the branch would not ask for it', async () => {
+    const state = world();
+    state.drift = { from: 'slot', configuration: { checks: [] }, approvals: ['open_pr'] };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure?.code).toBe('error_plan_drifted');
+    expect(state.log).not.toContain('forge:branch');
+  });
+
+  test('an approval added after the verifier read the change leaves the run going, since its gate is behind it', async () => {
+    const state = world();
+    state.drift = { from: 'vet', configuration: { checks: [] }, approvals: ['open_pr'] };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('forge:branch');
+  });
 });
 
 describe('push', () => {

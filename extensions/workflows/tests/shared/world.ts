@@ -197,6 +197,7 @@ export interface World {
         readonly from: string;
         readonly configuration: ProjectFacts['configuration'];
         readonly protected?: readonly string[];
+        readonly approvals?: ProjectFacts['approvals'];
       }
     | undefined;
   readonly stored: Map<string, unknown>;
@@ -734,6 +735,7 @@ export function ports(state: World): CardPorts {
               ...state.project,
               configuration: state.drift.configuration,
               protected: [...(state.drift.protected ?? state.project.protected)],
+              approvals: [...(state.drift.approvals ?? state.project.approvals)],
             }
           : state.project,
       ),

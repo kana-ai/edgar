@@ -10,7 +10,7 @@ export const errors = {
   error_plan_drifted: {
     kind: 'conflict',
     description:
-      'The project now asks for a protected path or an approval the plan did not freeze: digest #{found}, frozen #{expected}.',
+      'The project now protects a path this change touches, or asks for an approval before the branch the run has not passed, which the plan did not freeze: digest #{found}, frozen #{expected}.',
     fix: 'Start a new run from the card, so the new protected paths or approvals apply from its plan.',
   },
   error_flow_declined: {
