@@ -2509,8 +2509,7 @@ describe('a check only a person can run', () => {
     state.replies.vet = lifting('bounce:1:f1');
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
-    const vet = state.prompts.find((prompt) => prompt.includes('bounce:1:f1')) ?? '';
-    expect(vet).toContain('"lifted"');
+    expect(state.prompts.filter((prompt) => prompt.includes('bounce:1:f1'))).toEqual([]);
     expect(state.log).toContain('forge:ready');
     expect(state.stored.get('ready')).toMatchObject({ vetting: { verdict: 'ship' } });
   });
