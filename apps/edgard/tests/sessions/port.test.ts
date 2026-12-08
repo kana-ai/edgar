@@ -308,6 +308,10 @@ function effectsOf(trace: Trace): HostEffects {
       trace.files.set(path, text);
       return ok(undefined);
     },
+    share: (path, text) => {
+      trace.files.set(path, text);
+      return ok(undefined);
+    },
     spawn: (_runtime, argv) => {
       trace.steps.push('spawn');
       trace.argv.push(...argv);
