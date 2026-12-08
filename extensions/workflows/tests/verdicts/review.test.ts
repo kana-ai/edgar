@@ -10,6 +10,7 @@ import {
   outsideFindings,
   parkReason,
   reviewLimits,
+  reviewedTree,
   type Finding,
   type RoundFacts,
 } from '../../src/verdicts/review';
@@ -242,6 +243,23 @@ describe('nextRound', () => {
 
   test('a history out of order is a bug', () => {
     expect(() => nextRound([round(2)], reviewLimits, plan)).toThrow();
+  });
+});
+
+describe('reviewedTree', () => {
+  /** A run that pushed nothing since its last review round. */
+  const untouched = { repairs: 0, catchUp: { count: 0 } };
+
+  test('is the tree the last round read while nothing was pushed since', () => {
+    expect(reviewedTree(untouched)).toBe(true);
+  });
+
+  test.each([
+    ['a CI repair', { ...untouched, repairs: 1 }],
+    ['a catch-up', { ...untouched, catchUp: { count: 1 } }],
+    ['a hand-over', { ...untouched, handed: 0 }],
+  ])('is not once %s pushed a new tree', (_what, state) => {
+    expect(reviewedTree(state)).toBe(false);
   });
 });
 

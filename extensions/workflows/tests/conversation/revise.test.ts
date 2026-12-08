@@ -892,6 +892,76 @@ describe("a revision passes the first change's gates, then hands its push to the
     );
   });
 
+  /** A reviewer that names a live run no session can make beside a major finding. */
+  const liveAndMajor = JSON.stringify({
+    findings: [
+      { id: 'f1', path: 'src/store.ts', severity: 'blocker', summary: 'No live run.' },
+      { id: 'f2', path: 'src/button.ts', severity: 'major', summary: 'Double submit on Enter.' },
+    ],
+  });
+
+  /** A bouncer that upholds both, f1 as a check only a person can run that names the unit check's command. */
+  const liveUpheld = JSON.stringify({
+    upheld: [
+      {
+        id: 'f1',
+        evidence: 'Needs `bun test` against a real database server.',
+        personCheck: true,
+        personNeeds: 'environment',
+      },
+      'f2',
+    ],
+    dropped: [],
+    risk: 'low',
+    riskReason: 'Only a constant moved',
+  });
+
+  /** A verifier that ships and lifts f1 with the unit check that passed. */
+  const liftedByUnit = JSON.stringify({
+    untested: [],
+    risk: 'low',
+    riskReason: 'The unit check ran the store tests.',
+    verdict: 'ship',
+    lifted: [{ finding: 'f1', run: 'verify:unit' }],
+  });
+
+  test('a verifier lifting a check only a person can run with a passed check on the tree the last round read pushes with the check lifted', async () => {
+    const state = await revisable();
+    state.replies.review = liveAndMajor;
+    state.replies.bounce = liveUpheld;
+    state.effects.fix = [
+      (next) => {
+        next.replies.review = JSON.stringify({ findings: [] });
+        next.replies.bounce = JSON.stringify({
+          upheld: [],
+          dropped: [],
+          risk: 'low',
+          riskReason: 'Only a constant moved',
+        });
+      },
+    ];
+    state.replies.vet = liftedByUnit;
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed[0]?.pushed).toMatchObject({ vetting: { verdict: 'ship' } });
+    expect(state.handed[0]?.pushed).not.toHaveProperty('vetting.personChecks');
+  });
+
+  test('a review loop that stopped short of clean ships a tree no recorded run speaks for, so a lift there keeps the check held', async () => {
+    const state = await revisable();
+    state.replies.review = liveAndMajor;
+    state.replies.bounce = liveUpheld;
+    state.replies.fix = JSON.stringify({
+      refusal: 'The second submit needs a change in another file',
+    });
+    state.replies.vet = liftedByUnit;
+    const driven = await drive(flow(state), state, comment);
+    expect(driven.failure).toBeUndefined();
+    expect(state.handed[0]?.pushed).toMatchObject({
+      vetting: { verdict: 'hold', lifted: [], personChecks: ['No live run (src/store.ts)'] },
+    });
+  });
+
   test('a review that could not read the change twice pushes nothing, and says it could not read it', async () => {
     const state = await revisable();
     state.replies.review = JSON.stringify({ unreviewed: 'The diff was cut off.' });
