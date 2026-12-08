@@ -35,8 +35,8 @@ const edgarOnly = {
   partEndings: true,
 } as const;
 
-/** What the verifier must answer: a hold also names what a person reviewing the draft must check, as a question, and the answer it recommends, so a hold without them goes back to the verifier. */
-export const VetReply = z.discriminatedUnion('verdict', [
+/** A ship or a hold as the verifier words them: a hold also names what a person reviewing the draft must check, as a question, and the answer it recommends. */
+const VetAnswer = z.discriminatedUnion('verdict', [
   Vetting.omit(edgarOnly).extend({ verdict: z.literal('ship') }),
   Vetting.omit(edgarOnly).extend({
     verdict: z.literal('hold'),
@@ -44,6 +44,21 @@ export const VetReply = z.discriminatedUnion('verdict', [
     recommendation: HoldOption,
   }),
 ]);
+
+/** What the verifier must answer, so a hold without its question and recommendation goes back to the verifier. A hold that lists nothing untested beside choices between behaviours it decided rests only on those decisions, which are never a person's, so it is read as ship. */
+export const VetReply = VetAnswer.transform(decided);
+
+/**
+ * Reads a hold that rests only on decisions the verifier made as ship, without its question and recommendation.
+ * @param reply The verifier's reply.
+ * @returns The reply, or the ship it means.
+ */
+function decided(reply: z.infer<typeof VetAnswer>): z.infer<typeof VetAnswer> {
+  if (reply.verdict === 'ship' || reply.untested.length > 0) return reply;
+  if ((reply.decisions ?? []).length === 0) return reply;
+  const { question: _question, recommendation: _recommendation, ...rest } = reply;
+  return { ...rest, verdict: 'ship' };
+}
 
 /**
  * Reads the verifier's reply: ship and hold go on to the evidence and the branch with what no check proved, and a held change's pull request stays a draft that says why; a change to a protected path, or a project whose approvals ask a person before the branch or the pull request, owes one plain question with the answer Edgar recommends and parks on a person before any branch: a hold says the verifier's own question and recommendation, and the others recommend opening the pull request. A replay ends before any branch, as `cleared` decides.

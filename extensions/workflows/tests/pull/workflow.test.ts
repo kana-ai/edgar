@@ -787,7 +787,12 @@ describe('pullReview', () => {
   test('a finding only a person can check is posted open beside the others and never sent to the fixer', async () => {
     const state = world();
     reviewing(state, [onHunk, offHunk]);
-    const person = { id: offHunk.id, evidence: 'The session has no database.', personCheck: true };
+    const person = {
+      id: offHunk.id,
+      evidence: 'The session has no database.',
+      personCheck: true,
+      personNeeds: 'environment',
+    };
     state.replies.bounce = JSON.stringify({ upheld: [onHunk.id, person], dropped: [], ...rated });
     state.effects.fix = [fixTo('tree-2')];
     const driven = await drive(fixing(state), state, team);

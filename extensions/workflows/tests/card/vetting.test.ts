@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { onlyEdgarHolds, stillHeld } from '../../src/card/vetting';
+import { onlyEdgarHolds, stillHeld, VetReply } from '../../src/card/vetting';
 import { RoundFacts, Vetting } from '../../src/shared/state';
 
 /** A check only a person can run, rated major, as a bouncer upholds it. */
@@ -117,5 +117,41 @@ describe('onlyEdgarHolds', () => {
       onlyEdgarHolds({ ...edgar, unjudged: true }),
       onlyEdgarHolds(ship),
     ]).toEqual([true, false, false, false]);
+  });
+});
+
+describe('VetReply', () => {
+  /** A choice between behaviours the verifier met, as it lists it. */
+  const decision = {
+    what: 'Refuse visitor writes while a test layer is up',
+    why: 'It keeps the goal and loses no data.',
+  };
+
+  test('a hold that rests only on choices between behaviours is read as ship, keeping the decisions', () => {
+    const read = VetReply.parse({
+      untested: [],
+      risk: 'medium',
+      riskReason: 'Visitor writes are refused while a test layer is up.',
+      verdict: 'hold',
+      question: 'Should visitor writes be refused while a test layer is up?',
+      recommendation: 'stop',
+      decisions: [decision],
+    });
+    expect(read).toMatchObject({ verdict: 'ship', decisions: [decision] });
+    expect(read).not.toHaveProperty('question');
+    expect(read).not.toHaveProperty('recommendation');
+  });
+
+  test('a hold for something no check proved stays a hold beside its decisions', () => {
+    const read = VetReply.parse({
+      untested: [{ what: 'The migration', why: 'No test runs it.' }],
+      risk: 'medium',
+      riskReason: 'No test runs the migration.',
+      verdict: 'hold',
+      question: 'Did a person run the migration?',
+      recommendation: 'stop',
+      decisions: [decision],
+    });
+    expect(read).toMatchObject({ verdict: 'hold', decisions: [decision] });
   });
 });

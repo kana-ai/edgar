@@ -118,6 +118,7 @@ const Upheld = z.union([
     evidence: Finding.shape.evidence,
     reason: Finding.shape.evidence,
     personCheck: Finding.shape.personCheck,
+    personNeeds: Finding.shape.personNeeds,
   }),
 ]);
 
@@ -235,14 +236,15 @@ export async function bounced(
   const own = verdicts.own.map((finding) =>
     taken.has(finding.id) ? { ...finding, id: `bouncer-${finding.id}` } : finding,
   );
-  const marked = new Set(verdicts.upheld.flatMap(upheldPersonCheck));
+  const marked = new Map(verdicts.upheld.flatMap(upheldPersonCheck));
   const confirmed = [
     ...findings.flatMap((finding) => {
       if (!kept.has(finding.id)) return [];
-      const { personCheck: _reviewerMark, ...unmarked } = finding;
+      const { personCheck: _reviewerMark, personNeeds: _reviewerNeeds, ...unmarked } = finding;
       const reproduced = evidence.get(finding.id);
       const proved = reproduced === undefined ? unmarked : { ...unmarked, evidence: reproduced };
-      return [marked.has(finding.id) ? { ...proved, personCheck: true as const } : proved];
+      const needs = marked.get(finding.id);
+      return [needs === undefined ? proved : { ...proved, personCheck: true as const, ...needs }];
     }),
     ...own,
   ];
@@ -257,16 +259,19 @@ export async function bounced(
 }
 
 /**
- * Names the id of a finding the bouncer upheld as one only a person can check.
+ * Names the id of a finding the bouncer upheld as one only a person can check, with what only a person has for it.
  * @param upheld The upheld entry.
- * @returns The id, or nothing when the entry does not mark it.
+ * @returns The id with what it needs, or nothing when the entry does not mark it.
  */
-function upheldPersonCheck(upheld: z.infer<typeof Upheld>): string[] {
-  return typeof upheld !== 'string' && upheld.personCheck === true ? [upheld.id] : [];
+function upheldPersonCheck(
+  upheld: z.infer<typeof Upheld>,
+): [string, Pick<z.infer<typeof Finding>, 'personNeeds'>][] {
+  if (typeof upheld === 'string' || upheld.personCheck !== true) return [];
+  return [[upheld.id, upheld.personNeeds === undefined ? {} : { personNeeds: upheld.personNeeds }]];
 }
 
 /**
- * Keeps the findings only a person can check apart from those upheld, so they never reach the fixer, never hold the review loop open and never block a push: every way a round's findings are upheld, with the bouncer or without it, splits them here.
+ * Keeps the findings only a person can check apart from those upheld, so they never reach the fixer, never hold the review loop open and never block a push: every way a round's findings are upheld, with the bouncer or without it, splits them here. A mark that names no access or environment only a person has is no person check, since a choice between behaviours never is one, so that finding is upheld for the fixer without its mark.
  * @param confirmed Every finding upheld.
  * @returns The findings upheld, and the person checks when there are any.
  */
@@ -274,8 +279,12 @@ export function apart(confirmed: readonly z.infer<typeof Finding>[]): {
   readonly upheld: z.infer<typeof Finding>[];
   readonly personChecks?: z.infer<typeof Finding>[];
 } {
-  const upheld = confirmed.filter((finding) => finding.personCheck !== true);
-  const personChecks = confirmed.filter((finding) => finding.personCheck === true);
+  const person = (finding: z.infer<typeof Finding>) =>
+    finding.personCheck === true && finding.personNeeds !== undefined;
+  const personChecks = confirmed.filter(person);
+  const upheld = confirmed
+    .filter((finding) => !person(finding))
+    .map(({ personCheck: _personCheck, personNeeds: _personNeeds, ...finding }) => finding);
   return personChecks.length === 0 ? { upheld } : { upheld, personChecks };
 }
 

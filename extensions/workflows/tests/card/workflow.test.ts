@@ -2014,6 +2014,7 @@ describe('a check only a person can run', () => {
     severity: 'blocker',
     summary: 'No live run against a real database server.',
     personCheck: true,
+    personNeeds: 'environment',
   };
 
   /** A code defect beside it. */
@@ -2025,7 +2026,12 @@ describe('a check only a person can run', () => {
   };
 
   /** The bouncer's verdict on f1 as a check only a person can run, and on f2 as a defect. */
-  const live = { id: 'f1', evidence: 'The session has no database server.', personCheck: true };
+  const live = {
+    id: 'f1',
+    evidence: 'The session has no database server.',
+    personCheck: true,
+    personNeeds: 'environment',
+  };
   const twice = { id: 'f2', evidence: 'Pressing Enter twice sent two requests.' };
 
   /** The bouncer upholding f1 as a check only a person can run. */
@@ -2083,6 +2089,18 @@ describe('a check only a person can run', () => {
       dropped: [],
       ...rated,
     });
+    state.effects.fix = [fixTo('tree-2', clean)];
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.log.filter((entry) => entry === 'agent:fix')).toHaveLength(1);
+    expect(state.drafts[0]?.body ?? '').not.toContain('Checks a person must run');
+  });
+
+  test('one marked for a person with no access or environment it needs is an ordinary finding for the fixer, since a choice is never a person check', async () => {
+    const state = world();
+    state.replies.review = JSON.stringify({ findings: [liveRun] });
+    const { personNeeds: _personNeeds, ...unkinded } = live;
+    state.replies.bounce = JSON.stringify({ upheld: [unkinded], dropped: [], ...rated });
     state.effects.fix = [fixTo('tree-2', clean)];
     const driven = await drive(flow(state), state, team);
     expect(driven.failure).toBeUndefined();
@@ -2200,10 +2218,9 @@ describe('a check only a person can run', () => {
     const bounce =
       state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding')) ?? '';
     for (const prompt of [review, bounce]) {
-      expect(prompt).toContain(
-        'no network, no containers, and no external services or real databases',
-      );
-      expect(prompt).toContain('"personCheck": true');
+      expect(prompt).toContain('no containers and no external services or real databases');
+      expect(prompt).toContain('"personCheck": true with "personNeeds": "access"');
+      expect(prompt).toContain('never mark a choice between behaviours');
     }
   });
 });
@@ -6155,6 +6172,7 @@ describe('every push to its own pull request ends with one fresh decision on tha
         summary: 'No live run against a real database server.',
         severity: 'major',
         personCheck: true,
+        personNeeds: 'environment',
       },
     ],
   };

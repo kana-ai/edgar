@@ -389,11 +389,19 @@ describe('a part that ends without a pull request', () => {
           severity: 'blocker',
           summary: 'No live run against a real database server.',
           personCheck: true,
+          personNeeds: 'environment',
         },
       ],
     });
     state.replies.bounce = JSON.stringify({
-      upheld: [{ id: 'f1', evidence: 'The session has no database server.', personCheck: true }],
+      upheld: [
+        {
+          id: 'f1',
+          evidence: 'The session has no database server.',
+          personCheck: true,
+          personNeeds: 'environment',
+        },
+      ],
       dropped: [],
       risk: 'low',
       riskReason: 'One handler changes.',

@@ -222,6 +222,17 @@ describe('pullText', () => {
     expect(pullText(input).body).not.toContain('Checks a person must run');
   });
 
+  test('lists each choice between behaviours Edgar decided itself, with why, under its own heading', () => {
+    const decisions = [
+      { what: 'Refuse writes while a test layer is up', why: 'It keeps visitor data safe.' },
+    ];
+    const { body } = pullText({ ...input, vetting: { ...input.vetting, decisions } });
+    expect(body).toContain(
+      '**Decisions EDGAR made.**\n\n- Refuse writes while a test layer is up: It keeps visitor data safe.\n\n',
+    );
+    expect(pullText(input).body).not.toContain('Decisions EDGAR made');
+  });
+
   test('lists the files the last round changed, never the planned paths', () => {
     const { body } = pullText(input);
     expect(body).not.toContain('src/form.ts');

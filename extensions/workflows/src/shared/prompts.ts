@@ -333,7 +333,15 @@ export function findingLine(finding: Finding): string {
 
 /** What the session that makes and checks a change cannot do, which the reviewer and the bouncer read, so a finding that only asks for such a proof goes to a person instead of blocking the change. */
 const sessionLimits =
-  'The session that makes and checks this change has no network, no containers, and no external services or real databases. A finding whose only demand is a proof that needs one of them, such as a live run against a real database server, is not a code defect: mark it "personCheck": true, and a person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show.';
+  'The session that makes and checks this change has no containers and no external services or real databases, and reaches the network only through the package registries. A finding whose only demand is a proof that needs what only a person has, such as a live run against a real database server, is not a code defect: mark it "personCheck": true with "personNeeds": "access" when it needs a person\'s access, such as credentials, money or production, or "environment" when it needs an environment the session cannot reach, such as a real server or a physical device, and a person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.';
+
+/** What the implementer does with a choice between behaviours the plan leaves open: it decides, and never leaves it for a person. */
+const ownChoices =
+  'A choice between behaviours the plan leaves open, of the product or of the design, is yours to decide, never a person\'s and never a reason to stop: take the option that keeps the card\'s goal, is safest for the data of the people who use the project, and matches how the codebase behaves elsewhere, make the code match it, and say what you chose and why in "notes".';
+
+/** What the verifier does with a choice between behaviours, which both its looks read: it decides, and never asks a person or holds for it. */
+const decisionRule =
+  'A choice between behaviours, of the product or of the design, is never untested, never a check for a person and never a reason to hold: decide it yourself. Take the option that keeps the card\'s goal, is safest for the data of the people who use the project, and matches how the codebase behaves elsewhere, and list it in "decisions" with "what" you chose and "why" in one line; the pull request lists it under "Decisions EDGAR made". A check for a person is only for what needs a person\'s access, such as credentials, money or production, or an environment Edgar cannot reach, such as a physical device. A hold that lists nothing untested beside its decisions is read as "ship".';
 
 /** How a reviewer places a finding and says why, which both reviews ask for. */
 const placing =
@@ -906,6 +914,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
     ...refused(state, 'Your last attempt was refused; fix that first.'),
     ...instructed(state.instructions),
     dependencyVersions,
+    ownChoices,
     voice,
     'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string, "proofSkipped": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know, in at most 2000 characters; leave either out when you have nothing to say. "proofSkipped" says in one sentence why no test can fail before the change, such as a refactor or a new option; leave it out when your test fails on the base commit. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
     card(state),
@@ -1011,7 +1020,7 @@ const severityWords =
 const severityField = '"severity": "blocker" | "major" | "suggestion"';
 
 /** How a reply marks a finding only a person can check, as card.to-pr's reviewer and the bouncer name it. */
-const personField = '"personCheck"?: true';
+const personField = '"personCheck"?: true, "personNeeds"?: "access" | "environment"';
 
 /**
  * The review prompt of a person's pull request: its diff, the checks that did not pass, its conversation and the earlier rounds, with the pull request's title and body last, and a reply whose findings each sit on the lines they are about.
@@ -1413,6 +1422,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
     'A dependency version the change writes must be a release that exists in its registry, and an open range such as >1.2.3 written over a pin is never a fix: list either as untested and choose "hold".',
     "A changed path whose tests no check's command runs is untested: read each command to see which directories and modules it reaches, and list every changed path outside them.",
     'Choose "hold" only when a person should decide before a pull request opens: a high risk no check covered, or an untested path that could lose or expose data. Otherwise choose "ship"; what is untested still goes into the pull request. With "hold", also write "question": the one question a person must answer to decide, in plain words, and "recommendation": "ship" or "stop", the answer you would give.',
+    decisionRule,
     ...(state.project.ci === 'none'
       ? [
           'This repository has no CI, so these checks are all that runs before a merge: choose "hold" when a changed file holds code that no check\'s command reaches.',
@@ -1420,7 +1430,7 @@ export function vetPrompt(state: z.infer<typeof Reviewed>): string {
       : []),
     'Write "changed" for the pull request: what the diff does, in plain sentences, from the diff you read and never from the plan; leave out anything the plan meant to do that the diff does not.',
     voice,
-    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters, "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
+    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "changed": string of at most 2000 characters, "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop", "decisions"?: [{"what": string, "why": string}]}.',
     card(state),
   ].join('\n\n');
 }
@@ -1594,8 +1604,9 @@ export function revetPrompt(state: z.infer<typeof Drafted>): string {
     ...instructed(state.instructions),
     'Remove every claim CI disproved, such as "no check ran" or "the tests did not run" when a CI check ran them, and lower the risk it no longer holds. Keep "hold" only for a risk no CI check covers, such as an image no check builds or real data no test reads, and then write "question" and "recommendation" again. Otherwise choose "ship"; what is still untested goes into the pull request.',
     evidenceRule,
+    decisionRule,
     voice,
-    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop"}.',
+    'Reply with one JSON object: {"untested": [{"what": string, "why": string}], "risk": "low" | "medium" | "high", "riskReason": string, "verdict": "ship" | "hold", "question"?: string of at most 300 characters, "recommendation"?: "ship" | "stop", "decisions"?: [{"what": string, "why": string}]}.',
     card(state),
   ].join('\n\n');
 }

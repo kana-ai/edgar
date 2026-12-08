@@ -849,7 +849,14 @@ describe("a revision passes the first change's gates, then hands its push to the
       ],
     });
     state.replies.bounce = JSON.stringify({
-      upheld: [{ id: 'f1', evidence: 'The session has no database server.', personCheck: true }],
+      upheld: [
+        {
+          id: 'f1',
+          evidence: 'The session has no database server.',
+          personCheck: true,
+          personNeeds: 'environment',
+        },
+      ],
       dropped: [],
       risk: 'low',
       riskReason: 'Only a constant moved',
