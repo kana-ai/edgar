@@ -1,17 +1,34 @@
 import { afterAll, describe, expect, test } from 'bun:test';
-import { registryTunnel, startTunnel } from '../../src/proxy/tunnel';
+import { registryTunnelOf, startTunnel } from '../../src/proxy/tunnel';
 
 const echo = Bun.listen({
   hostname: '127.0.0.1',
   port: 0,
   socket: { data: (socket, chunk) => void socket.write(chunk) },
 });
+const registryTunnel = registryTunnelOf([
+  'registry.npmjs.org',
+  'registry.yarnpkg.com',
+  'pypi.org',
+  'static.crates.io',
+  'sum.golang.org',
+]);
 const toEcho = { ...registryTunnel, dial: () => ({ hostname: '127.0.0.1', port: echo.port }) };
 const tunnels = [
   startTunnel(toEcho, 0),
   startTunnel({ ...toEcho, maxTunnels: 1 }, 0),
   startTunnel({ ...toEcho, idleSeconds: 1 }, 0),
   startTunnel({ ...registryTunnel, dial: () => ({ hostname: '127.0.0.1', port: 1 }) }, 0),
+  startTunnel(
+    {
+      ...registryTunnelOf(['packages.example.com']),
+      dial: (host) => ({
+        hostname: '127.0.0.1',
+        port: host === 'packages.example.com' ? echo.port : 1,
+      }),
+    },
+    0,
+  ),
 ];
 
 afterAll(() => {
@@ -93,6 +110,17 @@ describe('startTunnel', () => {
       ['HTTP/1.1 403 Forbidden', 'error_tunnel_refused'],
       ['HTTP/1.1 403 Forbidden', 'error_tunnel_refused'],
       ['HTTP/1.1 403 Forbidden', 'error_tunnel_refused'],
+    ]);
+  });
+
+  test('a workspace that names its registries reaches those, on 443, and no other', async () => {
+    const text = await talk(4, [connect('packages.example.com:443'), 'own'], (seen) =>
+      seen.endsWith('own'),
+    );
+    expect(text).toBe(`${established}own`);
+    expect(await refusal(4, 'CONNECT registry.npmjs.org:443 HTTP/1.1')).toEqual([
+      'HTTP/1.1 403 Forbidden',
+      'error_tunnel_refused',
     ]);
   });
 

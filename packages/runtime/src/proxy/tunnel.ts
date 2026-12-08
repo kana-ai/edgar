@@ -2,18 +2,6 @@ import { describeThrown, fromPromise, problem, type Problem } from '@edgar/core'
 import type { Socket, SocketHandler, TCPSocketListener } from 'bun';
 import { errors } from '../error';
 
-/** The package registries a session or check may reach, on 443 only (owner decision D108). */
-export const registryHosts = [
-  'proxy.golang.org',
-  'sum.golang.org',
-  'registry.npmjs.org',
-  'registry.yarnpkg.com',
-  'pypi.org',
-  'files.pythonhosted.org',
-  'index.crates.io',
-  'static.crates.io',
-] as const;
-
 /** Where a tunnel to an allowed host connects: the host itself on 443, or a stand-in in tests. */
 export type Dial = (host: string) => { readonly hostname: string; readonly port: number };
 
@@ -25,13 +13,19 @@ export interface TunnelOptions {
   readonly dial: Dial;
 }
 
-/** The tunnel every session gets: the registries, a minute of idle time, and 64 tunnels at once. */
-export const registryTunnel: TunnelOptions = {
-  hosts: new Set(registryHosts),
-  idleSeconds: 60,
-  maxTunnels: 64,
-  dial: (host) => ({ hostname: host, port: 443 }),
-};
+/**
+ * The tunnel every session gets: the workspace's package registries on 443, a minute of idle time, and 64 tunnels at once.
+ * @param hosts The registries, from the workspace's configuration.
+ * @returns The tunnel's options.
+ */
+export function registryTunnelOf(hosts: readonly string[]): TunnelOptions {
+  return {
+    hosts: new Set(hosts),
+    idleSeconds: 60,
+    maxTunnels: 64,
+    dial: (host) => ({ hostname: host, port: 443 }),
+  };
+}
 
 /** The largest request head read before it is refused; a CONNECT head is a few hundred bytes. */
 const headLimit = 8192;
