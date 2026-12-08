@@ -20,14 +20,8 @@ const StoredCheck = z.strictObject({
   seconds: z.int().nonnegative().optional(),
 });
 
-/** What the latest `verify` step of card.to-pr stores of Edgar's checks: their verdicts, or the refusal that ended the stage with the end of each failed check's output and each check's result, which a refusal stored before they were kept lacks. Only the fields read here are checked, strictly; the rest of the workflow state is dropped. */
+/** What the latest `verify` step stores of Edgar's checks: the refusal that ended the stage with the end of each failed check's output and each check's result, which a refusal stored before they were kept lacks, read first so a refusal that also carries verdicts keeps it; or their verdicts, failed for a pull request a review read with the checks it failed before any fix. Only the fields read here are checked, strictly; the rest of the workflow state is dropped. */
 export const VerifyOutput = z.union([
-  z.object({
-    verify: z.strictObject({
-      verdict: z.enum(['passed', 'no_checks']),
-      checks: z.array(StoredCheck),
-    }),
-  }),
   z.object({
     refusal: z.strictObject({ code: z.string().min(1), message: z.string() }),
     outputs: z
@@ -45,6 +39,12 @@ export const VerifyOutput = z.union([
         checks: z.array(StoredCheck),
       })
       .optional(),
+  }),
+  z.object({
+    verify: z.strictObject({
+      verdict: z.enum(['passed', 'no_checks', 'failed']),
+      checks: z.array(StoredCheck),
+    }),
   }),
 ]);
 
