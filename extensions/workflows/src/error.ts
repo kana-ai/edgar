@@ -205,8 +205,9 @@ export const errors = {
   },
   error_protected_path: {
     kind: 'denied',
-    description: 'The change touches paths the project marks protected: #{paths}.',
-    fix: 'Only a person can clear a protected path: answer the question about it when the run asks one; otherwise make the change by hand.',
+    description:
+      "A review's fix changes a protected or forge configuration file of the pull request: #{paths}.",
+    fix: "Edgar never changes those files in a pull request it reviews; make that change by hand. A card's change or a revision is never stopped by a protected path.",
   },
   error_forge_unknown: {
     kind: 'not_found',

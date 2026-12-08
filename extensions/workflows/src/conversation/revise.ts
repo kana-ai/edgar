@@ -3,7 +3,6 @@ import {
   fence,
   ok,
   problem,
-  protectedPaths,
   untrusted,
   type CallFailure,
   type CheckRun,
@@ -49,7 +48,7 @@ import {
   vetPrompt,
   voice,
 } from '../shared/prompts';
-import { emptyChange, forgeOf, pushed, pushFound, touchedProtected } from '../card/push';
+import { emptyChange, forgeOf, pushed, pushFound } from '../card/push';
 import {
   Asks,
   checkVerdict,
@@ -589,11 +588,6 @@ async function gated(
   if (!tree.ok) return tree;
   const { changed } = tree.value;
   if (changed.length === 0) return ok(refused(slotted, problem(errors, 'error_change_empty')));
-  const touched = protectedPaths(state.slot.path, state.project.protected, changed);
-  if (touched.length > 0)
-    return ok(
-      refused(slotted, problem(errors, 'error_protected_path', { paths: touched.join(', ') })),
-    );
   return ok({ ...slotted, test: null, proof: 'not_a_bug' });
 }
 
@@ -784,11 +778,6 @@ async function vetStarted(
     CallFailure
   >
 > {
-  const touched = touchedProtected(state);
-  if (touched.length > 0) {
-    const found = problem(errors, 'error_protected_path', { paths: touched.join(', ') });
-    return heldRevision(ports, context, state, found);
-  }
   const started = await gate(ports, context, 'vet', state);
   if (started !== undefined) return ok(started);
   const { reask: _reask, ...reviewed } = state;

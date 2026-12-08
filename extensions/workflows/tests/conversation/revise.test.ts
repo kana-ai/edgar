@@ -241,13 +241,13 @@ describe('cardRevise', () => {
     expect(await step.lookup({ runId: run, step: 'commit' }, key, signal)).toEqual(ok('absent'));
   });
 
-  test('a revision touching a protected path is refused before the push, committing nothing', async () => {
+  test('a revision touching a protected path is pushed, asking nobody, since a protected path never blocks a push', async () => {
     const state = await revisable();
     state.project = { ...state.project, protected: ['src/button.ts'] };
     const driven = await drive(flow(state), state, comment);
-    expect(driven.failure).toMatchObject({ code: 'error_protected_path', kind: 'denied' });
-    expect(driven.failure?.message).toContain('src/button.ts');
-    expect(state.log).not.toContain('forge:commit');
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:commit');
   });
 
   test('a revision whose edits leave no change pushes no empty commit and says it made none', async () => {
@@ -1090,24 +1090,23 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(moves(state)).toEqual(['waiting:requester', 'working:edgar']);
   });
 
-  test('a fix that touches a protected path is refused in the thread before the verifier, never at the push', async () => {
+  test('a fix that touches a protected path goes on to the verifier and the push', async () => {
     const state = await revisable();
     state.project = { ...state.project, protected: ['src/form.ts'] };
     state.replies.review = majorFinding;
     state.replies.bounce = upheldOnce;
     state.effects.fix = [
       (next) => {
-        next.tree = { ...next.tree, changed: [...next.tree.changed, 'src/form.ts'] };
+        const changed = [...next.tree.changed, 'src/form.ts'];
+        next.tree = { ...next.tree, changed, recorded: changed };
       },
     ];
     state.replies.fix = JSON.stringify({ changed: 'Moved the guard into the form.' });
     const driven = await drive(flow(state), state, comment);
-    expect(state.log).not.toContain('agent:vet');
-    expect(state.log).not.toContain('forge:commit');
-    expect(replyOf(state).split('\n')[0]).toBe(
-      'I did not push my edits: The change touches paths the project marks protected: src/form.ts.',
-    );
-    expect(driven.failure?.code).toBe('error_protected_path');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('agent:vet');
+    expect(state.log).toContain('forge:commit');
+    expect(state.asked).toEqual([]);
   });
 
   test('the verifier reads the findings the review still upholds, and its ship cannot hand them over as clean', async () => {
@@ -1158,16 +1157,13 @@ describe("a revision passes the first change's gates, then hands its push to the
     expect(reply).toContain('Not done:\n- Moved the delay into a named constant, not pushed.');
   });
 
-  test('a change to a protected path is refused before any reviewer, by its own problem and never as a check', async () => {
+  test('a change to a protected path is reviewed and pushed like any other, never refused', async () => {
     const state = await revisable();
     state.project = { ...state.project, protected: ['src/**'] };
     const driven = await drive(flow(state), state, comment);
-    expect(state.log.filter((entry) => entry.startsWith('agent:'))).toEqual(['agent:revise']);
-    expect(replyOf(state).split('\n')[0]).toBe(
-      'I did not push my edits: The change touches paths the project marks protected: src/button.ts.',
-    );
-    expect(replyOf(state)).not.toContain('error_');
-    expect(driven.failure?.code).toBe('error_protected_path');
+    expect(driven.failure).toBeUndefined();
+    expect(state.log).toContain('agent:review');
+    expect(state.log).toContain('forge:commit');
   });
 
   test('the verifier hears what my checks ran on the revision, in the sentence the run that opened the pull request reads from the hand-over', async () => {

@@ -132,6 +132,7 @@ type Texted = z.infer<typeof Vetted> & {
   readonly head?: string;
   readonly shown?: string;
   readonly pictured?: string;
+  readonly held?: readonly string[];
 };
 
 /**
@@ -145,7 +146,7 @@ function picturedOf(state: Texted): { readonly pictured?: Pictured } {
 }
 
 /**
- * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives what a reviewer must check for a hold that asks only for proof, or why it stays a draft for any other hold, as `heldLine` says, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, the checks only a person can run, the other pull requests closed or open that make the same change or change some of the same lines, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
+ * The title and body of the run's pull request; what changed is the verifier's account of the diff, or the plan's summary when it gave none; the body gives what a reviewer must check for a hold that asks only for proof, or what a person decides before merge for any other hold and each protected path the change touches, as `heldLine` says, the analyst's cause, or else triage's reason, the verifier's risk, the CI as it stands, what the verifier found untested, the checks only a person can run, the other pull requests closed or open that make the same change or change some of the same lines, and the card's link when the project says its repository is private and the forge agreed when the pull request opened, so the body opened with has no link and the update after CI adds it.
  * @param state A vetted state, with its pull request once one is open, and its head with the newest head its pictures show once committed.
  * @param ports The run limits, with the diff lines past which the body calls the change large, and the address the body links kept images under.
  * @param ci The CI as the body reports it.
@@ -197,21 +198,32 @@ export function textOf(
     near: (state.waiting?.near ?? []).flatMap((change) =>
       change.url === undefined ? [] : [{ title: untrusted(change.title), url: change.url }],
     ),
-    held: heldLine(state.vetting),
+    held: heldLine(state.vetting, touchedProtected(state)),
   });
 }
 
 /**
- * The body's line for a held change: what a reviewer must check, for a hold that asks only for proof, as `proofOnly` says; what a person decides before merge for any other hold, since every pull request is ready for review; none for a change the verifier shipped.
+ * The body's line for what a person settles before merge: each protected path the change touches, which the person who merges approves, since a protected path never blocks the push; then, for a held change, what a reviewer must check, for a hold that asks only for proof, as `proofOnly` says, or what a person decides before merge for any other hold; none when neither applies.
  * @param vetting The verdict.
+ * @param touched The protected paths the change touches.
  * @returns The line, or null.
  */
-function heldLine(vetting: z.infer<typeof Vetted>['vetting']): string | null {
-  if (vetting.verdict !== 'hold') return null;
+function heldLine(
+  vetting: z.infer<typeof Vetted>['vetting'],
+  touched: readonly string[],
+): string | null {
+  const guarded =
+    touched.length === 0
+      ? []
+      : [
+          `${openBeforeMerge} this change edits paths the project marks protected, which the person who merges approves: ${touched.join(', ')}.`,
+        ];
+  if (vetting.verdict !== 'hold') return guarded.length === 0 ? null : guarded.join(' ');
   const because = heldBecause(vetting.riskReason, vetting.question);
-  return proofOnly(vetting)
+  const held = proofOnly(vetting)
     ? `A reviewer must check what no check here could prove, ${because}`
     : `${openBeforeMerge} a person decides on this change ${because}`;
+  return [...guarded, held].join(' ');
 }
 
 /**
@@ -290,7 +302,7 @@ export async function branched(
 ): Promise<Result<z.infer<typeof Branched>, CallFailure>> {
   const team = teamOnly(state);
   if (!team.ok) return team;
-  const project = await current(ports, context, state, signal);
+  const project = await current(ports, context, state);
   if (!project.ok) return project;
   const forge = forgeOf(ports, state.project.mount);
   if (!forge.ok) return forge;
@@ -328,14 +340,19 @@ export async function branchFound(
 }
 
 /**
- * Lists the protected paths the change touched in any review round, since each round's commit is pushed, which the question before the pull request puts to a person.
- * @param state A reviewed state.
+ * Lists the protected paths the change touches, which the pull request names under Open before merge for the person who merges: those any review round changed, since each round's commit is pushed, and those the branch changes against its base once pushed, so a repair's path counts too.
+ * @param state A reviewed state, with the paths the branch changes once it was pushed.
  * @returns The touched paths, relative to the checkout.
  */
-export function touchedProtected(
-  state: Pick<z.infer<typeof Reviewed>, 'slot' | 'project' | 'rounds'>,
+function touchedProtected(
+  state: Pick<z.infer<typeof Reviewed>, 'slot' | 'project' | 'rounds'> & {
+    readonly held?: readonly string[];
+  },
 ): readonly string[] {
-  const changed = new Set(state.rounds.flatMap((round) => round.changedPaths));
+  const changed = new Set([
+    ...state.rounds.flatMap((round) => round.changedPaths),
+    ...(state.held ?? []),
+  ]);
   return protectedPaths(state.slot.path, state.project.protected, [...changed]);
 }
 
@@ -347,8 +364,8 @@ export interface PushTarget {
   readonly branch: string;
   /** The commit the branch is at once the run pushed to it, for a later push; the checkout's commit without it. */
   readonly onto?: string;
-  /** The protected paths a person was shown at the question before the pull request and let through; a push refuses every other protected path it touches. */
-  readonly cleared?: readonly string[];
+  /** What a review's push must leave as the pull request's author wrote it: its protected and forge configuration globs, and the paths among them the push may send because their content is still the author's. A card's push or a revision's has none: a protected path never blocks it, and the pull request names it under Open before merge for the person who merges. */
+  readonly kept?: { readonly globs: readonly string[]; readonly cleared: readonly string[] };
   /** The base commit a merge commit merges into the branch, its second parent; the checkout's commit is that base then, so the files are the change against it. */
   readonly merge?: string;
   /** The paths the branch changes against the checkout's commit since the run's last push to it; one the checkout holds as that commit has it again is sent as the commit has it, and a file gone from both is sent as a deletion. A merge commit's tree starts from the base it merges, so it sends none of them. */
@@ -414,15 +431,15 @@ async function filesOf(
  * @returns The top commit with the commits under it, or the stop.
  */
 function layered(
-  target: Pick<PushTarget, 'slot' | 'project' | 'cleared'>,
+  target: Pick<PushTarget, 'slot' | 'kept'>,
   one: Pick<CommitRequest, 'message' | 'files'>,
   history: readonly Pick<CommitRequest, 'message' | 'files'>[],
 ): Result<Pick<CommitRequest, 'message' | 'files' | 'history'>, CallFailure> {
   const top = history.at(-1);
   if (top === undefined) return ok(one);
   const paths = history.flatMap((commit) => commit.files.map((file) => file.path));
-  const touched = protectedPaths(target.slot.path, target.project.protected, paths).filter(
-    (path) => !(target.cleared ?? []).includes(path),
+  const touched = protectedPaths(target.slot.path, target.kept?.globs ?? [], paths).filter(
+    (path) => !(target.kept?.cleared ?? []).includes(path),
   );
   if (touched.length > 0)
     return err(stop(problem(errors, 'error_protected_path', { paths: touched.join(', ') })));
@@ -450,8 +467,8 @@ export async function pushed(
   const forge = forgeOf(ports, target.project.mount);
   if (!forge.ok) return forge;
   const guarded = {
-    globs: target.project.protected,
-    cleared: target.cleared ?? [],
+    globs: target.kept?.globs ?? [],
+    cleared: target.kept?.cleared ?? [],
     held: target.merge === undefined ? (target.held ?? []) : [],
   };
   const listed = await filesOf(ports, target.slot, guarded, signal);
@@ -541,7 +558,7 @@ export async function committed(
   state: z.infer<typeof Branched>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Committed>, CallFailure>> {
-  const target = { ...state, cleared: touchedProtected(state), ...startOf(state) };
+  const target = { ...state, ...startOf(state) };
   const message = state.work.commitMessage ?? pullTitle(state.plan);
   const { saved } = state.slot;
   const one = saved === undefined || state.takeover !== undefined;
@@ -653,11 +670,10 @@ export async function repushed(
 ): Promise<Result<z.infer<typeof Drafted>, CallFailure>> {
   const { catchUp } = state;
   if (state.ci.failing !== null || catchUp.failure !== null) return ok(state);
-  const cleared = touchedProtected(state);
   const merge = catchUp.merging === null ? {} : { merge: catchUp.merging };
   const message =
     catchUp.merging === null ? repairMessage : `Merge branch '${state.project.defaultBranch}'`;
-  const target = { ...state, onto: state.head, cleared, ...merge };
+  const target = { ...state, onto: state.head, ...merge };
   const head = await pushed(ports, target, message, signal);
   if (head.ok) return ok(repushedTo(ports, state, head.value));
   if (catchUp.merging === null || head.error.retry !== 'permanent') return head;

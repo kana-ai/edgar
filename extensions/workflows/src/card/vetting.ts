@@ -13,7 +13,6 @@ import {
   cutAtWord,
 } from '../shared/messages';
 import type { CardPorts } from '../shared/ports';
-import { touchedProtected } from './push';
 import {
   type Finding,
   HoldOption,
@@ -201,19 +200,13 @@ export async function cleared(
   const replay = await ports.replay(context);
   if (!replay.ok) return replay;
   if (replay.value) return ok(new Jump('ended', held));
-  const touched = touchedProtected(next);
-  const approval = next.project.approvals.length > 0;
-  if (touched.length === 0 && !approval) return ok(new Jump('evidence', held));
-  const reason =
-    touched.length === 0
-      ? vetting.riskReason
-      : problem(errors, 'error_protected_path', { paths: touched.join(', ') }).message;
+  if (next.project.approvals.length === 0) return ok(new Jump('evidence', held));
   const shown = (asking: Asking): Asking => withEvidence(asking, next.evidence);
-  const approves = touched.length === 0 && vetting.verdict !== 'hold';
-  const advice = advised(
-    shown(approves ? approvalQuestion(ranOf(next).text) : holdQuestion(reason)),
-    'ship',
-  );
+  const asking =
+    vetting.verdict === 'hold'
+      ? holdQuestion(vetting.riskReason)
+      : approvalQuestion(ranOf(next).text);
+  const advice = advised(shown(asking), 'ship');
   const options = optionsOf(HoldOption.options);
   return ok(
     await ask(ports, context, held, {
@@ -245,8 +238,7 @@ export async function released(
 > {
   const state = await carried(ports, context, 'hold', Vetted);
   if (!state.ok) return state;
-  const guarded =
-    touchedProtected(state.value).length > 0 || state.value.project.approvals.length > 0;
+  const guarded = state.value.project.approvals.length > 0;
   if (answer === null && guarded) return ok(new Jump('hold', state.value));
   if (answer?.answer !== 'stop') {
     await moved(ports, context, state.value, 'working', 'edgar');

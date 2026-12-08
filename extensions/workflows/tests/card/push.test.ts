@@ -71,17 +71,20 @@ describe('pushed', () => {
     ]);
   });
 
-  test('a protected path the checkout put back still needs a person to clear it', async () => {
+  test("a card's push sends a protected path, and a review's push refuses one it does not keep as the author wrote it", async () => {
     const state = world();
     state.project = { ...state.project, protected: ['.github/**'] };
-    const push = await pushed(
-      ports(state),
-      later(state, ['.github/workflows/ci.yml']),
-      'Fix',
-      AbortSignal.timeout(1000),
-    );
-    expect(push).toMatchObject({ ok: false, error: { code: 'error_protected_path' } });
-    expect(state.commits).toEqual([]);
+    const target = later(state, ['.github/workflows/ci.yml']);
+    const card = await pushed(ports(state), target, 'Fix', AbortSignal.timeout(1000));
+    expect(card.ok).toBe(true);
+    const review = world();
+    const kept = {
+      ...later(review, ['.github/workflows/ci.yml']),
+      kept: { globs: ['.github/**'], cleared: [] },
+    };
+    const refused = await pushed(ports(review), kept, 'Fix', AbortSignal.timeout(1000));
+    expect(refused).toMatchObject({ ok: false, error: { code: 'error_protected_path' } });
+    expect(review.commits).toEqual([]);
   });
 
   test('a checkout that put every change back is an empty change, not a push', async () => {

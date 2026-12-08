@@ -1426,12 +1426,13 @@ describe('frozen inputs', () => {
     expect(state.log).toContain('forge:branch');
   });
 
-  test('a protected path added after the plan stops the run before anything is pushed', async () => {
+  test('a protected path added after the plan that the change touches leaves the run going, since a protected path never blocks a push', async () => {
     const state = world();
     state.drift = { from: 'slot', configuration: { checks: [] }, protected: ['src/**'] };
     const driven = await drive(flow(state), state, team);
-    expect(driven.failure?.code).toBe('error_plan_drifted');
-    expect(state.log).not.toContain('forge:branch');
+    expect(driven.failure).toBeUndefined();
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:open');
   });
 
   test('a protected path the change does not touch, added after the plan with a new check, leaves the run going', async () => {
@@ -1579,7 +1580,7 @@ describe('card status', () => {
 
   test('moves the card to waiting, handed to the person who asked, while they are asked, and back to working and to Edgar when the run goes on', async () => {
     const state = world();
-    state.project = { ...state.project, protected: ['src/**'] };
+    state.project = { ...state.project, approvals: ['open_pr'] };
     state.answers.push({ answer: 'ship' });
     await drive(flow(state), state, team);
     expect(moves(state)).toEqual([
@@ -1646,7 +1647,7 @@ describe('card status', () => {
 
   test('moves the card to waiting, handed to the person who asked or to nobody, when a person stops the run', async () => {
     const state = world();
-    state.project = { ...state.project, protected: ['src/**'] };
+    state.project = { ...state.project, approvals: ['open_pr'] };
     state.answers.push({ answer: 'stop' });
     const driven = await drive(flow(state), state, team);
     expect(driven.failure?.code).toBe('error_flow_stopped');
@@ -4565,31 +4566,7 @@ describe('verify', () => {
     expect(state.asked[0]?.recommendation).toBe('ship');
   });
 
-  test('a change to a protected path parks on a person before any branch, naming the path', async () => {
-    const state = world();
-    state.project = { ...state.project, protected: ['src/**'] };
-    const driven = await drive(flow(state), state, team);
-    expect(driven.waiting).toBe('hold');
-    expect(state.log).not.toContain('forge:branch');
-    expect(state.asked.map((entry) => entry.waitStep)).toEqual(['hold']);
-    expect(state.asked[0]?.prompt).toContain('protected');
-    expect(state.asked[0]?.prompt).toContain('src/button.ts');
-    expect(state.asked[0]?.prompt).not.toContain('tests/button.test.ts');
-    expect(state.asked[0]?.recommendation).toBe('ship');
-    expect(state.asked[0]?.prompt).toContain('I recommend: Open the pull request.');
-  });
-
-  test('a change to a protected path opens its pull request once a person answers ship', async () => {
-    const state = world();
-    state.project = { ...state.project, protected: ['src/**'] };
-    state.answers.push({ answer: 'ship' });
-    const driven = await drive(flow(state), state, team);
-    expect(driven.failure).toBeUndefined();
-    expect(driven.reached).toContain('released');
-    expect(state.log).toContain('forge:open');
-  });
-
-  test('a protected path the question never showed is refused at the push, named alone', async () => {
+  test('a change to a protected path asks nobody: it pushes, opens its pull request ready for review, and names each protected path under Open before merge', async () => {
     const state = world();
     state.project = { ...state.project, protected: ['src/**', 'config/**'] };
     state.effects.vet = [
@@ -4598,14 +4575,18 @@ describe('verify', () => {
         next.tree = { ...next.tree, recorded: changed, changed };
       },
     ];
-    state.answers.push({ answer: 'ship' });
     const driven = await drive(flow(state), state, team);
-    expect(state.asked[0]?.prompt).toContain('src/button.ts');
-    expect(state.asked[0]?.prompt).not.toContain('config/override.toml');
-    expect(driven.failure).toMatchObject({ code: 'error_protected_path', kind: 'denied' });
-    expect(driven.failure?.message).toContain('config/override.toml');
-    expect(driven.failure?.message).not.toContain('src/button.ts');
-    expect(state.log).not.toContain('forge:commit');
+    expect(driven.failure).toBeUndefined();
+    expect(driven.reached).not.toContain('hold');
+    expect(state.asked).toEqual([]);
+    expect(state.log).toContain('forge:commit');
+    expect(state.open?.draft).toBe(false);
+    const body = state.edits.at(-1)?.body ?? '';
+    expect(body).toContain(
+      'Open before merge: this change edits paths the project marks protected',
+    );
+    expect(body).toContain('src/button.ts');
+    expect(body).not.toContain('tests/button.test.ts,');
   });
 
   test('a project whose approvals ask for open_pr parks on a person before any branch, even when the verifier ships', async () => {
@@ -6023,16 +6004,11 @@ describe('no question after implementation', () => {
   });
 
   test('no question a run can still ask offers "Ship as it is"', async () => {
-    const protectedPath = world();
-    protectedPath.project = { ...protectedPath.project, protected: ['src/**'] };
     const approval = world();
     approval.project = { ...approval.project, approvals: ['open_pr'] };
-    const labels = [];
-    for (const state of [protectedPath, approval]) {
-      await drive(flow(state), state, team);
-      labels.push(...state.asked.flatMap((entry) => entry.options.map((option) => option.label)));
-    }
-    expect(labels).toEqual(['Open the pull request', 'Stop', 'Open the pull request', 'Stop']);
+    await drive(flow(approval), approval, team);
+    const labels = approval.asked.flatMap((entry) => entry.options.map((option) => option.label));
+    expect(labels).toEqual(['Open the pull request', 'Stop']);
   });
 
   test('the waits a run asked at before this release close when a deploy adopts it, and the rest still wait for a person', () => {
@@ -6072,7 +6048,7 @@ describe('no question after implementation', () => {
     expect(stopped.failure?.code).toBe('error_flow_stopped');
   });
 
-  test('a run that waited at hold before this release opens its pull request without a person, unless a protected path or an approval still needs one', async () => {
+  test('a run that waited at hold before this release opens its pull request without a person, even for a protected path, unless an approval still needs one', async () => {
     const before = world();
     before.replies.vet = holding;
     await drive(flow(before), before, team);
@@ -6089,8 +6065,16 @@ describe('no question after implementation', () => {
     leftReady(state);
     const guarded = world();
     guarded.answers.push(null);
-    const protectedPath = { ...vetted, project: { ...vetted.project, protected: ['src/**'] } };
-    const still = await drive(flow(guarded), guarded, protectedPath, 'hold');
+    const protectedPath = world();
+    protectedPath.answers.push(null);
+    const touched = { ...vetted, project: { ...vetted.project, protected: ['src/**'] } };
+    expect(
+      (await drive(flow(protectedPath), protectedPath, touched, 'hold')).failure,
+    ).toBeUndefined();
+    expect(protectedPath.asked).toEqual([]);
+    expect(protectedPath.log).toContain('forge:open');
+    const approval = { ...vetted, project: { ...vetted.project, approvals: ['open_pr'] } };
+    const still = await drive(flow(guarded), guarded, approval, 'hold');
     expect(still.reached).toEqual(['hold', 'released', 'hold']);
     expect(still.waiting).toBe('hold');
     expect(guarded.asked).toEqual([]);

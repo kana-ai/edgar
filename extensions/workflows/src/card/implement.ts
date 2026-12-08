@@ -37,7 +37,7 @@ export async function slotted(
 ): Promise<Result<z.infer<typeof Slotted>, CallFailure>> {
   const team = teamOnly(state);
   if (!team.ok) return team;
-  const project = await current(ports, context, state, signal);
+  const project = await current(ports, context, state);
   if (!project.ok) return project;
   if (state.replan !== null) {
     const { slot, asked, instructions } = state.replan;
@@ -230,7 +230,7 @@ export async function proved(
   state: z.infer<typeof Implemented>,
   signal: AbortSignal,
 ): Promise<Result<z.infer<typeof Proved> | z.infer<typeof Refused>, CallFailure>> {
-  const project = await current(ports, context, state, signal);
+  const project = await current(ports, context, state);
   if (!project.ok) return project;
   const { test, ...rest } = state;
   const tree = await ports.tree(state.slot, signal);

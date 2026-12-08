@@ -172,7 +172,7 @@ export async function verified(
   const borrowed = await ports.borrow(context, state.slot);
   if (!borrowed.ok) return borrowed;
   if ('refusal' in state) return ok(state);
-  const project = await current(ports, context, state, signal);
+  const project = await current(ports, context, state);
   if (!project.ok) return project;
   const since = typeof dependencies === 'string' ? undefined : dependencies.since;
   const unresolved =
