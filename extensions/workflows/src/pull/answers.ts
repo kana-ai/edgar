@@ -148,13 +148,13 @@ export function openIds(review: Posted['review']): readonly string[] {
 }
 
 /**
- * Lists the open findings the review still asks about: those it asks a person about, every finding on a review that asked before it fixed, that no fix round applied and the author did not leave.
+ * Lists the open findings the review still asks about: those its author's level asks a person about, that no fix round applied and the author did not leave; a review that kept no such list asks about none, since a missing list is no one's choice to be asked.
  * @param review The posted review.
  * @returns Their ids.
  */
 export function askIds(review: Posted['review']): readonly string[] {
   const left = new Set(review.left ?? []);
-  const asked = new Set(review.asks ?? review.findings.map((finding) => finding.id));
+  const asked = new Set(review.asks ?? []);
   return openIds(review).filter((id) => asked.has(id) && !left.has(id));
 }
 

@@ -853,23 +853,23 @@ describe('pullReview', () => {
     expect(state.reviews[0]?.body).not.toContain('Fixed in');
   });
 
-  test('at the default level a finding on a protected path is never fixed or pushed, and only it is asked about', async () => {
+  test('at the default level a finding on a protected path is never fixed or pushed, nobody is asked about it, and the review says it is left as found', async () => {
     const state = world();
     reviewing(state, [{ ...onHunk, severity: 'blocker' }, workflowFile]);
     state.effects.fix = [fixTo('tree-2')];
     const driven = await drive(fixing(state), state, team);
-    expect(driven.waiting).toBe('apply');
-    expect(subjects(state)).toEqual(['Apply the review suggestions F1']);
+    expect(driven.failure).toBeUndefined();
+    expect(driven.waiting).toBeUndefined();
+    expect(state.asked).toEqual([]);
     const prompt = state.prompts.findLast((entry) => entry.startsWith('Apply these review'));
     expect(prompt).not.toContain('.github/workflows/ci.yml');
     const [review] = state.reviews;
     expect(review?.body).toContain(`Double submit on Enter. Fixed in ${made.slice(0, 7)}.`);
     expect(review?.body).toContain('`.github/workflows/ci.yml` Runs on every branch. Open.');
-    expect(review?.verdict).toBe('comment');
-    const question = state.owed.filter((write) => write.slot.startsWith('comment:question'));
-    expect(question.map((write) => write.desired)).toEqual([
-      'F2 is still open. Reply `Apply F2` to apply it, or `Skip` to leave it open.',
-    ]);
+    expect(review?.body).toContain(
+      'F2 is on a path this project marks protected, so I left it for you as found.',
+    );
+    expect(state.owed.filter((write) => write.slot.startsWith('comment:question'))).toEqual([]);
   });
 
   test('a finding in a file the pull request does not change is reported to its author and never fixed, beside the real defects dropped as outside it', async () => {
@@ -1056,10 +1056,10 @@ describe('pullReview', () => {
 
   test('an unanswered question closes after 24 hours, and the review ends with what it asked still open', async () => {
     const state = world();
-    reviewing(state, [onHunk, workflowFile]);
+    reviewing(state, [onHunk, { ...workflowFile, severity: 'blocker' }]);
     state.effects.fix = [fixTo('tree-2')];
     state.answers.push(null);
-    const workflow = fixing(state);
+    const workflow = flow(state, same, [], every, 'ask_blockers');
     const driven = await drive(workflow, state, team);
     const wait = workflow.steps.find((step) => step.name === 'apply');
     const limit =
@@ -2040,8 +2040,7 @@ describe('pullReview', () => {
     'after a catch-up, an open finding is a note only when its file %s',
     async (_name, differs, notes) => {
       const state = world();
-      state.project = { ...state.project, protected: ['src/menu.ts'] };
-      reviewing(state, [onHunk, { ...onHunk, id: 'm', path: 'src/menu.ts' }]);
+      reviewing(state, [onHunk, { ...onHunk, id: 'm', path: 'src/menu.ts', severity: 'blocker' }]);
       const text = `${hunked}\n${hunked.replaceAll('src/button.ts', 'src/menu.ts')}`;
       state.tree = { ...state.tree, text };
       state.effects.bounce = [
@@ -2051,7 +2050,7 @@ describe('pullReview', () => {
         }),
       ];
       state.effects.fix = [fixTo('tree-2')];
-      const driven = await drive(fixing(state), state, team);
+      const driven = await drive(flow(state, same, [], every, 'ask_blockers'), state, team);
       expect(driven.waiting).toBe('apply');
       expect(state.reviews[0]?.notes).toHaveLength(notes);
     },
