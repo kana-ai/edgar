@@ -177,7 +177,8 @@ export const errors = {
   },
   error_flow_stopped: {
     kind: 'rejected',
-    description: 'A person answered stop to #{question}, so the run ended without a pull request.',
+    description:
+      'The run stopped at #{question} without a pull request: Edgar decided to stop and said why on the card, or a person answered stop.',
     fix: 'Start a new run from the card when it should be worked on again.',
   },
   error_paths_unrecorded: {
@@ -230,7 +231,7 @@ export const errors = {
   error_catch_up_stopped: {
     kind: 'rejected',
     description:
-      'A person answered stop when pull request #{number} could not catch up with its base, so the run ended and the pull request stays open.',
+      'Pull request #{number} could not catch up with its base, and Edgar stopped, since another try would fail the same way, or a person answered stop; the run ended and the pull request stays open.',
     fix: 'Resolve the conflicts on the pull request by hand, or close it.',
   },
   error_pull_closed: {

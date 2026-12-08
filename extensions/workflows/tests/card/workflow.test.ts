@@ -6632,6 +6632,17 @@ describe("one truth for Edgar's words about what ran", () => {
   );
 
   const uncovered = [{ name: 'unit', run: 'bun test', paths: ['docs/**'] }];
+
+  test('a change none of the checks covers is stored as no checks run, never as passed', async () => {
+    const state = world();
+    state.project = { ...state.project, checks: uncovered };
+    const driven = await drive(flow(state), state, team);
+    expect(driven.failure).toBeUndefined();
+    expect(state.stored.get('ready')).toMatchObject({
+      verify: { verdict: 'no_checks', checks: [] },
+    });
+  });
+
   const noneCovers = `No check of mine ran on this change: none of the project's checks covers the paths it changes. ${fault}`;
 
   test('the question a project with approvals asks says what ran in the same sentence, never that my checks passed', async () => {
