@@ -463,6 +463,22 @@ describe("card.to-pr's review prompts", () => {
     expect(prompt).not.toContain("The project's checks");
   });
 
+  test('the bounce prompt gives the bouncer every finding the reviewer listed, never cutting the list at the fence budget', () => {
+    const { diff: _diff, ...verified } = reviewable();
+    const findings = Array.from({ length: 40 }, (_, index) => ({
+      ...plain,
+      id: `f${index + 1}`,
+      summary: `Finding ${index + 1}: ${'the handler drops the error and returns success. '.repeat(6)}`,
+    }));
+    const prompt = bouncePrompt(Findings.parse({ ...verified, findings }));
+    const listed = prompt.slice(prompt.indexOf('Data from the reviewer.'));
+    expect(Buffer.byteLength(listed.slice(0, listed.indexOf('data-')), 'utf8')).toBeGreaterThan(
+      8192,
+    );
+    expect(listed).toContain('f40 src/button.ts: Finding 40:');
+    expect(listed).not.toContain('[clipped');
+  });
+
   test('the bounce prompt lists the paths a cut stat kept and says how many more files the change has', () => {
     const { diff: _diff, ...verified } = reviewable();
     const diffStat = { ...stat, files: 3, cut: true, paths: ['src/button.ts'] };
