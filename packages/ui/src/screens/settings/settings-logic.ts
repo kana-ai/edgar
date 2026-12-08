@@ -123,7 +123,7 @@ export const reminderOptions = (
   }));
 
 /**
- * Lists the kinds a provider takes in Settings: an API key always, and a subscription when it is one token; a login file is added from the command line.
+ * Lists the kinds a provider takes in Settings: an API key, and a subscription as one token or as the login file its sign-in writes.
  * @param provider The provider, when one is chosen.
  * @returns The kind options.
  */
@@ -133,8 +133,10 @@ export const kindsFor = (provider: KeyProvider | undefined): readonly SelectOpti
     value: 'subscription',
     label: 'Subscription',
     description:
-      provider === undefined ? 'A subscription token' : `${provider.labels.subscription} token`,
-    disabled: provider?.subscription !== 'token',
+      provider === undefined
+        ? 'A subscription token'
+        : `${provider.labels.subscription} ${provider.subscription === 'login' ? 'file' : 'token'}`,
+    disabled: provider === undefined,
   },
 ];
 

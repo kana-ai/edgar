@@ -38,7 +38,7 @@ You need:
 
 ### Use a ChatGPT plan
 
-Members can store a ChatGPT login, so runs use their ChatGPT plan before any API key. It needs `EDGAR_SECRET_KEY`. Make a login for EDGAR alone, in an empty Codex home, and store its `auth.json`:
+Members can store a ChatGPT login, so runs use their ChatGPT plan before any API key. It needs `EDGAR_SECRET_KEY`. Make a login for EDGAR alone, in an empty Codex home, and store its `auth.json`, from the command line or in Settings:
 
 ```bash
 export CODEX_HOME="$(mktemp -d)"
@@ -46,6 +46,8 @@ codex -c cli_auth_credentials_store='"file"' login   # sign in with ChatGPT; the
 edgar credentials add --provider openai --kind subscription < "$CODEX_HOME/auth.json"
 rm -r "$CODEX_HOME"
 ```
+
+In Settings › Model keys, choose **Add a model key**, the provider OpenAI and the kind Subscription, paste the whole `auth.json` into **Login file**, then remove the Codex home the same way. Settings checks the file exactly as `edgar credentials add` does.
 
 - EDGAR keeps the login's tokens and account, never an API key the file holds. It seals them with `EDGAR_SECRET_KEY` and never shows them again. Adding the login makes no call.
 - The login's refresh token changes each time it is renewed, so two programs cannot share one login: the first to renew it signs the other out. That is why the login above is made for EDGAR alone.

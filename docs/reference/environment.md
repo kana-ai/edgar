@@ -81,7 +81,7 @@ With no mount that has a `secrets` capability, a workspace secret is read from a
 
 Admins see whether each of these is set, and can test it, in Settings › Model access or with `edgar workspace keys` (see the [CLI reference](cli.md)). Neither ever shows a value.
 
-When `EDGAR_SECRET_KEY` is set, members can also store their own credentials with `edgar credentials add` (see [Member credentials](cli.md#member-credentials)). For `api.anthropic.com`, the proxy uses Claude subscription tokens first and API keys only as a last resort:
+When `EDGAR_SECRET_KEY` is set, members can also store their own credentials in Settings › Model keys or with `edgar credentials add` (see [Member credentials](cli.md#member-credentials)). For `api.anthropic.com`, the proxy uses Claude subscription tokens first and API keys only as a last resort:
 
 1. the stored subscription tokens of the member who started the run, oldest first;
 2. the stored subscription tokens of every other member who is not archived, oldest first;
