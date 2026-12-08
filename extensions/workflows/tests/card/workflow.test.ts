@@ -2376,7 +2376,7 @@ describe('a check only a person can run', () => {
   /** A bouncer that ran the check against a real server itself, red then green. */
   const ran = {
     ...live,
-    evidence: 'Ran `pytest tests/store` against a real server: red before the change, green after.',
+    evidence: 'Ran `./run-tests store` against a real server: red before the change, green after.',
   };
 
   /**
@@ -2419,17 +2419,28 @@ describe('a check only a person can run', () => {
     });
   });
 
-  test('the reviewer and the bouncer are told what the session cannot do, and how to mark such a finding', async () => {
+  test('the reviewer and the bouncer try a proof before calling it impossible, and mark an environment check only after a failed attempt, with no claim of what the session reaches', async () => {
     const state = world();
     await drive(flow(state), state, team);
     const review = state.prompts.find((prompt) => prompt.startsWith('Review the change')) ?? '';
     const bounce =
       state.prompts.find((prompt) => prompt.startsWith('Reproduce each finding')) ?? '';
-    for (const prompt of [review, bounce]) {
-      expect(prompt).toContain('no containers and no external services or real databases');
-      expect(prompt).toContain("a proof that needs only those is the session's to run");
-      expect(prompt).toContain('"personCheck": true with "personNeeds": "access"');
+    const implement = state.prompts.find((prompt) => prompt.startsWith('Implement the plan')) ?? '';
+    for (const [prompt, field] of [
+      [review, '"why"'],
+      [bounce, '"evidence"'],
+    ] as const) {
+      expect(prompt).toContain('Before you call a proof impossible in this session, try it');
+      expect(prompt).toContain('"personNeeds": "access" when it needs a person\'s access');
+      expect(prompt).toContain(
+        `"personNeeds": "environment" only after you tried to install or run what it needs and that failed, with the exact command and its error in ${field}`,
+      );
+      expect(prompt).toContain('never from an assumption about what the session can reach');
       expect(prompt).toContain('never mark a choice between behaviours');
+    }
+    expect(implement).toContain('try to install or start it and run the test');
+    for (const prompt of [review, bounce, implement]) {
+      expect(prompt).not.toMatch(/no containers|reaches the network|package registries/);
     }
   });
 });

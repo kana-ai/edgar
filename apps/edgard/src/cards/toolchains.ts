@@ -636,7 +636,7 @@ async function recordPrivate(
 }
 
 /**
- * Builds the step that readies a slot's toolchains on the host, before any session runs in it, since sessions have no network to fetch them. Every tool the checkout pins, and the tool of every program a check or setup step runs that neither the session PATH nor the workspace scripts folder holds, is installed with mise into the cache, once per host, and its programs are linked first on the slot's PATH; then every Go module's dependencies are fetched with the installed go. A tool that cannot be installed is recorded with its problem and the run goes on: the check that needs it then fails and says what is missing.
+ * Builds the step that readies a slot's toolchains on the host, before any session runs in it, since sessions reach no outside host but the package registries, which serve no toolchain downloads. Every tool the checkout pins, and the tool of every program a check or setup step runs that neither the session PATH nor the workspace scripts folder holds, is installed with mise into the cache, once per host, and its programs are linked first on the slot's PATH; then every Go module's dependencies are fetched with the installed go. A tool that cannot be installed is recorded with its problem and the run goes on: the check that needs it then fails and says what is missing.
  * shortcut: the memory of failed module zips lives in the process, so a restart tries each once more; persist it if restarts become frequent.
  * @param context What the toolchains are readied with; without a toolchain cache nothing is prepared.
  * @returns The step, which never fails the run.

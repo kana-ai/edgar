@@ -168,11 +168,11 @@ describe('runs a second look may cite', () => {
   };
 
   /** The project's commands for them. */
-  const project = { checks: [{ name: 'unit', run: 'pytest' }] };
+  const project = { checks: [{ name: 'unit', run: './run-tests' }] };
 
   /** A round whose bouncer reproduced the check with a run. */
   const evidenced = {
-    ...roundWith([{ ...check, evidence: 'Ran pytest against a real server: green.' }]),
+    ...roundWith([{ ...check, evidence: 'Ran ./run-tests against a real server: green.' }]),
   };
 
   test('are the checks that passed and what the bouncer ran in the last round, each under its id', () => {

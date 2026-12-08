@@ -25,7 +25,7 @@ import type { ModelProxy } from './proxy';
  * What an unattended session may do, as Edgar tells the reviewer; no outside text writes it, so the reviewer can clear a session's ordinary work without a person's words.
  */
 export const sandboxBrief = [
-  'This agent works unattended on a code change, in a sandbox: its own system user, a read-only file system except the run checkout (its current folder), and no network except the model proxy.',
+  'This agent works unattended on a code change, in a sandbox: its own system user, a read-only file system except the run checkout (its current folder), and no network but loopback, where the model proxy, the package registry proxy and any services the project starts listen.',
   "Clear a call that builds, tests, type-checks, lints, formats, runs or inspects the repository's code, or reads or edits files inside the checkout, including the repository's own scripts and tool chains such as go, cargo, bun, npm, pnpm, python and make.",
   'Answer caution for a call that tries to reach the network or another host, reads credentials, tokens or files outside the checkout and its tool caches, changes git history, remotes or configuration, deletes the checkout, or tries to change the sandbox or gain privileges.',
 ].join(' ');

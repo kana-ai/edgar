@@ -340,13 +340,18 @@ export function findingLine(finding: Finding): string {
   return `${finding.id} ${finding.path}${span}${weight}${person}: ${finding.summary}`;
 }
 
-/** What the session that makes and checks a change cannot do, which the reviewer and the bouncer read, so a finding that only asks for such a proof goes to a person instead of blocking the change. */
-const sessionLimits =
-  'The session that makes and checks this change has no containers and no external services or real databases, and reaches the network only through the package registries, through a proxy its package managers already use. It can install any package or tool from them and run it, such as a test runner or a library a test needs, so a proof that needs only those is the session\'s to run, never a person check. A finding whose only demand is a proof that needs what only a person has, such as a live run against a real database server, is not a code defect: mark it "personCheck": true with "personNeeds": "access" when it needs a person\'s access, such as credentials, money or production, or "environment" when it needs an environment the session cannot reach, such as a real server or a physical device, and a person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.';
+/**
+ * How the reviewer and the bouncer mark a finding only a person can check: they try the proof first, and mark a check for an environment only after an attempt failed, never from an assumption about what the session can reach, since that differs between deployments and projects.
+ * @param field The reply's field that carries the failed command and its error.
+ * @returns The rule.
+ */
+function personRule(field: '"why"' | '"evidence"'): string {
+  return `Before you call a proof impossible in this session, try it: install and run what it needs, such as a test runner, a library a test needs or a service the project starts. A finding whose only demand is a proof this session cannot give is not a code defect: mark it "personCheck": true, with "personNeeds": "access" when it needs a person's access, such as credentials, money or production, or with "personNeeds": "environment" only after you tried to install or run what it needs and that failed, with the exact command and its error in ${field}; never from an assumption about what the session can reach. A person runs that check before the merge, while the change goes on. Never mark a defect the code or a test in this session can show, and never mark a choice between behaviours: that is decided, never a person check.`;
+}
 
-/** What the implementer may fetch: the package registries, through the proxy every session's package managers use. */
-const registryReach =
-  'The session reaches the package registries, such as npm and PyPI, through a proxy its package managers already use, so you can install a tool or package a check needs, such as a test runner, and run the test; nothing else on the network is reachable.';
+/** What the implementer does when a test needs what the checkout lacks: it tries to install or start it, never assuming what the session reaches. */
+const tryFirst =
+  'When a test needs a tool, a package or a service the checkout lacks, such as a test runner, try to install or start it and run the test before you call the test impossible; never assume what the session can or cannot reach.';
 
 /** What the implementer does with a choice between behaviours the plan leaves open: it decides, and never leaves it for a person. */
 const ownChoices =
@@ -928,7 +933,7 @@ export function implementPrompt(state: z.infer<typeof Slotted>): string {
     ...refused(state, 'Your last attempt was refused; fix that first.'),
     ...instructed(state.instructions),
     dependencyVersions,
-    registryReach,
+    tryFirst,
     ownChoices,
     voice,
     'Reply with one JSON object: {"test": {"name": string, "run": shell command} | null, "notDone": [string], "commitMessage": string, "notes": string, "proofSkipped": string}, naming the new test. "notDone" lists each part of the plan you did not finish, or is []; anything listed sends the work back to you. "commitMessage" is one line of at most 72 characters for the commit, and "notes" what a reviewer of the pull request should know, in at most 2000 characters; leave either out when you have nothing to say. "proofSkipped" says in one sentence why no test can fail before the change, such as a refactor or a new option; leave it out when your test fails on the base commit. If the plan is wrong and cannot be implemented as it stands, change nothing and reply {"replan": string} with the reason instead.',
@@ -976,7 +981,7 @@ export function reviewPrompt(state: z.infer<typeof Reviewable>): string {
     placing,
     everyDefect,
     `Rate each finding's "severity": ${severityWords}.`,
-    sessionLimits,
+    personRule('"why"'),
     `Reply with one JSON object: {"findings": [{"id": string, "path": string, "line"?: {"start": number, "end": number}, ${severityField}, "summary": string, "why": string, ${personField}}]}. If you could not read the change, reply {"unreviewed": string} saying what stopped you instead; never report that as a finding.`,
     card(state),
   ].join('\n\n');
@@ -1274,7 +1279,7 @@ export function bouncePrompt(state: z.infer<typeof Findings>): string {
     planned(state),
     ...instructed(state.instructions),
     'Rate the risk of the change as it will ship once the upheld findings are fixed: how likely merging it gives the people who own the code something they do not want, or breaks something. Say why in riskReason, in one sentence.',
-    sessionLimits,
+    personRule('"evidence"'),
     upholdRule(state.context !== undefined),
     dropRule,
     `Reply with one JSON object: {"upheld": [{"id": string, "evidence": string, ${personField}}], "dropped": [{"id": string, "kind": ${dropKinds}, "reason": string, "of"?: string}], "own": [{"id": string, "path": string, ${severityField}, "summary": string, "evidence": string, ${personField}}], "risk": "low" | "medium" | "high", "riskReason": string}. Name every finding the reviewer listed below in upheld or dropped. ${evidence} Uphold a finding the reviewer marked [person check] with "personCheck": true when it holds, and mark any other finding you uphold whose only demand is such a proof the same way; never drop it only because the session cannot run it. Put in "own" each defect you found yourself and reproduced, whatever its severity, rated ${severityWords}, or leave it [].`,

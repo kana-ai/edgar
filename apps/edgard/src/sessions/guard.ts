@@ -86,7 +86,7 @@ const shellDenies = {
       ['git', 'apply', '--index'],
       ['git', 'apply', '--cached'],
     ],
-  'the sandbox has no network but the model proxy': [
+  'the sandbox reaches no network but loopback, the model proxy and the registry proxy': [
     'curl',
     'wget',
     'nc',

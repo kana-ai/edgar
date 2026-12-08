@@ -384,7 +384,7 @@ export function onlyEdgarHolds(vetting: z.infer<typeof Vetting>): boolean {
 
 /** Why a change is held when nothing else holds it but checks only a person can run. */
 const personReason =
-  'My review found checks that my session cannot run, since it has no network, no containers and no real services, so a person must run them before the merge.';
+  "My review found checks that my session could not run, since they need a person's access or an environment it failed to set up when it tried, so a person must run them before the merge.";
 
 /**
  * Names a check only a person can run as a verdict lists it: what it asks, with the path it is about.
