@@ -2,10 +2,10 @@ import type { RunId } from '@edgar/core';
 import type { DatabaseTransaction } from '@edgar/database';
 import { z } from 'zod';
 
-/** How a cancelled run ended, as far as its question thread is told. */
+/** How a cancelled run ended, as far as its card and question thread are told. */
 export interface Cancelled {
-  /** True when a feeder cancelled it because its card was closed or taken where it came from, so its question is no longer needed. */
-  readonly closed: boolean;
+  /** Who cancelled it: a step that declined, a feeder because its card was closed or taken where it came from, a member, or the engine with nobody's ask. */
+  readonly by: 'step' | 'feeder' | 'member' | 'engine';
   /** True when the canceller asked that no one be told. */
   readonly quiet: boolean;
 }
@@ -14,10 +14,10 @@ export interface Cancelled {
 const CancelData = z.object({ quiet: z.literal(true).optional() });
 
 /**
- * Reads who asked for a run's cancel and whether quietly: the newest cancel a member or a feeder made, never the worker that stopped a running run once asked; a run a step declined was cancelled by neither.
+ * Reads who asked for a run's cancel and whether quietly: the newest cancel a member or a feeder made, never the worker that stopped a running run once asked; a run a step declined was cancelled by the step.
  * @param open The transaction that cancels the run.
  * @param run The run.
- * @returns Whether a feeder cancelled it, and whether quietly.
+ * @returns Who cancelled it, and whether quietly.
  */
 export async function cancelledOf(open: DatabaseTransaction, run: RunId): Promise<Cancelled> {
   const declined = await open
@@ -26,7 +26,7 @@ export async function cancelledOf(open: DatabaseTransaction, run: RunId): Promis
     .where('id', '=', run)
     .where('failure', 'is not', null)
     .executeTakeFirst();
-  if (declined !== undefined) return { closed: false, quiet: false };
+  if (declined !== undefined) return { by: 'step', quiet: false };
   const row = await open
     .selectFrom('step_events')
     .select(['actor_kind', 'data'])
@@ -36,5 +36,7 @@ export async function cancelledOf(open: DatabaseTransaction, run: RunId): Promis
     .orderBy('n', 'desc')
     .executeTakeFirst();
   const quiet = CancelData.safeParse(row?.data).data?.quiet === true;
-  return { closed: row?.actor_kind === 'feeder', quiet };
+  const by =
+    row?.actor_kind === 'feeder' || row?.actor_kind === 'member' ? row.actor_kind : 'engine';
+  return { by, quiet };
 }
