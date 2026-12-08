@@ -13,7 +13,7 @@ import { FixAnswer } from './loop';
 import { ask, heard, optionsOf } from './questions';
 
 /**
- * Sends a CI stage on after its cycles: undecided goes back to its last cycle, so a check gets every rerun `max_repairs` allows; a real failure goes on to the fixer, up to `max_repairs` fixes, then owes one question and parks on a person; a decided stage goes on to the verifier's second look, which leads to ready.
+ * Sends a CI stage on after its cycles: undecided goes back to its last cycle, so a check gets every rerun `max_repairs` allows; a real failure goes on to the fixer, up to `max_repairs` fixes, then Edgar stops the repairs itself and says why on the card; a decided stage goes on to the verifier's second look, which leads to ready.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param state The drafted state after a cycle.
@@ -51,7 +51,7 @@ export async function recycled(
 }
 
 /**
- * Reads the CI fixer's reply: a fix goes on to the checks and the push, counted against `max_repairs`; a refusal parks on a person right away with the fixer's reason.
+ * Reads the CI fixer's reply: a fix goes on to the checks and the push, counted against `max_repairs`; a refusal makes Edgar stop the repairs right away, with the fixer's reason on the card, and the pull request stays a draft.
  * @param ports The ports.
  * @param context The step's context, whose transaction the question joins.
  * @param reply The fixer's reply.

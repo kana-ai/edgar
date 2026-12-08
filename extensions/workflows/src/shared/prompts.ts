@@ -1366,7 +1366,7 @@ export function repairPrompt(state: z.infer<typeof Drafted>): string {
     ...instructed(state.instructions),
     dependencyVersions,
     voice,
-    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when the failure cannot or should not be fixed in this change; a refusal goes to a person.',
+    'Reply with one JSON object: {"changed": string} saying what you changed, or {"refusal": string} with the reason when the failure cannot or should not be fixed in this change; a refusal stops the repairs, and the pull request stays a draft with your reason.',
     card(state),
   ].join('\n\n');
 }
@@ -1384,7 +1384,7 @@ export function catchUpPrompt(state: z.infer<typeof Drafted>): string {
     fence(untrusted(files), 'the files with conflicts'),
     ...instructed(state.instructions),
     voice,
-    'Reply with one JSON object: {"resolved": string} saying how you resolved the conflicts, or {"refusal": string} with the reason when they cannot be resolved without a person; a refusal goes to a person.',
+    'Reply with one JSON object: {"resolved": string} saying how you resolved the conflicts, or {"refusal": string} with the reason when they cannot be resolved without a person; a refusal counts as a failed catch-up, and the pull request stays open as it is with your reason.',
     card(state),
   ].join('\n\n');
 }
